@@ -27,7 +27,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { getSiteOriginOrDefault } from '@/lib/siteOrigin';
 import { requireRoleFromApi } from '@/lib/authServer';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
-import { emitN8nWebhook } from '@/lib/peopleService';
+import { dispatchFinePrintNurtureIfConsented } from '@/lib/finePrintNurtureDispatch';
 import { buildUnsubscribeUrl } from '@/lib/emailLinks';
 
 // ---------------------------------------------------------------------------
@@ -157,11 +157,15 @@ export default async function handler(
   // ── 2. Check if already globally unsubscribed ────────────────────────────
   const { data: prefCheck } = await supabaseAdmin
     .from('email_preferences')
-    .select('id, unsubscribe_all_at, nutrition_insights, product_updates, program_offers, early_access')
+    .select('id, unsubscribe_all_at, double_opt_in_confirmed_at, nutrition_insights, product_updates, program_offers, early_access')
     .eq('person_id', personId)
     .maybeSingle();
 
   const alreadyGloballyUnsubscribed = !!prefCheck?.unsubscribe_all_at;
+  // Preferences added by this import are not evidence of a prior confirmed
+  // choice. Nurture may start only from consent already confirmed beforehand.
+  const hadConfirmedProgramOfferConsent =
+    prefCheck?.program_offers === true && Boolean(prefCheck.double_opt_in_confirmed_at);
 
   // ── 3. Email marketing subscription ──────────────────────────────────────
   let subscriptionCreated = false;
@@ -274,7 +278,7 @@ export default async function handler(
   // ── 7. Trigger Fine Print nurture sequence ────────────────────────────────
   let nurtureTriggered = false;
 
-  if (input.triggerNurtureNow && !alreadyGloballyUnsubscribed) {
+  if (input.triggerNurtureNow && !alreadyGloballyUnsubscribed && hadConfirmedProgramOfferConsent) {
     const siteUrl = getSiteOriginOrDefault('https://myfinediet.com');
     const unsubscribeUrl = buildUnsubscribeUrl(siteUrl, personId, email);
 
@@ -285,8 +289,8 @@ export default async function handler(
       .eq('id', personId)
       .single();
 
-    await emitN8nWebhook({
-      kind: 'fine_print_signup',
+    const dispatched = await dispatchFinePrintNurtureIfConsented({
+      personId,
       person: {
         id: personId,
         email,
@@ -295,12 +299,11 @@ export default async function handler(
         status: latestPerson?.status ?? 'marketing_only',
         unsubscribeUrl,
       },
-      subscriptions: [{ subscription_type: 'email_marketing', program_slug: null, is_active: true }],
       preferences: {
-        productUpdates: false,
-        nutritionInsights: true,
-        programOffers: true,
-        earlyAccess: true,
+        productUpdates: prefCheck?.product_updates === true,
+        nutritionInsights: prefCheck?.nutrition_insights === true,
+        programOffers: prefCheck?.program_offers === true,
+        earlyAccess: prefCheck?.early_access === true,
       },
       event: {
         event_type: 'fine_print_signup',
@@ -316,17 +319,17 @@ export default async function handler(
       },
     });
 
-    // Log that the nurture was triggered from the admin tool
-    await supabaseAdmin.from('people_events').insert({
-      person_id: personId,
-      event_type: 'fine_print_signup',
-      source,
-      channel: 'email',
-      metadata: { triggeredBy: 'manual_admin', nurtureTriggered: true },
-      created_at: new Date().toISOString(),
-    });
-
-    nurtureTriggered = true;
+    if (dispatched) {
+      await supabaseAdmin.from('people_events').insert({
+        person_id: personId,
+        event_type: 'fine_print_signup',
+        source,
+        channel: 'email',
+        metadata: { triggeredBy: 'manual_admin', nurtureTriggered: true },
+        created_at: new Date().toISOString(),
+      });
+      nurtureTriggered = true;
+    }
   }
 
   // ── 8. Response ───────────────────────────────────────────────────────────

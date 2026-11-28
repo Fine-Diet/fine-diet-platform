@@ -4,12 +4,15 @@ import {
   upsertPerson,
   ensureSubscription,
   logEvent,
-  emitN8nWebhook,
 } from '@/lib/peopleService';
 import {
   queueWaitlistSmsConfirmation,
   recordSmsConsentChange,
 } from '@/lib/communications/communicationService';
+import { beginEmailConsent } from '@/lib/emailConsentService';
+import { hasAnyEmailTopic, normalizeEmailTopicPreferences, type EmailTopicPreferences } from '@/lib/emailConsent';
+import { checkPublicAcquisitionRateLimit, isTrustedAcquisitionIngress, readBoundedJson, verifyTurnstileToken } from '@/lib/security/publicAcquisition';
+import { dispatchWaitlistN8nIfConsented } from '@/lib/emailWaitlistDispatch';
 
 const DEFAULT_SMS_CONSENT_TEXT =
   'I agree to receive SMS updates from Fine Diet about this offer. Msg & data rates may apply. Reply STOP to opt out.';
@@ -39,6 +42,16 @@ const waitlistSchema = z.object({
   utm_campaign: z.string().optional().nullable(),
   utm_term: z.string().optional().nullable(),
   utm_content: z.string().optional().nullable(),
+  turnstileToken: z.string().max(2048).optional(),
+  marketingSignup: z.object({
+    consentAccepted: z.boolean(),
+    preferences: z.object({
+      productUpdates: z.boolean().optional(),
+      nutritionInsights: z.boolean().optional(),
+      programOffers: z.boolean().optional(),
+      earlyAccess: z.boolean().optional(),
+    }),
+  }).optional(),
 });
 
 type WaitlistData = z.infer<typeof waitlistSchema>;
@@ -83,9 +96,15 @@ function cleanPhone(phone: string | null | undefined): string | null {
  */
 export async function POST(request: NextRequest) {
   try {
-    // Parse and validate request body
-    const body = await request.json();
-    const validationResult = waitlistSchema.safeParse(body);
+    const ingress = isTrustedAcquisitionIngress(request.headers);
+    if (!ingress.ok) {
+      return NextResponse.json({ error: 'Secure signup is temporarily unavailable.' }, { status: ingress.reason === 'not_configured' ? 503 : 403 });
+    }
+    const body = await readBoundedJson(request);
+    if (!body.ok) {
+      return NextResponse.json({ error: body.reason === 'too_large' ? 'Request too large.' : 'Invalid JSON body.' }, { status: 400 });
+    }
+    const validationResult = waitlistSchema.safeParse(body.value);
 
     if (!validationResult.success) {
       return NextResponse.json(
@@ -96,6 +115,27 @@ export async function POST(request: NextRequest) {
 
     const data: WaitlistData = validationResult.data;
     const phone = cleanPhone(data.phone);
+
+    const marketingPreferences = data.marketingSignup
+      ? normalizeEmailTopicPreferences(data.marketingSignup.preferences as Partial<EmailTopicPreferences>)
+      : null;
+    if (data.marketingSignup && (data.marketingSignup.consentAccepted !== true || !hasAnyEmailTopic(marketingPreferences!))) {
+      return NextResponse.json({ error: 'Select at least one email topic and confirm your consent.' }, { status: 400 });
+    }
+
+    const limit = checkPublicAcquisitionRateLimit(request, data.email, Date.now(), true);
+    if (!limit.allowed) {
+      return NextResponse.json({ error: 'Too many signup attempts. Please try again shortly.' }, {
+        status: 429,
+        headers: { 'Retry-After': String(limit.retryAfterSeconds) },
+      });
+    }
+
+    const challenge = await verifyTurnstileToken(data.turnstileToken, 'email_waitlist');
+    if (!challenge.ok) {
+      const status = challenge.reason === 'not_configured' || challenge.reason === 'unavailable' ? 503 : 400;
+      return NextResponse.json({ error: status === 503 ? 'Secure signup is temporarily unavailable.' : 'Please complete the security check.' }, { status });
+    }
 
     if (data.smsOptIn && !phone) {
       return NextResponse.json(
@@ -158,6 +198,18 @@ export async function POST(request: NextRequest) {
         preferredChannel: data.preferredChannel || null,
       },
     });
+
+    let marketingConfirmationQueued = false;
+    if (marketingPreferences) {
+      const result = await beginEmailConsent({
+        personId: person.id,
+        email: person.email,
+        source: data.source,
+        eventType: 'newsletter_signup',
+        preferences: marketingPreferences,
+      });
+      marketingConfirmationQueued = result.queued;
+    }
 
     if (data.smsOptIn && phone) {
       await recordSmsConsentChange({
@@ -224,9 +276,11 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    // Emit n8n webhook with structured payload
-    await emitN8nWebhook({
-      kind: 'waitlist_join',
+    // n8n only receives a waitlist address after the shared policy verifies
+    // explicit program-offer consent, DOI, active topic subscription and no
+    // unsubscribe/suppression. Pending and unconsented waitlists stay local.
+    await dispatchWaitlistN8nIfConsented({
+      personId: person.id,
       person: {
         id: person.id,
         email: person.email,
@@ -263,7 +317,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ ok: true, queuedSmsOutboxId }, { status: 200 });
+    return NextResponse.json({ ok: true, queuedSmsOutboxId, confirmationRequired: marketingConfirmationQueued }, { status: 200 });
   } catch (error) {
     console.error('Waitlist API error:', error);
     return NextResponse.json(

@@ -1,5 +1,7 @@
 import { useState, FormEvent } from 'react';
 import Image from 'next/image';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface GridItemEmailCaptureProps {
   title: string;
@@ -32,6 +34,8 @@ export const GridItemEmailCapture = ({
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
+  const [consentAccepted, setConsentAccepted] = useState(false);
 
   const heightClasses =
     aspect === 'form-4-3'
@@ -61,6 +65,11 @@ export const GridItemEmailCapture = ({
       return;
     }
 
+    if (!consentAccepted || !turnstileToken) {
+      setStatus('error');
+      setErrorMessage('Please agree to receive Fine Diet emails and complete the security check.');
+      return;
+    }
     setStatus('submitting');
     setErrorMessage('');
 
@@ -73,6 +82,9 @@ export const GridItemEmailCapture = ({
           firstName: firstName.trim(),
           lastName: lastName.trim(),
           source,
+          consentAccepted,
+          preferences: { nutritionInsights: true },
+          turnstileToken,
         }),
       });
 
@@ -86,6 +98,8 @@ export const GridItemEmailCapture = ({
     } catch (err) {
       setStatus('error');
       setErrorMessage(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      reset();
     }
   };
 
@@ -120,7 +134,7 @@ export const GridItemEmailCapture = ({
               {title}
             </h3>
             <p className="text-sm text-white/75 antialiased pt-1">
-              You&apos;re in — watch your inbox.
+              Check your inbox to confirm your email preferences.
             </p>
           </div>
         ) : (
@@ -165,6 +179,12 @@ export const GridItemEmailCapture = ({
               className={inputClass}
             />
 
+            <label className="flex items-start gap-2 text-xs text-white/80">
+              <input type="checkbox" checked={consentAccepted} onChange={(e) => setConsentAccepted(e.target.checked)} required />
+              Email me Fine Diet nutrition insights. I can unsubscribe at any time.
+            </label>
+            <TurnstileField action="email_newsletter" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
+
             {status === 'error' && (
               <p className="text-xs text-red-400 antialiased">{errorMessage}</p>
             )}
@@ -173,7 +193,7 @@ export const GridItemEmailCapture = ({
             <div className="pt-1">
               <button
                 type="submit"
-                disabled={status === 'submitting'}
+                disabled={status === 'submitting' || !consentAccepted || !turnstileToken}
                 className="px-6 py-2 rounded-full text-sm font-semibold antialiased
                   bg-white text-neutral-900
                   hover:bg-white/90 transition-opacity

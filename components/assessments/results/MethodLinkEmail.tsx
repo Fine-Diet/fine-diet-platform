@@ -9,6 +9,7 @@
 import React from 'react';
 import { useEmailCaptureState } from './useEmailCaptureState';
 import type { SubmissionData } from '@/lib/assessments/results/types';
+import { TurnstileField } from '@/components/security/TurnstileField';
 
 export function MethodLinkEmail({
   submissionData,
@@ -27,6 +28,9 @@ export function MethodLinkEmail({
     sendToEmail,
     submitForm,
     requestInput,
+    turnstileToken,
+    setTurnstileToken,
+    turnstileResetKey,
   } = useEmailCaptureState(submissionData, 'method_link');
 
   if (emailState === 'checking') {
@@ -48,6 +52,7 @@ export function MethodLinkEmail({
   if (emailState === 'needs_input') {
     return (
       <form onSubmit={submitForm} className="space-y-2">
+        <TurnstileField action="assessment_email_capture" resetKey={turnstileResetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
         <input
           type="email"
           value={inputEmail}
@@ -60,7 +65,7 @@ export function MethodLinkEmail({
         />
         <button
           type="submit"
-          disabled={!inputEmail || isSubmitting}
+          disabled={!inputEmail || isSubmitting || !turnstileToken}
           className="w-full px-4 py-2 text-sm font-semibold text-white bg-denim-900 rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
         >
           {isSubmitting ? 'Sending...' : 'Send Link'}
@@ -85,9 +90,10 @@ export function MethodLinkEmail({
   // Default state - show text-only button that triggers action based on user state
   return (
     <>
+      <TurnstileField action="assessment_email_capture" resetKey={turnstileResetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
       <button
         onClick={handleClick}
-        disabled={isSubmitting}
+        disabled={isSubmitting || (emailState !== 'guest_no_email' && !turnstileToken)}
         className="text-denim-900 font-semibold hover:opacity-80 transition-opacity text-sm disabled:opacity-50"
       >
         {isSubmitting ? 'Sending...' : 'Email me the Method video link'}

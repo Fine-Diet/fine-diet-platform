@@ -9,6 +9,7 @@ const config = {
   testPathIgnorePatterns: ['/node_modules/', '<rootDir>/test/localdb/'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
+    '^server-only$': '<rootDir>/node_modules/next/dist/compiled/server-only/empty.js',
   },
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', {

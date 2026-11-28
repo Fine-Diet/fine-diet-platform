@@ -2,15 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   upsertPerson,
-  ensureSubscription,
-  logEvent,
-  emitN8nWebhook,
-  upsertEmailPreferences,
-  type EventType,
-  type SubscriptionType,
 } from '@/lib/peopleService';
-import { buildUnsubscribeUrl } from '@/lib/emailLinks';
-import { getSiteOriginOrDefault } from '@/lib/siteOrigin';
+import { beginEmailConsent } from '@/lib/emailConsentService';
+import { hasAnyEmailTopic, normalizeEmailTopicPreferences } from '@/lib/emailConsent';
+import { checkPublicAcquisitionRateLimit, isTrustedAcquisitionIngress, readBoundedJson, verifyTurnstileToken } from '@/lib/security/publicAcquisition';
 
 // ============================================================================
 // Validation schema
@@ -23,8 +18,9 @@ const newsletterSchema = z.object({
 
   /**
    * Where the opt-in originated.
-   * Determines which subscriptions and preferences are activated.
-   * Defaults to 'footer_newsletter' for backward compat with existing footer form.
+   * Records the signup origin. Consent topics are taken only from explicit
+   * preferences and activated after the confirmation link is used.
+   * Defaults to 'footer_newsletter' for callers that identify no source.
    */
   source: z
     .enum([
@@ -46,7 +42,7 @@ const newsletterSchema = z.object({
 
   /**
    * Explicit per-topic preference overrides.
-   * When absent, sensible defaults are inferred from source + intent.
+   * When absent, all topics default to false.
    */
   preferences: z
     .object({
@@ -56,6 +52,8 @@ const newsletterSchema = z.object({
       earlyAccess: z.boolean().optional(),
     })
     .optional(),
+  consentAccepted: z.boolean().optional(),
+  turnstileToken: z.string().max(2048).optional(),
 
   // Attribution
   utmSource: z.string().optional().nullable(),
@@ -70,14 +68,13 @@ type NewsletterData = z.infer<typeof newsletterSchema>;
 // ============================================================================
 
 interface SourceConfig {
-  subscriptions: SubscriptionType[];
   resolvedPrefs: {
     productUpdates: boolean;
     nutritionInsights: boolean;
     programOffers: boolean;
     earlyAccess: boolean;
   };
-  eventType: EventType;
+  eventType: 'newsletter_signup' | 'fine_print_signup';
 }
 
 function resolveSourceConfig(data: NewsletterData): SourceConfig {
@@ -88,24 +85,18 @@ function resolveSourceConfig(data: NewsletterData): SourceConfig {
     source === 'home_fine_print' ||
     source === 'landing_the_fine_print';
 
-  // Subscription mapping
-  // Footer / product-update sources get both for backward compat.
-  // Nurture / Fine Print sources get email_marketing only.
-  const subscriptions: SubscriptionType[] = isNurture
-    ? ['email_marketing']
-    : ['email_marketing', 'product_updates'];
-
-  // Preference defaults inferred from intent, then overridden by explicit payload
+  // Signup origin does not imply a marketing subscription.
+  // No topic is enabled by default. A visitor must explicitly select topics.
   const resolvedPrefs = {
-    productUpdates: preferences?.productUpdates ?? !isNurture,
-    nutritionInsights: preferences?.nutritionInsights ?? isNurture,
-    programOffers: preferences?.programOffers ?? isNurture,
-    earlyAccess: preferences?.earlyAccess ?? isNurture,
+    productUpdates: preferences?.productUpdates ?? false,
+    nutritionInsights: preferences?.nutritionInsights ?? false,
+    programOffers: preferences?.programOffers ?? false,
+    earlyAccess: preferences?.earlyAccess ?? false,
   };
 
-  const eventType: EventType = isNurture ? 'fine_print_signup' : 'newsletter_signup';
+  const eventType: 'newsletter_signup' | 'fine_print_signup' = isNurture ? 'fine_print_signup' : 'newsletter_signup';
 
-  return { subscriptions, resolvedPrefs, eventType };
+  return { resolvedPrefs, eventType };
 }
 
 // ============================================================================
@@ -117,20 +108,21 @@ function resolveSourceConfig(data: NewsletterData): SourceConfig {
  *
  * Unified newsletter / marketing opt-in handler.
  *
- * Sources:
- *   footer_newsletter        → product_updates + email_marketing subscriptions
- *   home_fine_print          → email_marketing + nurture preferences
- *   landing_the_fine_print   → email_marketing + nurture preferences
- *   checkout_opt_in          → respects explicit `preferences` payload
- *   journal_onboarding_opt_in → respects explicit `preferences` payload
+ * Every marketing topic must be explicit and confirmed through double opt-in.
  *
- * Backward compat: existing footer callers only send { email, source }
- * and continue to work without modification.
+ * Legacy callers without consent and challenge proof are rejected.
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const validationResult = newsletterSchema.safeParse(body);
+    const ingress = isTrustedAcquisitionIngress(request.headers);
+    if (!ingress.ok) {
+      return NextResponse.json({ error: 'Secure signup is temporarily unavailable.' }, { status: ingress.reason === 'not_configured' ? 503 : 403 });
+    }
+    const body = await readBoundedJson(request);
+    if (!body.ok) {
+      return NextResponse.json({ error: body.reason === 'too_large' ? 'Request too large.' : 'Invalid JSON body.' }, { status: 400 });
+    }
+    const validationResult = newsletterSchema.safeParse(body.value);
 
     if (!validationResult.success) {
       return NextResponse.json(
@@ -140,85 +132,47 @@ export async function POST(request: NextRequest) {
     }
 
     const data: NewsletterData = validationResult.data;
-    const { subscriptions, resolvedPrefs, eventType } = resolveSourceConfig(data);
+    const { resolvedPrefs, eventType } = resolveSourceConfig(data);
+    if (data.consentAccepted !== true || !hasAnyEmailTopic(normalizeEmailTopicPreferences(resolvedPrefs))) {
+      return NextResponse.json({ error: 'Select at least one email topic and confirm your consent.' }, { status: 400 });
+    }
 
-    // Upsert person (never downgrades status)
+    const limit = checkPublicAcquisitionRateLimit(request, data.email, Date.now(), true);
+    if (!limit.allowed) {
+      return NextResponse.json({ error: 'Too many signup attempts. Please try again shortly.' }, {
+        status: 429,
+        headers: { 'Retry-After': String(limit.retryAfterSeconds) },
+      });
+    }
+
+    const challenge = await verifyTurnstileToken(data.turnstileToken, 'email_newsletter');
+    if (!challenge.ok) {
+      const status = challenge.reason === 'not_configured' || challenge.reason === 'unavailable' ? 503 : 400;
+      return NextResponse.json({ error: status === 503 ? 'Secure signup is temporarily unavailable.' : 'Please complete the security check.' }, { status });
+    }
+
+    // Creating a People record does not grant email consent. The service
+    // defaults new records to marketing opt-out; confirmation activates later.
     const person = await upsertPerson({
       email: data.email,
       firstName: data.firstName || null,
       lastName: data.lastName || null,
       status: 'marketing_only',
       source: data.source,
-      emailOptIn: true,
       utmSource: data.utmSource || null,
       utmMedium: data.utmMedium || null,
       utmCampaign: data.utmCampaign || null,
     });
 
-    // Ensure all resolved subscriptions are active
-    for (const type of subscriptions) {
-      await ensureSubscription({ personId: person.id, type });
-    }
-
-    // Write fine-grained email preferences
-    await upsertEmailPreferences({
+    const consentResult = await beginEmailConsent({
       personId: person.id,
-      productUpdates: resolvedPrefs.productUpdates,
-      nutritionInsights: resolvedPrefs.nutritionInsights,
-      programOffers: resolvedPrefs.programOffers,
-      earlyAccess: resolvedPrefs.earlyAccess,
-    });
-
-    // Audit log
-    await logEvent({
-      personId: person.id,
-      eventType,
+      email: person.email,
       source: data.source,
-      channel: 'web',
-      metadata: {
-        intent: data.intent ?? null,
-        preferences: resolvedPrefs,
-        utmSource: data.utmSource ?? null,
-        utmMedium: data.utmMedium ?? null,
-        utmCampaign: data.utmCampaign ?? null,
-      },
-    });
-
-    // n8n webhook
-    const siteUrl = getSiteOriginOrDefault('https://myfinediet.com');
-    const unsubscribeUrl = buildUnsubscribeUrl(siteUrl, person.id, person.email);
-
-    await emitN8nWebhook({
-      kind: eventType,
-      person: {
-        id: person.id,
-        email: person.email,
-        firstName: person.first_name,
-        lastName: person.last_name,
-        status: person.status,
-        unsubscribeUrl,
-      },
-      subscriptions: subscriptions.map((type) => ({
-        subscription_type: type,
-        program_slug: null,
-        is_active: true,
-      })),
+      eventType,
       preferences: resolvedPrefs,
-      event: {
-        event_type: eventType,
-        source: data.source,
-        metadata: { intent: data.intent ?? null },
-      },
-      context: {
-        source_path: null,
-        redirect_path: null,
-        utm_source: data.utmSource ?? null,
-        utm_medium: data.utmMedium ?? null,
-        utm_campaign: data.utmCampaign ?? null,
-      },
     });
 
-    return NextResponse.json({ ok: true }, { status: 200 });
+    return NextResponse.json({ ok: true, confirmationRequired: consentResult.queued }, { status: 200 });
   } catch (error) {
     console.error('Newsletter API error:', error);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });

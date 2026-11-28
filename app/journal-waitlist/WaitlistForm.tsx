@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/Button';
 import { WaitlistContent } from '@/lib/contentTypes';
 import BuyOfferButton from '@/components/checkout/BuyOfferButton';
 import { CheckoutEmailOptIn } from '@/components/newsletter/CheckoutEmailOptIn';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 type GoalOption = 'Energy' | 'Digestion' | 'Weight' | 'Clarity' | 'Sleep' | 'Other';
 
@@ -77,6 +79,7 @@ export function WaitlistForm({ content }: WaitlistFormProps) {
     status: 'idle',
     message: '',
   });
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   const urlContext = useMemo(() => getUrlContext(), []);
 
@@ -103,7 +106,20 @@ export function WaitlistForm({ content }: WaitlistFormProps) {
         programSlug: 'journal',
         source: 'journal_waitlist',
         source_path: urlContext.source_path,
+        turnstileToken,
       };
+
+      const anyOptIn = formData.optInNutrition || formData.optInEarlyAccess;
+      if (anyOptIn) {
+        payload.marketingSignup = {
+          consentAccepted: true,
+          preferences: {
+            nutritionInsights: formData.optInNutrition,
+            earlyAccess: formData.optInEarlyAccess,
+            programOffers: formData.optInEarlyAccess,
+          },
+        };
+      }
 
       if (urlContext.redirect_path) payload.redirect_path = urlContext.redirect_path;
       if (urlContext.utm_source) payload.utm_source = urlContext.utm_source;
@@ -126,31 +142,10 @@ export function WaitlistForm({ content }: WaitlistFormProps) {
         return;
       }
 
-      // Fire-and-forget email preference opt-in if at least one checkbox is checked
-      const anyOptIn = formData.optInNutrition || formData.optInEarlyAccess;
-      if (anyOptIn) {
-        fetch('/api/people/newsletter', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: formData.email,
-            source: 'journal_onboarding_opt_in',
-            intent: 'nurture_marketing',
-            preferences: {
-              nutritionInsights: formData.optInNutrition,
-              earlyAccess: formData.optInEarlyAccess,
-              programOffers: formData.optInEarlyAccess,
-            },
-          }),
-        }).catch(() => {
-          // Non-critical — do not surface to user
-        });
-      }
-
       setFormState({
         status: 'success',
         message:
-          content.successMessage ||
+          (anyOptIn ? 'You are on the waitlist. Check your inbox to confirm your email preferences.' : content.successMessage) ||
           "Thank you! You've been added to the waitlist. We'll be in touch soon.",
       });
 
@@ -167,6 +162,8 @@ export function WaitlistForm({ content }: WaitlistFormProps) {
         message:
           error instanceof Error ? error.message : 'Something went wrong. Please try again.',
       });
+    } finally {
+      reset();
     }
   };
 
@@ -402,12 +399,14 @@ export function WaitlistForm({ content }: WaitlistFormProps) {
                 </div>
               )}
 
+              <TurnstileField action="email_waitlist" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
+
               <div className="pt-2">
                 <Button
                   type="submit"
                   variant="primary"
                   size="lg"
-                  disabled={formState.status === 'submitting'}
+                  disabled={formState.status === 'submitting' || !turnstileToken}
                   className="w-full"
                 >
                   {formState.status === 'submitting'

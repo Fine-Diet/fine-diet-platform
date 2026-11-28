@@ -344,3 +344,93 @@ Everything should map back to:
 * **who the user is**
 * **why they opted in**
 * **what they agreed to receive**
+
+## 16. Source Hardening (Unreleased)
+
+The isolated source-only email hardening patch adds:
+
+* Turnstile Siteverify with action/hostname checks and bounded signup requests.
+* Default-deny marketing enrollment with an expiring, one-use confirmation link.
+* Campaign-time confirmation, topic, subscription, unsubscribe, and suppression checks.
+* Verified Resend bounce/complaint suppression and a narrowly scoped DOI outbox processor.
+
+Required runtime configuration before production use:
+
+* `TURNSTILE_SECRET_KEY`
+* `NEXT_PUBLIC_TURNSTILE_SITE_KEY`
+* `TURNSTILE_ALLOWED_HOSTNAMES` (comma-separated exact hostnames)
+* `EMAIL_MANAGEMENT_SECRET` (long random secret for signed consent links)
+* `ACQUISITION_EDGE_SECRET` (private shared secret injected by the
+  trusted edge as `x-fd-edge-auth`; required in production for newsletter,
+  waitlist, legacy waitlist, and assessment email-capture requests)
+
+Optional sender separation settings are `RESEND_MARKETING_FROM`, `RESEND_MARKETING_REPLY_TO`,
+`RESEND_TRANSACTIONAL_FROM`, and `RESEND_TRANSACTIONAL_REPLY_TO`. If absent, current
+sender addresses remain in use. No DNS or provider changes are implied by these settings.
+This source patch is not deployed; production configuration and sending remain separately
+controlled and require explicit authorization. The rate limiter is process-local defense
+in depth. The trusted edge must strip any client-supplied `x-fd-edge-auth` and
+`cf-connecting-ip`, inject the secret, and overwrite the IP header from its
+authenticated client connection. The application does not trust `x-real-ip` or
+`x-forwarded-for`; without a platform-attested IP, only the bounded per-email
+bucket applies. Configure a distributed edge/shared-store limit and block direct
+origin access before production use. Missing edge secret fails closed with 503;
+the required secret and edge behavior have not been configured or verified here.
+
+Waitlist events are not sent to n8n unless the shared `programOffers` eligibility
+check passes and `N8N_WAITLIST_CONSENT_ENFORCEMENT_VERIFIED=true` is explicitly
+configured. That setting is an operator attestation that the hosted workflow checks
+current persisted consent and suppression immediately before any marketing send. The
+source also rechecks consent in the webhook emitter immediately before network I/O.
+No hosted n8n workflow export has been reviewed, so leave the setting unset and this
+dispatch remains fail-closed. Transactional assessment capture remains a separate
+event path.
+
+The unapplied migration `20261108070157_email_security_atomicity.sql` adds guarded
+consent/suppression RPCs and a database trigger that preserves existing suppression
+metadata. Application code expects that migration to be applied before deployment;
+no hosted database was changed as part of this source task.
+
+### R3 correction notes
+
+The follow-up migration `20261109090000_email_security_r3_atomicity.sql` is
+also unapplied and must be reviewed against a current hosted schema before any
+rollout. It makes unsubscribe one transaction, invalidates pending DOI state,
+and adds a transactionally inserted confirmation notification to the existing
+`webhook_outbox`. It also adds DOI provider first-attempt tracking so unknown
+provider outcomes are not retried outside a 23-hour safety window.
+
+Confirmation notifications are delivered by the protected communications
+outbox route. The worker uses guarded claims, bounded attempts, and a stable
+`deliveryId`/`Idempotency-Key`; hosted n8n consumers must durably deduplicate
+that key before triggering follow-on messages. A timeout or database failure
+after a consumer accepts a notification can cause a retry, so at-least-once
+delivery remains the contract.
+
+The local assessment dispatcher requires `N8N_EMAIL_CAPTURE_WEBHOOK_TOKEN` as a
+server-only Bearer credential in addition to `CRON_SECRET` and
+`N8N_WEBHOOK_URL`. The paired n8n Webhook node must be configured for Header
+authentication with `Authorization: Bearer <same token>` in a separately
+authorized Gate 1 operation. This source contract does not configure or verify
+hosted n8n credentials or publish a workflow.
+
+Both public acquisition bodies and Resend webhook bodies are now consumed as
+streams and cancelled once their byte limit is exceeded. The process-local
+rate limiter still does not provide a distributed quota. Production must have
+edge-authenticated ingress, direct-origin protection, and edge/shared-store
+rate limits. Existing verification of hosted edge rules, n8n workflow content,
+Resend account state, DNS records, and sender setup remains a launch gate.
+
+No hosted migration, provider activation, DNS/edge/workflow change, live send,
+paid upgrade, or mailbox license is included in R3.
+
+### R4 source-only corrections
+
+The unsubscribe endpoint now uses bounded streaming JSON parsing (8 KiB) and rejects
+confirmation tokens over 4 KiB. Stale DOI rows with no `provider_first_attempt_at`
+are marked failed for operator review; the worker does not resend an outcome whose
+idempotency window cannot be established. The R3 migration replaces only a named,
+single-column event-type check after validating its expected deparsed form, leaving
+other `people_events` checks intact. RLS and both confirmation/unsubscribe lock orders
+are covered by disposable PostgreSQL 17 tests. These source changes do not apply the
+migrations or verify any hosted schema/workflow.

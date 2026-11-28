@@ -9,6 +9,7 @@
 import React from 'react';
 import { useEmailCaptureState } from './useEmailCaptureState';
 import type { SubmissionData } from '@/lib/assessments/results/types';
+import { TurnstileField } from '@/components/security/TurnstileField';
 
 export function EmailYourResults({
   submissionData,
@@ -28,6 +29,9 @@ export function EmailYourResults({
     sentEmail,
     sendToEmail,
     submitForm,
+    turnstileToken,
+    setTurnstileToken,
+    turnstileResetKey,
   } = useEmailCaptureState(submissionData, 'results');
 
   if (emailState === 'checking') {
@@ -49,12 +53,13 @@ export function EmailYourResults({
   if (emailState === 'logged_in' && authUser) {
     return (
       <div className="text-center">
+        <TurnstileField action="assessment_email_capture" resetKey={turnstileResetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
         <button
           onClick={async () => {
             if (await sendToEmail(authUser.email)) onSuccess?.();
           }}
           className="w-full px-6 py-4 rounded-full text-base font-semibold text-[#0A0800] bg-neutral-100 hover:opacity-90 transition-opacity disabled:opacity-50"
-          disabled={isSubmitting}
+          disabled={isSubmitting || !turnstileToken}
         >
           {isSubmitting ? 'Sending...' : 'Email your results'}
         </button>
@@ -69,12 +74,13 @@ export function EmailYourResults({
   if (emailState === 'guest_with_email' && submissionData.email) {
     return (
       <div className="text-center">
+        <TurnstileField action="assessment_email_capture" resetKey={turnstileResetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
         <button
           onClick={async () => {
             if (await sendToEmail(submissionData.email!)) onSuccess?.();
           }}
           className="w-full px-6 py-4 rounded-full text-base font-semibold text-[#0A0800] bg-neutral-100 hover:opacity-90 transition-opacity disabled:opacity-50"
-          disabled={isSubmitting}
+          disabled={isSubmitting || !turnstileToken}
         >
           {isSubmitting ? 'Sending...' : 'Email your results'}
         </button>
@@ -88,6 +94,7 @@ export function EmailYourResults({
   // Guest no email - show inline input
   return (
     <form onSubmit={submitForm} className="mb-0">
+      <TurnstileField action="assessment_email_capture" resetKey={turnstileResetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
       <div className="flex flex-col sm:flex-row gap-3 mx-auto">
         <div className="flex-1 relative">
           <input

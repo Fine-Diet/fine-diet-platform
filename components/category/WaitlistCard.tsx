@@ -2,6 +2,8 @@
 
 import { useState, FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface WaitlistCardProps {
   title: string;
@@ -22,6 +24,7 @@ export const WaitlistCard = ({
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   // Derive source if not provided
   const derivedSource = source || `category_${programSlug}_waitlist`;
@@ -43,6 +46,11 @@ export const WaitlistCard = ({
       return;
     }
 
+    if (!turnstileToken) {
+      setStatus('error');
+      setMessage('Please complete the security check.');
+      return;
+    }
     setStatus('submitting');
     setMessage('');
 
@@ -58,6 +66,7 @@ export const WaitlistCard = ({
           smsOptIn: true, // Implied by phone collection
           programSlug,
           source: derivedSource,
+          turnstileToken,
         }),
       });
 
@@ -76,6 +85,8 @@ export const WaitlistCard = ({
     } catch (error) {
       setStatus('error');
       setMessage(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+    } finally {
+      reset();
     }
   };
 
@@ -141,6 +152,7 @@ export const WaitlistCard = ({
                   "
                 />
               </div>
+              <TurnstileField action="email_waitlist" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
               {status === 'error' && (
                 <div className="bg-semantic-error/20 border border-semantic-error/50 rounded-xl p-3">
                   <p className="text-sm text-white">{message}</p>
@@ -150,7 +162,7 @@ export const WaitlistCard = ({
                 type="submit"
                 variant="quaternary"
                 size="md"
-                disabled={status === 'submitting'}
+                disabled={status === 'submitting' || !turnstileToken}
                 className="whitespace-nowrap w-full"
               >
                 {status === 'submitting' ? 'Submitting...' : buttonLabel}

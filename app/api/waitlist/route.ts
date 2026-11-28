@@ -4,8 +4,9 @@ import {
   upsertPerson,
   ensureSubscription,
   logEvent,
-  emitN8nWebhook,
 } from '@/lib/peopleService';
+import { checkPublicAcquisitionRateLimit, isTrustedAcquisitionIngress, readBoundedJson, verifyTurnstileToken } from '@/lib/security/publicAcquisition';
+import { dispatchWaitlistN8nIfConsented } from '@/lib/emailWaitlistDispatch';
 
 /**
  * Legacy Waitlist Schema
@@ -17,6 +18,7 @@ const legacyWaitlistSchema = z.object({
   name: z.string().optional().nullable(),
   goal: z.enum(['Energy', 'Digestion', 'Weight', 'Clarity', 'Sleep', 'Other']).optional().nullable(),
   source: z.string().optional(), // Allow source override if passed
+  turnstileToken: z.string().max(2048).optional(),
 });
 
 type LegacyWaitlistData = z.infer<typeof legacyWaitlistSchema>;
@@ -36,9 +38,16 @@ type LegacyWaitlistData = z.infer<typeof legacyWaitlistSchema>;
  */
 export async function POST(request: NextRequest) {
   try {
+    const ingress = isTrustedAcquisitionIngress(request.headers);
+    if (!ingress.ok) {
+      return NextResponse.json({ ok: false, error: 'Secure signup is temporarily unavailable.' }, { status: ingress.reason === 'not_configured' ? 503 : 403 });
+    }
     // Parse and validate request body
-    const body = await request.json();
-    const validationResult = legacyWaitlistSchema.safeParse(body);
+    const body = await readBoundedJson(request);
+    if (!body.ok) {
+      return NextResponse.json({ ok: false, error: body.reason === 'too_large' ? 'Request too large.' : 'Invalid JSON body.' }, { status: 400 });
+    }
+    const validationResult = legacyWaitlistSchema.safeParse(body.value);
 
     if (!validationResult.success) {
       // Return legacy error format for backward compatibility
@@ -55,6 +64,19 @@ export async function POST(request: NextRequest) {
 
     const data: LegacyWaitlistData = validationResult.data;
     const source = data.source || 'legacy_waitlist';
+    const limit = checkPublicAcquisitionRateLimit(request, data.email, Date.now(), true);
+    if (!limit.allowed) {
+      return NextResponse.json({ ok: false, error: 'Too many signup attempts. Please try again shortly.' }, {
+        status: 429,
+        headers: { 'Retry-After': String(limit.retryAfterSeconds) },
+      });
+    }
+
+    const challenge = await verifyTurnstileToken(data.turnstileToken, 'email_waitlist');
+    if (!challenge.ok) {
+      const status = challenge.reason === 'not_configured' || challenge.reason === 'unavailable' ? 503 : 400;
+      return NextResponse.json({ ok: false, error: status === 503 ? 'Secure signup is temporarily unavailable.' : 'Please complete the security check.' }, { status });
+    }
 
     // Split name into firstName / lastName if provided
     let firstName: string | null = null;
@@ -101,9 +123,10 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    // 4. Emit n8n webhook (if enabled)
-    await emitN8nWebhook({
-      kind: 'waitlist_join',
+    // Fail closed: do not expose an address to n8n without confirmed program
+    // offer consent. Hosted n8n workflow behavior remains an external check.
+    await dispatchWaitlistN8nIfConsented({
+      personId: person.id,
       person: {
         id: person.id,
         email: person.email,

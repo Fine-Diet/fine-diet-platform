@@ -4,6 +4,8 @@ import { useState, FormEvent } from 'react';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
 import Link from 'next/link';
 import { FooterContent } from '@/lib/contentTypes';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface FooterProps {
   footerContent: FooterContent;
@@ -13,6 +15,8 @@ export const Footer = ({ footerContent }: FooterProps) => {
   const [email, setEmail] = useState('');
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -24,6 +28,11 @@ export const Footer = ({ footerContent }: FooterProps) => {
       return;
     }
 
+    if (!consentAccepted || !turnstileToken) {
+      setStatus('error');
+      setMessage('Please agree to receive product updates and complete the security check.');
+      return;
+    }
     setStatus('submitting');
     setMessage('');
 
@@ -36,6 +45,9 @@ export const Footer = ({ footerContent }: FooterProps) => {
         body: JSON.stringify({
           email,
           source: 'footer_newsletter',
+          consentAccepted,
+          preferences: { productUpdates: true },
+          turnstileToken,
         }),
       });
 
@@ -46,11 +58,13 @@ export const Footer = ({ footerContent }: FooterProps) => {
       }
 
       setStatus('success');
-      setMessage('You\'re in! Check your inbox for updates.');
+      setMessage('Please check your inbox and confirm your email preferences.');
       setEmail(''); // Clear form on success
     } catch (error) {
       setStatus('error');
       setMessage(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+    } finally {
+      reset();
     }
   };
 
@@ -79,7 +93,7 @@ export const Footer = ({ footerContent }: FooterProps) => {
                     placeholder="Email Address"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    disabled={status === 'submitting'}
+                    disabled={status === 'submitting' || !consentAccepted || !turnstileToken}
                     required
                     className="w-full px-4 py-3 pr-12 rounded-full text-xl placeholder:text-[#252018] placeholder:font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#252018] focus:ring-[#ACACAC] disabled:opacity-50"
                     style={{
@@ -87,6 +101,11 @@ export const Footer = ({ footerContent }: FooterProps) => {
                       color: '#252018',
                     }}
                   />
+                  <label className="mt-2 flex items-start gap-2 text-xs" style={{ color: '#ACACAC' }}>
+                    <input type="checkbox" checked={consentAccepted} onChange={(e) => setConsentAccepted(e.target.checked)} required />
+                    Email me Fine Diet product updates. I can unsubscribe at any time.
+                  </label>
+                  <TurnstileField action="email_newsletter" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
                   <button
                     type="submit"
                     disabled={status === 'submitting'}

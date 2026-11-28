@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyEmailToken } from '@/lib/emailLinks';
-import { upsertEmailPreferences } from '@/lib/peopleService';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import { readBoundedJson } from '@/lib/security/publicAcquisition';
 
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
 
 const unsubscribeSchema = z.object({
-  token: z.string().min(1),
+  token: z.string().min(1).max(4096),
   /**
    * 'all' — sets unsubscribe_all_at, disabling all sends for this person.
    * More granular scopes can be added here in the next pass (topic-level).
@@ -35,8 +35,11 @@ const unsubscribeSchema = z.object({
  */
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const parsed = unsubscribeSchema.safeParse(body);
+    const body = await readBoundedJson(request, 8 * 1024);
+    if (!body.ok) {
+      return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+    }
+    const parsed = unsubscribeSchema.safeParse(body.value);
 
     if (!parsed.success) {
       return NextResponse.json(
@@ -76,42 +79,15 @@ export async function POST(request: NextRequest) {
 
     const now = new Date().toISOString();
 
-    // Set global unsubscribe timestamp
-    await upsertEmailPreferences({
-      personId,
-      unsubscribeAllAt: now,
+    const { data: unsubscribed, error: unsubscribeError } = await supabaseAdmin.rpc('unsubscribe_person_email', {
+      p_person_id: personId,
+      p_email: person.email,
+      p_unsubscribed_at: now,
     });
-
-    // Deactivate all email_marketing subscriptions for this person
-    await supabaseAdmin
-      .from('subscriptions')
-      .update({ is_active: false, updated_at: now })
-      .eq('person_id', personId)
-      .eq('subscription_type', 'email_marketing');
-
-    // Update people.status to 'unsubscribed' (only if not already blocked)
-    const { data: currentPerson } = await supabaseAdmin
-      .from('people')
-      .select('status')
-      .eq('id', personId)
-      .single();
-
-    if (currentPerson && currentPerson.status !== 'blocked') {
-      await supabaseAdmin
-        .from('people')
-        .update({ status: 'unsubscribed', updated_at: now })
-        .eq('id', personId);
+    if (unsubscribeError || unsubscribed !== true) {
+      console.error('Atomic unsubscribe failed:', unsubscribeError?.message || 'person/email mismatch');
+      return NextResponse.json({ error: 'Could not process unsubscribe. Please retry.' }, { status: 500 });
     }
-
-    // Audit log
-    await supabaseAdmin.from('people_events').insert({
-      person_id: personId,
-      event_type: 'unsubscribed',
-      source: 'email_link',
-      channel: 'email',
-      metadata: { scope: 'all', via: 'unsubscribe_link' },
-      created_at: now,
-    });
 
     return NextResponse.json({ ok: true }, { status: 200 });
   } catch (error) {
