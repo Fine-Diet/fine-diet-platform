@@ -67,6 +67,7 @@ export function TurnstileField({ action, resetKey = 0, onToken, onExpire }: Turn
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
         action,
+        appearance: 'interaction-only',
         callback: (token: string) => onTokenRef.current(token),
         'expired-callback': () => { onTokenRef.current(''); onExpireRef.current?.(); },
         'error-callback': () => { onTokenRef.current(''); onExpireRef.current?.(); },
@@ -88,5 +89,5 @@ export function TurnstileField({ action, resetKey = 0, onToken, onExpire }: Turn
   }, [resetKey]);
 
   if (!siteKey) return <p role="status" className="text-xs text-red-600">Security verification is temporarily unavailable.</p>;
-  return <div ref={containerRef} role="group" aria-label="Security verification" className="min-h-[65px]" />;
+  return <div ref={containerRef} role="group" aria-label="Security verification" />;
 }
