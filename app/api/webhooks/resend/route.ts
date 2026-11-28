@@ -19,8 +19,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 import { Webhook } from 'svix';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import { isSuppressingResendEvent, suppressPersonEmail } from '@/lib/emailSuppression';
+import { readBoundedText } from '@/lib/security/publicAcquisition';
 
 // ---------------------------------------------------------------------------
 // Types (Resend webhook payload shapes)
@@ -45,6 +48,7 @@ interface ResendWebhookEvent {
 
 // Map Resend event type strings to our DB event_type values
 const EVENT_TYPE_MAP: Record<string, string> = {
+  'email.sent':             'sent',
   'email.delivered':        'delivered',
   'email.opened':           'opened',
   'email.clicked':          'clicked',
@@ -54,6 +58,49 @@ const EVENT_TYPE_MAP: Record<string, string> = {
   'email.failed':           'failed',
   'email.suppressed':       'suppressed',
 };
+
+const MARKETING_LEDGER_EVENT_TYPES = new Set(['delivered', 'bounced', 'complained', 'failed', 'suppressed']);
+const ATTEMPT_TAG_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+async function applyMarketingLedgerWebhook(
+  providerEventId: string,
+  providerMessageId: string,
+  eventType: string,
+  occurredAt: string,
+): Promise<void> {
+  if (!MARKETING_LEDGER_EVENT_TYPES.has(eventType)) return;
+  const { error } = await supabaseAdmin.rpc('apply_marketing_delivery_webhook', {
+    p_provider_event_id: providerEventId,
+    p_provider_message_id: providerMessageId,
+    p_event_type: eventType,
+    p_occurred_at: occurredAt,
+  });
+  if (error) throw error;
+}
+
+async function applyMarketingReceiptCandidate(input: {
+  providerEventId: string;
+  providerMessageId: string;
+  attemptTag: string;
+  sender: string;
+  recipient: string;
+  subject: string;
+  occurredAt: string;
+  signedPayloadSha256: string;
+}): Promise<void> {
+  const { data, error } = await supabaseAdmin.rpc('record_marketing_provider_receipt_candidate', {
+    p_provider_event_id: input.providerEventId,
+    p_provider_message_id: input.providerMessageId,
+    p_attempt_id: input.attemptTag,
+    p_sender: input.sender,
+    p_recipient: input.recipient,
+    p_subject: input.subject,
+    p_occurred_at: input.occurredAt,
+    p_signed_payload_sha256: input.signedPayloadSha256,
+  });
+  if (error) throw error;
+  if (data !== true) throw new Error('Marketing receipt candidate was not persisted');
+}
 
 // ---------------------------------------------------------------------------
 // Route handler
@@ -67,7 +114,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Read raw body — required for signature verification
-  const rawBody = await request.text();
+  const raw = await readBoundedText(request, 256 * 1024);
+  if (!raw.ok) return NextResponse.json({ error: raw.reason === 'too_large' ? 'Payload too large' : 'Invalid payload' }, { status: raw.reason === 'too_large' ? 413 : 400 });
+  const rawBody = raw.value;
 
   // Verify Svix signature
   const svixId        = request.headers.get('svix-id') ?? '';
@@ -106,15 +155,51 @@ export async function POST(request: NextRequest) {
   const resendMessageId = data.email_id;
   const campaignSlug    = data.tags?.campaign_slug ?? null;
   const clickUrl        = eventType === 'clicked' ? (data.click?.link ?? null) : null;
+  const hasAttemptTag = Object.prototype.hasOwnProperty.call(data.tags ?? {}, 'fd_attempt_id');
+  const attemptTag = hasAttemptTag ? data.tags?.fd_attempt_id : undefined;
+  const isReceiptCandidate = event.type === 'email.sent' && hasAttemptTag;
+  if (isReceiptCandidate && (typeof attemptTag !== 'string' || !ATTEMPT_TAG_PATTERN.test(attemptTag)
+    || data.to.length !== 1 || typeof data.from !== 'string' || typeof data.subject !== 'string')) {
+    return NextResponse.json({ error: 'Invalid signed attempt receipt candidate' }, { status: 400 });
+  }
+  const signedPayloadSha256 = isReceiptCandidate
+    ? createHash('sha256').update(rawBody, 'utf8').digest('hex')
+    : null;
+  const receiptCandidate = isReceiptCandidate ? {
+    providerEventId: svixId,
+    providerMessageId: resendMessageId,
+    attemptTag: attemptTag as string,
+    sender: data.from,
+    recipient: email.trim().toLowerCase(),
+    subject: data.subject as string,
+    occurredAt: event.created_at,
+    signedPayloadSha256: signedPayloadSha256 as string,
+  } : null;
 
   // Resolve person_id from email
-  const { data: person } = await supabaseAdmin
+  const { data: person, error: lookupError } = await supabaseAdmin
     .from('people')
     .select('id')
     .eq('email', email)
     .maybeSingle();
 
+  if (lookupError) {
+    console.error('Failed to resolve Resend webhook recipient:', lookupError.message);
+    return NextResponse.json({ error: 'Recipient lookup failed' }, { status: 500 });
+  }
+
   const personId = person?.id ?? null;
+
+  // Apply irreversible hard suppression before event dedupe so a replay can
+  // repair partial prior processing without ever reactivating an address.
+  if (personId && isSuppressingResendEvent(eventType)) {
+    try {
+      await suppressPersonEmail(personId, eventType as 'bounced' | 'complained' | 'suppressed', event.created_at);
+    } catch (error) {
+      console.error('Failed to apply Resend suppression:', error);
+      return NextResponse.json({ error: 'Suppression processing failed' }, { status: 500 });
+    }
+  }
 
   // Build metadata
   const metadata: Record<string, unknown> = {
@@ -145,6 +230,13 @@ export async function POST(request: NextRequest) {
   if (insertError) {
     // Postgres unique_violation (23505) means the dedup indexes caught a retry — treat as success
     if ((insertError as { code?: string }).code === '23505') {
+      try {
+        if (receiptCandidate) await applyMarketingReceiptCandidate(receiptCandidate);
+        await applyMarketingLedgerWebhook(svixId, resendMessageId, eventType, event.created_at ?? new Date().toISOString());
+      } catch (error) {
+        console.error('Failed to apply marketing delivery webhook:', error);
+        return NextResponse.json({ error: 'Delivery event processing failed' }, { status: 500 });
+      }
       return NextResponse.json({ ok: true, eventType, resendMessageId, deduped: true });
     }
     // Any other error: log and return 500 so Resend retries
@@ -154,6 +246,14 @@ export async function POST(request: NextRequest) {
       email,
     });
     return NextResponse.json({ error: 'DB insert failed' }, { status: 500 });
+  }
+
+  try {
+    if (receiptCandidate) await applyMarketingReceiptCandidate(receiptCandidate);
+    await applyMarketingLedgerWebhook(svixId, resendMessageId, eventType, event.created_at ?? new Date().toISOString());
+  } catch (error) {
+    console.error('Failed to apply marketing delivery webhook:', error);
+    return NextResponse.json({ error: 'Delivery event processing failed' }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, eventType, resendMessageId });

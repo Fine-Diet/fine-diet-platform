@@ -1,0 +1,11 @@
+import { useCallback, useState } from 'react';
+
+export function useTurnstileToken() {
+  const [token, setToken] = useState('');
+  const [resetKey, setResetKey] = useState(0);
+  const reset = useCallback(() => {
+    setToken('');
+    setResetKey((current) => current + 1);
+  }, []);
+  return { token, setToken, resetKey, reset };
+}

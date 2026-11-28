@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, FormEvent } from 'react';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface CheckoutEmailOptInProps {
   /**
@@ -34,6 +36,8 @@ export function CheckoutEmailOptIn({
   });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   const togglePref = (key: keyof typeof prefs) => {
     setPrefs((p) => ({ ...p, [key]: !p[key] }));
@@ -49,6 +53,11 @@ export function CheckoutEmailOptIn({
       setMessage('Please enter a valid email address.');
       return;
     }
+    if (!anyChecked || !consentAccepted || !turnstileToken) {
+      setStatus('error');
+      setMessage('Choose an email topic, agree to receive it, and complete the security check.');
+      return;
+    }
 
     setStatus('submitting');
     setMessage('');
@@ -62,6 +71,8 @@ export function CheckoutEmailOptIn({
           source: 'checkout_opt_in',
           intent: 'nurture_marketing',
           preferences: prefs,
+          consentAccepted,
+          turnstileToken,
         }),
       });
 
@@ -75,13 +86,15 @@ export function CheckoutEmailOptIn({
     } catch (err) {
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      reset();
     }
   };
 
   if (status === 'success') {
     return (
       <p className="text-sm text-white/70 antialiased text-center py-2">
-        Got it — you&apos;re on the list.
+        Check your inbox to confirm your email preferences.
       </p>
     );
   }
@@ -191,13 +204,19 @@ export function CheckoutEmailOptIn({
         </label>
       )}
 
+      <label className="flex items-start gap-2 text-xs text-white/70">
+        <input type="checkbox" checked={consentAccepted} onChange={(e) => setConsentAccepted(e.target.checked)} disabled={status === 'submitting'} required />
+        I agree to receive the selected Fine Diet email topics. I can unsubscribe at any time.
+      </label>
+      <TurnstileField action="email_newsletter" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
+
       {status === 'error' && (
         <p className="text-xs text-red-400 antialiased">{message}</p>
       )}
 
       <button
         type="submit"
-        disabled={status === 'submitting' || (!anyChecked && variant !== 'compact')}
+        disabled={status === 'submitting' || !anyChecked || !consentAccepted || !turnstileToken}
         className="w-full px-4 py-2 rounded-full text-sm font-semibold antialiased
           bg-neutral-700 hover:bg-neutral-600 text-white
           disabled:opacity-40 disabled:cursor-not-allowed

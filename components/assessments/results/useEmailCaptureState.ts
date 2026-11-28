@@ -23,6 +23,7 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabaseBrowser';
 import { resolveResultsContentVersion } from '@/lib/assessments/operationsContract';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 import type { SubmissionData } from '@/lib/assessments/results/types';
 
 export type EmailCaptureState =
@@ -40,6 +41,9 @@ export interface UseEmailCaptureState {
   setInputEmail: (value: string) => void;
   isSubmitting: boolean;
   error: string | null;
+  turnstileToken: string;
+  setTurnstileToken: (token: string) => void;
+  turnstileResetKey: number;
   sentEmail: string | null;
   /** Send to a known email (auth or submission). Returns true on success. */
   sendToEmail: (email: string) => Promise<boolean>;
@@ -59,6 +63,7 @@ export function useEmailCaptureState(
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentEmail, setSentEmail] = useState<string | null>(null);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey: turnstileResetKey, reset } = useTurnstileToken();
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +91,10 @@ export function useEmailCaptureState(
   }, [submissionData]);
 
   const sendToEmail = async (emailToUse: string): Promise<boolean> => {
+    if (!turnstileToken) {
+      setError('Please complete the security check.');
+      return false;
+    }
     setIsSubmitting(true);
     setError(null);
     try {
@@ -94,6 +103,7 @@ export function useEmailCaptureState(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: emailToUse,
+          turnstileToken,
           assessmentType: submissionData.assessment_type,
           assessmentVersion: submissionData.assessment_version,
           sessionId: submissionData.session_id,
@@ -117,6 +127,7 @@ export function useEmailCaptureState(
       return false;
     } finally {
       setIsSubmitting(false);
+      reset();
     }
   };
 
@@ -143,6 +154,9 @@ export function useEmailCaptureState(
     setInputEmail: handleSetInputEmail,
     isSubmitting,
     error,
+    turnstileToken,
+    setTurnstileToken,
+    turnstileResetKey,
     sentEmail,
     sendToEmail,
     submitForm,

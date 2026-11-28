@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, FormEvent } from 'react';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface FinePrintFormProps {
   /**
@@ -26,13 +28,15 @@ export function FinePrintForm({
 }: FinePrintFormProps) {
   const [email, setEmail] = useState('');
   const [prefs, setPrefs] = useState({
-    nutritionInsights: true,
-    programOffers: true,
-    earlyAccess: true,
+    nutritionInsights: false,
+    programOffers: false,
+    earlyAccess: false,
     productUpdates: false,
   });
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   const togglePref = (key: keyof typeof prefs) => {
     setPrefs((p) => ({ ...p, [key]: !p[key] }));
@@ -44,6 +48,11 @@ export function FinePrintForm({
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setStatus('error');
       setMessage('Please enter a valid email address.');
+      return;
+    }
+    if (!consentAccepted || !Object.values(prefs).some(Boolean) || !turnstileToken) {
+      setStatus('error');
+      setMessage('Choose an email topic, agree to receive it, and complete the security check.');
       return;
     }
 
@@ -59,6 +68,8 @@ export function FinePrintForm({
           source,
           intent: 'nurture_marketing',
           preferences: prefs,
+          consentAccepted,
+          turnstileToken,
         }),
       });
 
@@ -72,12 +83,14 @@ export function FinePrintForm({
     } catch (err) {
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      reset();
     }
   };
 
   if (status === 'success') {
     return (
-      <div className="text-center py-8 px-4">
+      <div className="text-center py-8 px-4" role="status" aria-live="polite" aria-atomic="true">
         <div className="mb-4 flex justify-center">
           <div className="w-14 h-14 rounded-full bg-denim-500/20 flex items-center justify-center">
             <svg className="w-7 h-7 text-denim-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -86,10 +99,10 @@ export function FinePrintForm({
           </div>
         </div>
         <h3 className="text-xl font-semibold text-white mb-2 antialiased">
-          You&apos;re on the list.
+          Confirm your email.
         </h3>
         <p className="text-base text-white/80 font-light antialiased">
-          Expect nutrition insights and early access straight to your inbox.
+          We sent a confirmation link. Your selected emails begin after you confirm.
         </p>
       </div>
     );
@@ -185,14 +198,20 @@ export function FinePrintForm({
       </div>
 
       {status === 'error' && (
-        <div className="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3">
+        <div role="alert" aria-live="assertive" className="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3">
           <p className="text-sm text-red-400 antialiased">{message}</p>
         </div>
       )}
 
+      <label className="flex items-start gap-2 text-xs text-white/70">
+        <input type="checkbox" checked={consentAccepted} onChange={(e) => setConsentAccepted(e.target.checked)} disabled={status === 'submitting'} required />
+        I agree to receive the selected Fine Diet email topics. I can unsubscribe at any time.
+      </label>
+      <TurnstileField action="email_newsletter" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
+
       <button
         type="submit"
-        disabled={status === 'submitting'}
+        disabled={status === 'submitting' || !consentAccepted || !turnstileToken || !Object.values(prefs).some(Boolean)}
         className="w-full px-5 py-3 rounded-full font-semibold text-base antialiased
           bg-gradient-to-bl from-denim-500 to-denim-900 text-neutral-900
           hover:opacity-90 transition-opacity

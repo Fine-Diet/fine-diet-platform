@@ -20,6 +20,8 @@
  */
 
 import { useState } from 'react';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 import type { LeadWaitlistCaptureV1Content } from '@/lib/modules/types';
 import {
   ConversionBandShell,
@@ -87,6 +89,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
   const [goal, setGoal] = useState<GoalOption | ''>('');
   const [state, setState] = useState<SubmitState>('idle');
   const [errors, setErrors] = useState<string[]>([]);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   function phoneRequired(): boolean {
     return variant === 'priority' || preferredChannel === 'sms' || smsOptIn;
@@ -97,6 +100,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
     if (!email.trim() || !EMAIL_RE.test(email.trim())) {
       next.push('Please enter a valid email address.');
     }
+    if (!turnstileToken) next.push('Please complete the security check.');
     const phoneTrimmed = phone.trim();
     if (phoneRequired() && !phoneTrimmed) {
       next.push('A phone number is required for this option.');
@@ -134,6 +138,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
     const payload: Record<string, unknown> = {
       name: resolvedName(),
       email: email.trim(),
+      turnstileToken,
       phone: phone.trim() || undefined,
       smsOptIn,
       smsConsentText: smsOptIn ? smsConsentText : undefined,
@@ -173,6 +178,8 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
     } catch {
       // Never surface backend internals; use the clean fallback.
       setState('error');
+    } finally {
+      reset();
     }
   }
 
@@ -325,10 +332,11 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
                 {errors.length > 0 ? errors[0] : errorFallback}
               </div>
             )}
+            <TurnstileField action="email_waitlist" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
 
             <button
               type="submit"
-              disabled={state === 'submitting'}
+              disabled={state === 'submitting' || !turnstileToken}
               className="w-full rounded-full bg-brand-900 px-8 py-4 text-base font-semibold text-white transition-colors hover:bg-brand-800 disabled:opacity-50"
             >
               {state === 'submitting' ? submittingLabel : content.ctaLabel}
@@ -440,10 +448,11 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
               {errors.length > 0 ? errors[0] : errorFallback}
             </div>
           )}
+            <TurnstileField action="email_waitlist" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
 
           <button
             type="submit"
-            disabled={state === 'submitting'}
+            disabled={state === 'submitting' || !turnstileToken}
             className="w-full rounded-md bg-brand-900 px-4 py-3 text-base font-semibold text-white transition-colors hover:bg-brand-800 disabled:opacity-50"
           >
             {state === 'submitting' ? submittingLabel : content.ctaLabel}

@@ -32,6 +32,8 @@ export type EventType =
   | 'sms_sent' 
   | 'unsubscribed' 
   | 'preference_update'
+  | 'email_consent_pending'
+  | 'email_consent_confirmed'
   // Fine Print signup (existing)
   | 'fine_print_signup'
   // Fine Print nurture sequence tracking
@@ -221,7 +223,9 @@ export async function upsertPerson(args: UpsertPersonArgs): Promise<Person> {
     utm_source: args.utmSource || existingPerson?.utm_source || null,
     utm_medium: args.utmMedium || existingPerson?.utm_medium || null,
     utm_campaign: args.utmCampaign || existingPerson?.utm_campaign || null,
-    email_marketing_opt_in: args.emailOptIn !== undefined ? args.emailOptIn : (existingPerson?.email_marketing_opt_in ?? true),
+    // New People records are default-deny for marketing. Existing consent is
+    // preserved unless a caller explicitly changes it.
+    email_marketing_opt_in: args.emailOptIn !== undefined ? args.emailOptIn : (existingPerson?.email_marketing_opt_in ?? false),
     email_opt_in_at: emailOptInAt,
     sms_marketing_opt_in: args.smsOptIn !== undefined ? args.smsOptIn : (existingPerson?.sms_marketing_opt_in ?? false),
     sms_opt_in_at: smsOptInAt,
@@ -414,22 +418,26 @@ export async function upsertEmailPreferences(
 // Emit N8N Webhook
 // ============================================================================
 
-export async function emitN8nWebhook(payload: any): Promise<void> {
+export async function emitN8nWebhook(
+  payload: any,
+  options: { beforeSend?: () => Promise<boolean> } = {},
+): Promise<boolean> {
   // Phase 2 / Step 2: Load feature flag from CMS, with env var override
   const envOverride = process.env.ENABLE_N8N_WEBHOOK === 'true';
   const flags = await getFeatureFlags();
   const isEnabled = envOverride || flags.enableN8nWebhook;
 
   if (!isEnabled) {
-    return;
+    return false;
   }
 
   const webhookUrl = process.env.N8N_PEOPLE_WEBHOOK_URL;
   if (!webhookUrl) {
-    return;
+    return false;
   }
 
   try {
+    if (options.beforeSend && !await options.beforeSend()) return false;
     const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: {
@@ -440,9 +448,12 @@ export async function emitN8nWebhook(payload: any): Promise<void> {
 
     if (!response.ok) {
       console.warn(`N8N webhook returned status ${response.status}`);
+      return false;
     }
+    return true;
   } catch (error) {
     // Swallow errors - log only
     console.warn('N8N webhook failed:', error);
+    return false;
   }
 }

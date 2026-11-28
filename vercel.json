@@ -1,4 +1,5 @@
 {
+  "buildCommand": "next build",
   "crons": [
     {
       "path": "/api/cron/reconcile-entitlements",
@@ -7,6 +8,10 @@
     {
       "path": "/api/cron/process-nds-queue",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/communications/process-email-outbox",
+      "schedule": "*/5 * * * *"
     }
   ],
   "git": {

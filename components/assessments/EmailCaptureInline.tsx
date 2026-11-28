@@ -6,6 +6,8 @@
 import React, { useState } from 'react';
 import { trackEmailCaptured } from '@/lib/assessmentAnalytics';
 import { Button } from '@/components/ui/Button';
+import { TurnstileField } from '@/components/security/TurnstileField';
+import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 
 interface EmailCaptureInlineProps {
   assessmentType: string;
@@ -32,10 +34,12 @@ export function EmailCaptureInline({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { token: turnstileToken, setToken: setTurnstileToken, resetKey, reset } = useTurnstileToken();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || isSubmitting) return;
+    if (!turnstileToken) { setError('Please complete the security check.'); return; }
 
     setIsSubmitting(true);
     setError(null);
@@ -52,6 +56,7 @@ export function EmailCaptureInline({
           assessmentType,
           assessmentVersion,
           email,
+          turnstileToken,
           levelId,
           resultsVersion,
           submissionId,
@@ -80,6 +85,7 @@ export function EmailCaptureInline({
       // Don't block UI - allow retry
     } finally {
       setIsSubmitting(false);
+      reset();
     }
   };
 
@@ -111,7 +117,7 @@ export function EmailCaptureInline({
           />
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !turnstileToken}
             className="absolute right-2 top-1/2 -translate-y-1/2 p-2 pr-5 disabled:opacity-50"
           >
             <svg
@@ -135,6 +141,7 @@ export function EmailCaptureInline({
           <p className="text-sm text-red-400 antialiased">{error}</p>
         </div>
       )}
+      <TurnstileField action="assessment_email_capture" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
     </form>
   );
 }

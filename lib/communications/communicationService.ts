@@ -7,6 +7,11 @@
 
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import { sendSms, getActiveSmsProvider } from './smsProvider';
+import { getEmailConsentRetry, getProviderRetrySafeBefore, isEmailConsentExpired, RESEND_IDEMPOTENCY_SAFE_WINDOW_MS } from './emailConsentRetry';
+import { getEmailSender } from '@/lib/emailSenderConfig';
+import { deriveDirectConsentDelivery } from '@/lib/emailConsent';
+import { SERVER_OWNED_CONFIRMATION_WEBHOOK } from '@/lib/serverOwnedEmail';
+export { getEmailConsentRetry } from './emailConsentRetry';
 
 export type CommunicationChannel = 'email' | 'sms';
 export type CommunicationStatus =
@@ -390,4 +395,391 @@ export async function processPendingSmsMessages(limit = 10): Promise<{
     failed,
     errors,
   };
+}
+
+/** Server-owned fence for one fresh outbox row during a Production canary. */
+type EmailDispatchCanary = {
+  id: string;
+  recipient: string;
+  createdAtOrAfter: string;
+  suppressionOnly: boolean;
+};
+
+/**
+ * Processes only newsletter double-opt-in messages. It deliberately does not
+ * drain unrelated email rows from the shared outbox. Confirmation messages
+ * remain transactional and are retried independently of marketing consent.
+ */
+export async function processPendingEmailConsentMessages(limit = 10, canary?: EmailDispatchCanary): Promise<{
+  processed: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+  retried: number;
+  errors: string[];
+}> {
+  const batchLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 10;
+  const now = new Date().toISOString();
+  if (!canary) {
+    const staleBefore = new Date(Date.now() - 15 * 60_000).toISOString();
+    const idempotencySafeBefore = getProviderRetrySafeBefore();
+    // Rows claimed by a prior worker before this timestamp was introduced have
+    // no evidence that a provider idempotency key is still safe. Close them for
+    // operator review rather than blindly resending an uncertain email.
+    const { error: unknownAttemptError } = await supabaseAdmin
+      .from('communication_outbox')
+      .update({ status: 'failed', provider_error: 'provider_outcome_unknown_missing_first_attempt_at', failed_at: now, updated_at: now })
+      .eq('channel', 'email')
+      .eq('campaign_key', 'newsletter_double_opt_in')
+      .eq('status', 'sending')
+      .is('provider_first_attempt_at', null)
+      .lt('updated_at', staleBefore);
+    if (unknownAttemptError) throw new Error(`Failed to close unknown legacy consent sends: ${unknownAttemptError.message}`);
+
+    const { error: expiredUnknownError } = await supabaseAdmin
+      .from('communication_outbox')
+      .update({ status: 'failed', provider_error: 'provider_outcome_unknown_idempotency_window_expired', failed_at: now, updated_at: now })
+      .eq('channel', 'email').eq('campaign_key', 'newsletter_double_opt_in').in('status', ['pending', 'scheduled', 'sending'])
+      .lt('provider_first_attempt_at', idempotencySafeBefore);
+    if (expiredUnknownError) throw new Error(`Failed to close uncertain consent sends: ${expiredUnknownError.message}`);
+    const { error: exhaustedRecoveryError } = await supabaseAdmin
+      .from('communication_outbox')
+      .update({ status: 'failed', provider_error: 'stale_claim_attempts_exhausted', failed_at: now, updated_at: now })
+      .eq('channel', 'email')
+      .eq('campaign_key', 'newsletter_double_opt_in')
+      .eq('status', 'sending')
+      .gte('attempts', 3)
+      .lt('updated_at', staleBefore);
+    if (exhaustedRecoveryError) throw new Error(`Failed to close exhausted consent email claims: ${exhaustedRecoveryError.message}`);
+
+    const { error: staleRecoveryError } = await supabaseAdmin
+      .from('communication_outbox')
+      .update({ status: 'pending', scheduled_for: null, provider_error: 'recovered_stale_claim', updated_at: now })
+      .eq('channel', 'email')
+      .eq('campaign_key', 'newsletter_double_opt_in')
+      .eq('status', 'sending')
+      .lt('attempts', 3).gte('provider_first_attempt_at', idempotencySafeBefore)
+      .lt('updated_at', staleBefore);
+    if (staleRecoveryError) throw new Error(`Failed to recover stale consent email claims: ${staleRecoveryError.message}`);
+  }
+
+  let pendingMessages = supabaseAdmin
+    .from('communication_outbox')
+    .select('*')
+    .eq('channel', 'email')
+    .eq('campaign_key', 'newsletter_double_opt_in')
+    .in('status', ['pending', 'scheduled'])
+    .lt('attempts', 3)
+    .or(`scheduled_for.is.null,scheduled_for.lte.${now}`);
+  if (canary) {
+    pendingMessages = pendingMessages.eq('id', canary.id).eq('to_address', canary.recipient)
+      .gte('created_at', canary.createdAtOrAfter).eq('attempts', 0)
+      .is('provider_first_attempt_at', null);
+  }
+  const { data: messages, error } = await pendingMessages.order('created_at', { ascending: true }).limit(batchLimit);
+
+  if (error) throw new Error(`Failed to fetch pending consent emails: ${error.message}`);
+
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+  let retried = 0;
+  const errors: string[] = [];
+
+  for (const message of (messages || []) as OutboxMessage[]) {
+    const startedAt = new Date().toISOString();
+    const firstAttemptAt = (message as OutboxMessage & { provider_first_attempt_at?: string | null }).provider_first_attempt_at || startedAt;
+    const { data: claimed, error: claimError } = await supabaseAdmin
+      .from('communication_outbox')
+      .update({ status: 'sending', attempts: (message.attempts || 0) + 1, provider_first_attempt_at: firstAttemptAt, updated_at: startedAt })
+      .eq('id', message.id)
+      .eq('attempts', message.attempts)
+      .in('status', ['pending', 'scheduled'])
+      .select('id')
+      .maybeSingle();
+    if (claimError) {
+      errors.push(`${message.id}: could not claim message`);
+      continue;
+    }
+    if (!claimed) continue;
+
+    const { data: person, error: personError } = await supabaseAdmin
+      .from('people')
+      .select('metadata')
+      .eq('id', message.person_id)
+      .maybeSingle();
+    const messageTokenHash = message.metadata?.consentTokenHash;
+    const pending = (person?.metadata as Record<string, any> | null)?.emailConsentPending;
+    const suppressed = Boolean((person?.metadata as Record<string, any> | null)?.emailSuppression);
+    if (personError || !person || suppressed || !messageTokenHash || pending?.tokenHash !== messageTokenHash) {
+      skipped++;
+      await supabaseAdmin.from('communication_outbox').update({
+        status: 'skipped', provider_error: personError?.message || 'consent_request_no_longer_pending',
+        updated_at: new Date().toISOString(),
+      }).eq('id', message.id);
+      await recordCommunicationEvent({
+        outboxId: message.id, personId: message.person_id, campaignKey: message.campaign_key,
+        channel: 'email', provider: 'resend', eventType: 'skipped',
+        metadata: { reason: 'consent_request_no_longer_pending' },
+      });
+      continue;
+    }
+
+    if (isEmailConsentExpired(pending?.createdAt)) {
+      skipped++;
+      await supabaseAdmin.from('communication_outbox').update({
+        status: 'skipped', provider_error: 'consent_request_expired', updated_at: new Date().toISOString(),
+      }).eq('id', message.id);
+      await recordCommunicationEvent({
+        outboxId: message.id, personId: message.person_id, campaignKey: message.campaign_key,
+        channel: 'email', provider: 'resend', eventType: 'skipped',
+        metadata: { reason: 'consent_request_expired' },
+      });
+      continue;
+    }
+
+    const direct = deriveDirectConsentDelivery(message.body ?? '', String(messageTokenHash));
+    if (!direct.ok) {
+      skipped++;
+      await supabaseAdmin.from('communication_outbox').update({
+        status: 'skipped', provider_error: 'direct_confirmation_link_rejected',
+        updated_at: new Date().toISOString(),
+      }).eq('id', message.id);
+      await recordCommunicationEvent({
+        outboxId: message.id, personId: message.person_id, campaignKey: message.campaign_key,
+        channel: 'email', provider: 'resend', eventType: 'skipped',
+        metadata: { reason: 'direct_confirmation_link_rejected' },
+      });
+      continue;
+    }
+
+    try {
+      const apiKey = process.env.RESEND_API_KEY;
+      if (!apiKey) throw new Error('RESEND_API_KEY is not configured');
+      const controller = new AbortController();
+      const sender = getEmailSender('transactional');
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      let response: Response;
+      try {
+        response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': `double-opt-in/${message.id}`,
+          },
+          body: JSON.stringify({
+            from: sender.from,
+            reply_to: sender.replyTo,
+            to: message.to_address,
+            subject: message.subject || 'Confirm your Fine Diet email preferences',
+            text: direct.text,
+            html: direct.html,
+            tags: [{ name: 'email_kind', value: 'double_opt_in' }],
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (!response.ok) throw new Error(`Resend returned ${response.status}`);
+      const responseBody = await response.json() as { id?: string };
+      const { error: sentUpdateError } = await supabaseAdmin.from('communication_outbox').update({
+        status: 'sent', provider: 'resend', provider_message_id: responseBody.id || null,
+        sent_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      }).eq('id', message.id);
+      if (sentUpdateError) throw new Error(`Resend accepted message but sent state was not persisted: ${sentUpdateError.message}`);
+      sent++;
+      try {
+        await recordCommunicationEvent({
+          outboxId: message.id, personId: message.person_id, campaignKey: message.campaign_key,
+          channel: 'email', provider: 'resend', eventType: 'sent', providerMessageId: responseBody.id,
+        });
+      } catch (eventError) {
+        errors.push(`${message.id}: sent; event audit persistence failed`);
+        console.error('Sent DOI message but failed to record communication event', eventError);
+      }
+    } catch (err) {
+      const messageText = err instanceof Error ? err.message : 'Unknown email send error';
+      const attempts = (message.attempts || 0) + 1;
+      const retry = getEmailConsentRetry(attempts);
+      const canRetry = !retry.exhausted;
+      const retryAt = retry.retryAt;
+      if (canRetry) retried++;
+      else failed++;
+      errors.push(`${message.id}: ${messageText}`);
+      const { error: retryUpdateError } = await supabaseAdmin.from('communication_outbox').update({
+        status: canRetry ? 'pending' : 'failed',
+        scheduled_for: retryAt,
+        provider: 'resend', provider_error: messageText,
+        failed_at: canRetry ? null : new Date().toISOString(), updated_at: new Date().toISOString(),
+      }).eq('id', message.id);
+      if (retryUpdateError) throw new Error(`Failed to persist consent retry state: ${retryUpdateError.message}`);
+      await recordCommunicationEvent({
+        outboxId: message.id, personId: message.person_id, campaignKey: message.campaign_key,
+        channel: 'email', provider: 'resend', eventType: canRetry ? 'retry_scheduled' : 'failed',
+        metadata: { attempt: attempts, error: messageText, retryAt },
+      });
+    }
+  }
+
+  return { processed: (messages || []).length, sent, skipped, failed, retried, errors };
+}
+
+const PROVIDER_ATTEMPT_CLOCK_SKEW_MS = 60_000;
+const UTC_PROVIDER_ATTEMPT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+
+export type ProviderAttemptGate = 'retry' | 'expired' | 'untrusted';
+
+/** One UTC epoch check for confirmation retry. Untrusted or out-of-window attempts do not send. */
+export function providerFirstAttemptGate(value: unknown, now = Date.now()): ProviderAttemptGate {
+  if (typeof value !== 'string' || !UTC_PROVIDER_ATTEMPT.test(value)) return 'untrusted';
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return 'untrusted';
+  const canonical = value.includes('.') ? value : value.replace('Z', '.000Z');
+  if (canonical !== new Date(parsed).toISOString()) return 'untrusted';
+  if (parsed > now + PROVIDER_ATTEMPT_CLOCK_SKEW_MS) return 'untrusted';
+  if (now - parsed >= RESEND_IDEMPOTENCY_SAFE_WINDOW_MS) return 'expired';
+  return 'retry';
+}
+
+function providerAttemptHold(gate: Exclude<ProviderAttemptGate, 'retry'>): string {
+  return gate === 'expired' ? 'provider_idempotency_window_expired' : 'provider_first_attempt_untrusted';
+}
+
+/** Delivers confirmation notifications from webhook_outbox with guarded claims. */
+export async function processPendingEmailConfirmationNotifications(limit = 10, canary?: EmailDispatchCanary): Promise<{
+  processed: number; sent: number; failed: number; errors: string[];
+}> {
+  const batchLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 10;
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  if (!canary) {
+    const staleBefore = new Date(nowMs - 15 * 60_000).toISOString();
+    const { data: staleRows, error: staleError } = await supabaseAdmin.from('webhook_outbox').select('*')
+      .eq('target', 'n8n_email_consent_confirmed').eq('status', 'sending').lt('claimed_at', staleBefore);
+    if (staleError) throw new Error(`Failed to load stale email notification claims: ${staleError.message}`);
+    for (const stale of staleRows || []) {
+      if (typeof stale.claimed_at !== 'string' || stale.claimed_at >= staleBefore) continue;
+      const gate = providerFirstAttemptGate(stale.payload?.providerFirstAttemptAt, nowMs);
+      const { error: recoveryError } = await supabaseAdmin.from('webhook_outbox').update(gate === 'retry' ? {
+        status: 'pending', claimed_at: null, error_message: 'recovered_stale_claim',
+      } : {
+        status: 'reconcile_required', claimed_at: null, next_attempt_at: null, error_message: providerAttemptHold(gate),
+      }).eq('id', stale.id).eq('status', 'sending');
+      if (recoveryError) throw new Error(`Failed to settle a stale email notification claim: ${recoveryError.message}`);
+    }
+  }
+  let pendingRows = supabaseAdmin.from('webhook_outbox').select('*')
+    .eq('target', 'n8n_email_consent_confirmed').eq('status', 'pending')
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${now}`);
+  if (canary) {
+    pendingRows = pendingRows.eq('id', canary.id).eq('payload->person->>email', canary.recipient)
+      .eq('webhook_url', SERVER_OWNED_CONFIRMATION_WEBHOOK)
+      .gte('created_at', canary.createdAtOrAfter).eq('attempts', 0);
+  }
+  const { data: rows, error } = await pendingRows.order('created_at').limit(batchLimit);
+  if (error) throw new Error(`Failed to load email notifications: ${error.message}`);
+  let sent = 0; let failed = 0; const errors: string[] = [];
+  for (const row of rows || []) {
+    const claimedAt = new Date().toISOString();
+    const storedFirstAttempt = row.payload?.providerFirstAttemptAt;
+    const priorAttempt = storedFirstAttempt != null || (row.attempts || 0) > 0;
+    if (canary && priorAttempt) continue;
+    if (priorAttempt) {
+      const gate = providerFirstAttemptGate(storedFirstAttempt, Date.now());
+      if (gate !== 'retry') {
+        const { error: holdError } = await supabaseAdmin.from('webhook_outbox').update({
+          status: 'reconcile_required', claimed_at: null, next_attempt_at: null, error_message: providerAttemptHold(gate),
+        }).eq('id', row.id).eq('status', 'pending');
+        if (holdError) throw new Error(`Failed to hold an untrusted confirmation attempt: ${holdError.message}`);
+        failed++;
+        errors.push(`${row.id}: ${providerAttemptHold(gate)}`);
+        continue;
+      }
+    }
+    const firstAttemptAt = priorAttempt ? storedFirstAttempt : claimedAt;
+    const claimedPayload = { ...(row.payload || {}), providerFirstAttemptAt: firstAttemptAt };
+    const { data: claim, error: claimError } = await supabaseAdmin.from('webhook_outbox').update({
+      status: 'sending', claimed_at: claimedAt, attempts: (row.attempts || 0) + 1, last_attempt_at: claimedAt,
+      payload: claimedPayload,
+    }).eq('id', row.id).eq('status', 'pending').eq('attempts', row.attempts).select('id').maybeSingle();
+    if (claimError) { errors.push(`${row.id}: claim failed`); continue; }
+    if (!claim) continue;
+    const deliveryId = row.dedupe_key || row.id;
+    const person = claimedPayload.person as { id?: unknown; email?: unknown } | undefined;
+    const subject = claimedPayload.subject;
+    const text = claimedPayload.text;
+    if (
+      row.webhook_url !== SERVER_OWNED_CONFIRMATION_WEBHOOK ||
+      typeof person?.id !== 'string' || typeof person.email !== 'string' ||
+      typeof subject !== 'string' || typeof text !== 'string'
+    ) {
+      const { error: deniedError } = await supabaseAdmin.from('webhook_outbox').update({
+        status: 'failed', claimed_at: null, error_message: 'legacy_webhook_not_sendable',
+      }).eq('id', row.id).eq('status', 'sending');
+      if (deniedError) throw new Error(`Failed to close a non-sendable notification: ${deniedError.message}`);
+      failed++;
+      errors.push(`${row.id}: legacy_webhook_not_sendable`);
+      continue;
+    }
+    const { data: preferences, error: preferenceError } = await supabaseAdmin.from('email_preferences')
+      .select('unsubscribe_all_at').eq('person_id', person.id).maybeSingle();
+    if (preferenceError) throw new Error(`Failed to read unsubscribe state: ${preferenceError.message}`);
+    if (preferences?.unsubscribe_all_at) {
+      const { error: suppressedError } = await supabaseAdmin.from('webhook_outbox').update({
+        status: 'failed', claimed_at: null, error_message: 'suppressed_no_send',
+      }).eq('id', row.id).eq('status', 'sending');
+      if (suppressedError) throw new Error(`Failed to record suppression: ${suppressedError.message}`);
+      failed++;
+      continue;
+    }
+    if (canary?.suppressionOnly) {
+      const { error: holdError } = await supabaseAdmin.from('webhook_outbox').update({
+        status: 'reconcile_required', claimed_at: null, error_message: 'canary_suppression_not_observed',
+      }).eq('id', row.id).eq('status', 'sending');
+      if (holdError) throw new Error('Failed to hold suppression canary');
+      errors.push('Canary suppression was not observed');
+      failed++;
+      continue;
+    }
+    try {
+      const apiKey = process.env.RESEND_API_KEY;
+      if (!apiKey) throw new Error('RESEND_API_KEY is not configured');
+      const sender = getEmailSender('transactional');
+      const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 5000);
+      let response: Response;
+      try {
+        response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: {
+          Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': deliveryId,
+        }, body: JSON.stringify({
+          from: sender.from, reply_to: sender.replyTo, to: person.email, subject, text,
+          tags: [{ name: 'email_kind', value: 'email_consent_confirmed' }],
+        }), signal: controller.signal });
+      } finally { clearTimeout(timeout); }
+      if (!response.ok) throw new Error(`Resend returned ${response.status}`);
+      const responseBody = await response.json() as { id?: string };
+      const { error: updateError } = await supabaseAdmin.from('webhook_outbox').update({
+        status: 'sent', sent_at: new Date().toISOString(), claimed_at: null, error_message: null,
+        payload: { ...claimedPayload, providerMessageId: responseBody.id || null },
+      }).eq('id', row.id).eq('status', 'sending');
+      if (updateError) throw new Error(`Delivery accepted but state persistence failed: ${updateError.message}`);
+      sent++;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unknown webhook delivery error';
+      const attempts = (row.attempts || 0) + 1;
+      const gate = providerFirstAttemptGate(firstAttemptAt, Date.now());
+      const retry = gate === 'retry' && attempts < 5;
+      const delay = Math.min(60 * 60_000, 30_000 * 2 ** (attempts - 1));
+      const { error: updateError } = await supabaseAdmin.from('webhook_outbox').update({
+        status: retry ? 'pending' : (gate === 'retry' ? 'failed' : 'reconcile_required'),
+        claimed_at: null,
+        next_attempt_at: retry ? new Date(Date.now() + delay).toISOString() : null,
+        error_message: gate === 'retry' ? message : providerAttemptHold(gate),
+      }).eq('id', row.id).eq('status', 'sending');
+      if (updateError) throw new Error(`Failed to persist notification retry: ${updateError.message}`);
+      errors.push(`${row.id}: ${message}`); if (!retry) failed++;
+    }
+  }
+  return { processed: (rows || []).length, sent, failed, errors };
 }
