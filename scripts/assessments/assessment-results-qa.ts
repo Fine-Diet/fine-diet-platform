@@ -27,15 +27,21 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
     const result = await runIsolatedAssessmentQa({
       env,
       identity,
+      async verifyTarget() {
+        const { data, error } = await client.from('assessment_submissions')
+          .select('id, email').eq('id', identity.submissionId).maybeSingle();
+        const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : '';
+        return !error && email === identity.recipient.trim().toLowerCase();
+      },
       async readControl() {
         const { data, error } = await client.from('fd_email_dispatch_control')
-          .select('mode, assessment_results_after').eq('singleton', true).single();
+          .select('mode, assessment_results_after, assessment_results_paused').eq('singleton', true).single();
         if (error || !data) throw new Error('Assessment dispatch control unavailable');
         return data;
       },
-      async claim(owner, limit) {
-        const { data, error } = await client.rpc('claim_server_owned_assessment_results', {
-          p_owner: owner, p_limit: limit, p_lease_seconds: 30,
+      async claimExact(owner, submissionId, recipient) {
+        const { data, error } = await client.rpc('claim_exact_server_owned_assessment_result', {
+          p_owner: owner, p_submission_id: submissionId, p_recipient: recipient, p_lease_seconds: 30,
         });
         if (error) throw new Error('Assessment claim unavailable');
         return (data ?? []) as AssessmentResultsRow[];
@@ -68,7 +74,11 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<number
       },
       request: fetch,
     });
-    return result.attempted <= 1 && (result.outcome === 'sent' || result.outcome === 'suppressed' || result.outcome === 'inactive' || result.outcome === 'not_bound') ? 0 : 2;
+    process.stdout.write(`assessment_qa_outcome=${result.outcome} attempted=${result.attempted}\n`);
+    if (result.attempted > 1) return 2;
+    if (result.outcome === 'sent' && result.attempted === 1) return 0;
+    if (result.outcome === 'suppressed' && result.attempted === 0) return 0;
+    return 2;
   } catch {
     return 2;
   }

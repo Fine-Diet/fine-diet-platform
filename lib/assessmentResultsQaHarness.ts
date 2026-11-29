@@ -19,8 +19,9 @@ export interface AssessmentQaIdentity {
 export interface AssessmentQaDeps {
   env: NodeJS.ProcessEnv;
   identity: AssessmentQaIdentity;
-  readControl: () => Promise<{ mode: string; assessment_results_after: string | null } | null>;
-  claim: (owner: string, limit: number) => Promise<AssessmentResultsRow[]>;
+  verifyTarget: () => Promise<boolean>;
+  readControl: () => Promise<{ mode: string; assessment_results_after: string | null; assessment_results_paused?: boolean } | null>;
+  claimExact: (owner: string, submissionId: string, recipient: string) => Promise<AssessmentResultsRow[]>;
   suppressionFor: (email: string) => Promise<'send' | 'suppressed'>;
   markSending: (row: AssessmentResultsRow, owner: string) => Promise<boolean>;
   markSent: (row: AssessmentResultsRow, owner: string, providerMessageId: string) => Promise<boolean>;
@@ -78,16 +79,17 @@ export function createSingleAttemptFetch(request: typeof fetch): { fetch: typeof
 
 export async function runIsolatedAssessmentQa(deps: AssessmentQaDeps): Promise<AssessmentQaResult> {
   assertIsolatedQaIdentity(deps.env, deps.identity);
+  const recipient = deps.identity.recipient.trim().toLowerCase();
+  if (!await deps.verifyTarget()) return { attempted: 0, outcome: 'not_bound' };
   const control = await deps.readControl();
-  if (!control || control.mode !== 'live' || !control.assessment_results_after) {
+  if (!control || control.mode !== 'live' || !control.assessment_results_after || control.assessment_results_paused === true) {
     return { attempted: 0, outcome: 'inactive' };
   }
   const owner = randomUUID();
-  const rows = await deps.claim(owner, 1);
+  const rows = await deps.claimExact(owner, deps.identity.submissionId, recipient);
   const row = rows[0];
-  const recipient = deps.identity.recipient.trim().toLowerCase();
   const payloadEmail = typeof row?.payload?.email === 'string' ? row.payload.email.trim().toLowerCase() : '';
-  if (!row || row.submission_id !== deps.identity.submissionId || payloadEmail !== recipient || rows.length !== 1) {
+  if (!row || rows.length !== 1 || row.submission_id !== deps.identity.submissionId || payloadEmail !== recipient) {
     return { attempted: 0, outcome: 'not_bound' };
   }
   const single = createSingleAttemptFetch(deps.request);

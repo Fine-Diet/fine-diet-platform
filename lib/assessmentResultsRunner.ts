@@ -11,6 +11,7 @@ const databaseOrigin = 'https://tssvlflebugqhtogqdfs.supabase.co';
 export interface AssessmentDispatchControl {
   mode: string;
   assessment_results_after: string | null;
+  assessment_results_paused?: boolean;
 }
 
 export interface AssessmentDispatchSummary {
@@ -52,7 +53,9 @@ export async function dispatchReadyAssessmentResults(
 ): Promise<AssessmentDispatchSummary> {
   if (!deps.production) return empty({ wrongEnv: true });
   const control = await deps.readControl();
-  if (!control || control.mode !== 'live' || !control.assessment_results_after) return empty({ inactive: true });
+  if (!control || control.mode !== 'live' || !control.assessment_results_after || control.assessment_results_paused === true) {
+    return empty({ inactive: true });
+  }
 
   const owner = randomUUID();
   const rows = await deps.claim(owner, 1);
@@ -83,7 +86,7 @@ function defaultDeps(): AssessmentDispatchDeps {
     production: assessmentDispatchIsProduction(),
     async readControl() {
       const { data, error } = await supabaseAdmin.from('fd_email_dispatch_control')
-        .select('mode, assessment_results_after').eq('singleton', true).single();
+        .select('mode, assessment_results_after, assessment_results_paused').eq('singleton', true).single();
       if (error || !data) throw new Error('Assessment dispatch control unavailable');
       return data;
     },
