@@ -144,7 +144,7 @@ export default async function handler(
     // Get existing submission to merge metadata
     const { data: existingSubmission, error: fetchError } = await supabaseAdmin
       .from('assessment_submissions')
-      .select('metadata, session_id, assessment_type, assessment_version, user_id')
+      .select('metadata, session_id, assessment_type, assessment_version, user_id, email')
       .eq('id', submissionId)
       .single();
 
@@ -164,6 +164,39 @@ export default async function handler(
       existingSubmission.assessment_version !== assessmentVersion
     ) {
       return res.status(404).json({ success: false, error: 'Assessment submission not found.' });
+    }
+
+    const boundEmail = typeof existingSubmission.email === 'string'
+      ? existingSubmission.email.trim().toLowerCase()
+      : '';
+    if (boundEmail && boundEmail !== normalizedEmail) {
+      return res.status(409).json({
+        success: false,
+        error: 'A different recipient is already bound to this submission.',
+      });
+    }
+
+    const { data: existingOutbox, error: existingOutboxError } = await supabaseAdmin
+      .from('webhook_outbox')
+      .select('status, payload, provider_message_id')
+      .eq('submission_id', submissionId)
+      .eq('target', ASSESSMENT_RESULTS_TARGET)
+      .maybeSingle();
+    if (existingOutboxError) {
+      return res.status(503).json({ success: false, error: 'Secure email delivery is temporarily unavailable.' });
+    }
+    if (existingOutbox) {
+      const queuedEmail = typeof existingOutbox.payload?.email === 'string'
+        ? existingOutbox.payload.email.trim().toLowerCase()
+        : '';
+      if (queuedEmail !== normalizedEmail) {
+        return res.status(409).json({
+          success: false,
+          error: 'A different recipient is already bound to this submission.',
+        });
+      }
+      // Duplicate request: keep the original row, receipt, and created time.
+      return res.status(200).json({ success: true });
     }
 
     // Merge metadata (don't null it)
@@ -209,6 +242,7 @@ export default async function handler(
       console.error('Error inserting assessment results outbox row:', outboxError);
       return res.status(503).json({ success: false, error: 'Secure email delivery is temporarily unavailable.' });
     }
+    // A concurrent duplicate owns the original row. Do not reset its status or receipt.
 
     // Return success once the durable transport request is queued.
     return res.status(200).json({

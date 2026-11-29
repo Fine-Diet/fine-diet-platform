@@ -85,4 +85,68 @@ describe('assessment email capture queue', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
+
+  it('rejects a conflicting recipient without writing a new outbox row', async () => {
+    const submission = query({
+      data: { metadata: {}, session_id: 'session-1', assessment_type: 'gut-check', assessment_version: 1, user_id: null, email: 'other@example.com' },
+      error: null,
+    });
+    const inserted: unknown[] = [];
+    (supabaseAdmin.from as jest.Mock).mockImplementation((table: string) => {
+      if (table === 'assessment_submissions') return submission;
+      const outbox = query({ error: null });
+      (outbox.insert as jest.Mock).mockImplementation((value: unknown) => { inserted.push(value); return outbox; });
+      return outbox;
+    });
+    const response = makeResponse();
+    await handler(captureRequest('person@example.com'), response);
+    expect(response.statusCode).toBe(409);
+    expect(submission.update).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(0);
+  });
+
+  it('keeps an existing receipt when the same recipient requests again', async () => {
+    const updates: unknown[] = [];
+    (supabaseAdmin.from as jest.Mock).mockImplementation((table: string) => {
+      if (table === 'assessment_submissions') {
+        return query({
+          data: { metadata: {}, session_id: 'session-1', assessment_type: 'gut-check', assessment_version: 1, user_id: null, email: 'person@example.com' },
+          error: null,
+        });
+      }
+      const outbox = query({
+        data: { status: 'sent', payload: { email: 'person@example.com' }, provider_message_id: 're_msg_1' },
+        error: null,
+      });
+      (outbox.update as jest.Mock).mockImplementation((value: unknown) => { updates.push(value); return outbox; });
+      return outbox;
+    });
+    const response = makeResponse();
+    await handler(captureRequest('person@example.com'), response);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toEqual({ success: true });
+    expect(updates).toHaveLength(0);
+  });
 });
+
+function makeResponse() {
+  const response: any = {
+    statusCode: 200,
+    body: null,
+    status(code: number) { this.statusCode = code; return this; },
+    json(body: unknown) { this.body = body; return this; },
+    setHeader() { return this; },
+  };
+  return response;
+}
+
+function captureRequest(email: string) {
+  return {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: {
+      sessionId: 'session-1', assessmentType: 'gut-check', assessmentVersion: 1,
+      email, submissionId: '33333333-3333-4333-8333-333333333333', turnstileToken: 'token',
+    },
+  } as any;
+}
