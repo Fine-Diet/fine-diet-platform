@@ -6,6 +6,7 @@ import { getEmailSender } from '@/lib/emailSenderConfig';
 
 export interface AssessmentResultsRow {
   id: string;
+  submission_id?: string;
   target: string;
   webhook_url: string;
   payload: Record<string, unknown> | null;
@@ -60,6 +61,8 @@ export async function dispatchAssessmentResultsRow(
     const persisted = await adapter.markSuppressed(row);
     return persisted ? 'suppressed' : 'reconcile_required';
   }
+  // Durable outbound start rechecks live mode, the activation boundary,
+  // submission binding, and suppression. A false result means no provider call.
   if (!await adapter.markSending(row)) return 'not_claimed';
 
   const sender = getEmailSender('transactional');
