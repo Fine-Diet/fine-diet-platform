@@ -30,13 +30,16 @@ describe('isolated assessment QA harness', () => {
   it('refuses production identity before claim or provider I/O', async () => {
     const claim = jest.fn();
     const request = jest.fn();
+    const verifyTarget = jest.fn(async () => true);
     await expect(runIsolatedAssessmentQa({
       env: { ...qaEnv, VERCEL_ENV: 'production', VERCEL_PROJECT_ID: 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I', NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co' },
       identity,
+      verifyTarget,
       readControl: async () => ({ mode: 'live', assessment_results_after: '2026-11-28T00:00:00Z' }),
-      claim, suppressionFor: async () => 'send', markSending: async () => true, markSent: async () => true, markTerminal: async () => true,
+      claimExact: claim, suppressionFor: async () => 'send', markSending: async () => true, markSent: async () => true, markTerminal: async () => true,
       request: request as typeof fetch,
     })).rejects.toThrow('production_identity_refused');
+    expect(verifyTarget).not.toHaveBeenCalled();
     expect(claim).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
     expect(() => assertIsolatedQaIdentity({
@@ -54,8 +57,9 @@ describe('isolated assessment QA harness', () => {
     const result = await runIsolatedAssessmentQa({
       env: qaEnv,
       identity,
-      readControl: async () => ({ mode: 'live', assessment_results_after: '2026-11-28T00:00:00Z' }),
-      claim: async () => [row],
+      verifyTarget: async () => true,
+      readControl: async () => ({ mode: 'live', assessment_results_after: '2026-11-28T00:00:00Z', assessment_results_paused: false }),
+      claimExact: async () => [row],
       suppressionFor: async () => 'send',
       markSending: async () => true,
       markSent: async () => true,
@@ -70,18 +74,23 @@ describe('isolated assessment QA harness', () => {
 
   it('does not send a row bound to a different submission', async () => {
     const request = jest.fn();
+    const markSending = jest.fn(async () => true);
+    const claimExact = jest.fn(async () => [{ ...row, submission_id: '44444444-4444-4444-8444-444444444444' }]);
     const result = await runIsolatedAssessmentQa({
       env: qaEnv,
       identity,
+      verifyTarget: async () => false,
       readControl: async () => ({ mode: 'live', assessment_results_after: '2026-11-28T00:00:00Z' }),
-      claim: async () => [{ ...row, submission_id: '44444444-4444-4444-8444-444444444444' }],
+      claimExact,
       suppressionFor: async () => 'send',
-      markSending: async () => true,
+      markSending,
       markSent: async () => true,
       markTerminal: async () => true,
       request: request as typeof fetch,
     });
     expect(result).toEqual({ attempted: 0, outcome: 'not_bound' });
+    expect(claimExact).not.toHaveBeenCalled();
+    expect(markSending).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
   });
 

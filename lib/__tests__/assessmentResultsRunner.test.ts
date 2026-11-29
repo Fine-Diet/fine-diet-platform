@@ -44,6 +44,9 @@ describe('dispatchReadyAssessmentResults', () => {
       claim, readControl: async () => ({ mode: 'live', assessment_results_after: null }),
     }))).inactive).toBe(true);
     expect((await dispatchReadyAssessmentResults(deps({ claim, readControl: async () => null }))).inactive).toBe(true);
+    expect((await dispatchReadyAssessmentResults(deps({
+      claim, readControl: async () => ({ mode: 'live', assessment_results_after: '2026-11-28T00:00:00.000Z', assessment_results_paused: true }),
+    }))).inactive).toBe(true);
     expect(claim).not.toHaveBeenCalled();
   });
 

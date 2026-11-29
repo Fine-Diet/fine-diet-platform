@@ -2,29 +2,40 @@ import handler from '../email-capture';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import { checkPublicAcquisitionRateLimit, isTrustedAcquisitionIngress, verifyTurnstileToken } from '@/lib/security/publicAcquisition';
 
-jest.mock('@/lib/supabaseServerClient', () => ({ supabaseAdmin: { from: jest.fn() } }));
+jest.mock('@/lib/supabaseServerClient', () => ({ supabaseAdmin: { from: jest.fn(), rpc: jest.fn() } }));
 jest.mock('@/lib/security/publicAcquisition', () => ({
   checkPublicAcquisitionRateLimit: jest.fn(),
   isTrustedAcquisitionIngress: jest.fn(),
   verifyTurnstileToken: jest.fn(),
 }));
 
-function query(result: unknown) {
-  const q: Record<string, unknown> = {};
-  const chain = () => q;
-  q.select = jest.fn(chain);
-  q.eq = jest.fn(chain);
-  q.order = jest.fn(chain);
-  q.limit = jest.fn(chain);
-  q.update = jest.fn(chain);
-  q.insert = jest.fn(chain);
-  q.single = jest.fn(async () => result);
-  q.maybeSingle = jest.fn(async () => result);
-  q.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => Promise.resolve(result).then(resolve, reject);
-  return q;
+function response() {
+  const value: any = {
+    statusCode: 200,
+    body: null,
+    status(code: number) { this.statusCode = code; return this; },
+    json(body: unknown) { this.body = body; return this; },
+    setHeader() { return this; },
+  };
+  return value;
 }
 
+const request = {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: {
+    sessionId: 'session-1',
+    assessmentType: 'gut-check',
+    assessmentVersion: 1,
+    email: 'Person@Example.com',
+    submissionId: '33333333-3333-4333-8333-333333333333',
+    turnstileToken: 'token',
+  },
+};
+
 describe('assessment email capture queue', () => {
+  const rpc = supabaseAdmin.rpc as jest.Mock;
+
   beforeEach(() => {
     jest.clearAllMocks();
     (isTrustedAcquisitionIngress as jest.Mock).mockReturnValue({ ok: true });
@@ -32,121 +43,36 @@ describe('assessment email capture queue', () => {
     (checkPublicAcquisitionRateLimit as jest.Mock).mockReturnValue({ allowed: true });
   });
 
-  it('queues one server-owned row and does not call a provider', async () => {
-    const inserted: unknown[] = [];
-    (supabaseAdmin.from as jest.Mock).mockImplementation((table: string) => {
-      if (table === 'assessment_submissions') {
-        return query({
-          data: {
-            metadata: {},
-            session_id: 'session-1',
-            assessment_type: 'gut-check',
-            assessment_version: 1,
-            user_id: null,
-          },
-          error: null,
-        });
-      }
-      const outbox = query({ error: null });
-      (outbox.insert as jest.Mock).mockImplementation((value: unknown) => {
-        inserted.push(value);
-        return outbox;
-      });
-      return outbox;
-    });
+  it('queues one server-owned row through the atomic bind', async () => {
+    rpc.mockResolvedValue({ data: 'queued', error: null });
     const fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('provider must not be called'));
-    const response: any = {
-      statusCode: 200,
-      body: null,
-      status(code: number) { this.statusCode = code; return this; },
-      json(body: unknown) { this.body = body; return this; },
-      setHeader() { return this; },
-    };
-    await handler({
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: {
-        sessionId: 'session-1',
-        assessmentType: 'gut-check',
-        assessmentVersion: 1,
-        email: 'Person@Example.com',
-        submissionId: '33333333-3333-4333-8333-333333333333',
-        turnstileToken: 'token',
-      },
-    } as any, response);
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toEqual({ success: true });
-    expect(inserted).toEqual([expect.objectContaining({
-      target: 'resend_assessment_results',
-      status: 'pending',
-      webhook_url: 'https://outbound.invalid/assessment-results-ready',
-    })]);
-    expect(JSON.stringify(inserted)).not.toMatch(/answers|score_map|primary_avatar/);
+    const res = response();
+    await handler(request as any, res);
+    expect(res.statusCode).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('enqueue_server_owned_assessment_results', expect.objectContaining({
+      p_submission_id: '33333333-3333-4333-8333-333333333333',
+      p_email: 'person@example.com',
+      p_payload: expect.objectContaining({ kind: 'assessment_results_ready', email: 'person@example.com' }),
+    }));
+    expect(JSON.stringify(rpc.mock.calls)).not.toMatch(/answers|score_map|primary_avatar/);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
 
-  it('rejects a conflicting recipient without writing a new outbox row', async () => {
-    const submission = query({
-      data: { metadata: {}, session_id: 'session-1', assessment_type: 'gut-check', assessment_version: 1, user_id: null, email: 'other@example.com' },
-      error: null,
-    });
-    const inserted: unknown[] = [];
-    (supabaseAdmin.from as jest.Mock).mockImplementation((table: string) => {
-      if (table === 'assessment_submissions') return submission;
-      const outbox = query({ error: null });
-      (outbox.insert as jest.Mock).mockImplementation((value: unknown) => { inserted.push(value); return outbox; });
-      return outbox;
-    });
-    const response = makeResponse();
-    await handler(captureRequest('person@example.com'), response);
-    expect(response.statusCode).toBe(409);
-    expect(submission.update).not.toHaveBeenCalled();
-    expect(inserted).toHaveLength(0);
+  it('returns conflict without a second queue write', async () => {
+    rpc.mockResolvedValue({ data: 'conflict', error: null });
+    const res = response();
+    await handler(request as any, res);
+    expect(res.statusCode).toBe(409);
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps an existing receipt when the same recipient requests again', async () => {
-    const updates: unknown[] = [];
-    (supabaseAdmin.from as jest.Mock).mockImplementation((table: string) => {
-      if (table === 'assessment_submissions') {
-        return query({
-          data: { metadata: {}, session_id: 'session-1', assessment_type: 'gut-check', assessment_version: 1, user_id: null, email: 'person@example.com' },
-          error: null,
-        });
-      }
-      const outbox = query({
-        data: { status: 'sent', payload: { email: 'person@example.com' }, provider_message_id: 're_msg_1' },
-        error: null,
-      });
-      (outbox.update as jest.Mock).mockImplementation((value: unknown) => { updates.push(value); return outbox; });
-      return outbox;
-    });
-    const response = makeResponse();
-    await handler(captureRequest('person@example.com'), response);
-    expect(response.statusCode).toBe(200);
-    expect(response.body).toEqual({ success: true });
-    expect(updates).toHaveLength(0);
+  it('treats a duplicate as success and does not describe a new receipt', async () => {
+    rpc.mockResolvedValue({ data: 'duplicate', error: null });
+    const res = response();
+    await handler(request as any, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ success: true });
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 });
-
-function makeResponse() {
-  const response: any = {
-    statusCode: 200,
-    body: null,
-    status(code: number) { this.statusCode = code; return this; },
-    json(body: unknown) { this.body = body; return this; },
-    setHeader() { return this; },
-  };
-  return response;
-}
-
-function captureRequest(email: string) {
-  return {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: {
-      sessionId: 'session-1', assessmentType: 'gut-check', assessmentVersion: 1,
-      email, submissionId: '33333333-3333-4333-8333-333333333333', turnstileToken: 'token',
-    },
-  } as any;
-}

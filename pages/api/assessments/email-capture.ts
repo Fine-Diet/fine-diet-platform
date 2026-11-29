@@ -141,108 +141,29 @@ export default async function handler(
       submissionId = submissions.id;
     }
 
-    // Get existing submission to merge metadata
-    const { data: existingSubmission, error: fetchError } = await supabaseAdmin
-      .from('assessment_submissions')
-      .select('metadata, session_id, assessment_type, assessment_version, user_id, email')
-      .eq('id', submissionId)
-      .single();
-
-    if (fetchError) {
-      console.error('Error fetching existing submission:', fetchError);
-      return res.status(500).json({
-        success: false,
-        error: `Database error: ${fetchError.message}`,
-      });
+    // One transaction binds the recipient and creates the queue row. A conflicting
+    // concurrent request cannot overwrite the first recipient or its receipt.
+    const message = buildAssessmentResultsNotification({ submissionId, email: normalizedEmail });
+    const { data: enqueued, error: enqueueError } = await supabaseAdmin.rpc('enqueue_server_owned_assessment_results', {
+      p_submission_id: submissionId,
+      p_session_id: payload.sessionId,
+      p_assessment_type: payload.assessmentType,
+      p_assessment_version: assessmentVersion,
+      p_email: normalizedEmail,
+      p_payload: message.payload,
+    });
+    if (enqueueError) {
+      return res.status(503).json({ success: false, error: 'Secure email delivery is temporarily unavailable.' });
     }
-
-    // Bind the requested address to the exact result session. A caller cannot
-    // use an unrelated submission UUID with a different session/type/version.
-    if (
-      existingSubmission.session_id !== payload.sessionId ||
-      existingSubmission.assessment_type !== payload.assessmentType ||
-      existingSubmission.assessment_version !== assessmentVersion
-    ) {
+    if (enqueued === 'not_found') {
       return res.status(404).json({ success: false, error: 'Assessment submission not found.' });
     }
-
-    const boundEmail = typeof existingSubmission.email === 'string'
-      ? existingSubmission.email.trim().toLowerCase()
-      : '';
-    if (boundEmail && boundEmail !== normalizedEmail) {
-      return res.status(409).json({
-        success: false,
-        error: 'A different recipient is already bound to this submission.',
-      });
+    if (enqueued === 'conflict') {
+      return res.status(409).json({ success: false, error: 'A different recipient is already bound to this submission.' });
     }
-
-    const { data: existingOutbox, error: existingOutboxError } = await supabaseAdmin
-      .from('webhook_outbox')
-      .select('status, payload, provider_message_id')
-      .eq('submission_id', submissionId)
-      .eq('target', ASSESSMENT_RESULTS_TARGET)
-      .maybeSingle();
-    if (existingOutboxError) {
+    if (enqueued !== 'queued' && enqueued !== 'duplicate') {
       return res.status(503).json({ success: false, error: 'Secure email delivery is temporarily unavailable.' });
     }
-    if (existingOutbox) {
-      const queuedEmail = typeof existingOutbox.payload?.email === 'string'
-        ? existingOutbox.payload.email.trim().toLowerCase()
-        : '';
-      if (queuedEmail !== normalizedEmail) {
-        return res.status(409).json({
-          success: false,
-          error: 'A different recipient is already bound to this submission.',
-        });
-      }
-      // Duplicate request: keep the original row, receipt, and created time.
-      return res.status(200).json({ success: true });
-    }
-
-    // Merge metadata (don't null it)
-    const existingMetadata = existingSubmission?.metadata || {};
-    const mergedMetadata = { ...existingMetadata };
-
-    // Update submission with email and merged metadata
-    const { error: updateError } = await supabaseAdmin
-      .from('assessment_submissions')
-      .update({
-        email: normalizedEmail,
-        metadata: mergedMetadata,
-      })
-      .eq('id', submissionId)
-      .eq('session_id', payload.sessionId)
-      .eq('assessment_type', payload.assessmentType)
-      .eq('assessment_version', assessmentVersion);
-
-    if (updateError) {
-      console.error('Error updating assessment submission:', updateError);
-      return res.status(500).json({
-        success: false,
-        error: `Database error: ${updateError.message}`,
-      });
-    }
-
-    // Persist only. The server-owned dispatcher sends this later. The public
-    // request must not call Resend or the unpublished legacy workflow.
-    const message = buildAssessmentResultsNotification({ submissionId, email: normalizedEmail });
-    const now = new Date().toISOString();
-    const { error: outboxError } = await supabaseAdmin
-      .from('webhook_outbox')
-      .insert({
-        submission_id: submissionId,
-        target: ASSESSMENT_RESULTS_TARGET,
-        webhook_url: message.webhookUrl,
-        payload: message.payload,
-        status: 'pending',
-        attempts: 0,
-        last_attempt_at: now,
-      });
-    if (outboxError && outboxError.code !== '23505') {
-      console.error('Error inserting assessment results outbox row:', outboxError);
-      return res.status(503).json({ success: false, error: 'Secure email delivery is temporarily unavailable.' });
-    }
-    // A concurrent duplicate owns the original row. Do not reset its status or receipt.
 
     // Return success once the durable transport request is queued.
     return res.status(200).json({
