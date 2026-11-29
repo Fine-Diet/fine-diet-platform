@@ -108,3 +108,36 @@ export function clearSessionId(): void {
   }
 }
 
+/** Header the results APIs accept as proof of the browser that created the row. */
+export const ASSESSMENT_SESSION_HEADER = 'x-fd-assessment-session';
+
+/**
+ * Session id already stored for this browser. Does not create one.
+ * Preview results use the preview key; every other results page uses the real key.
+ */
+export function readStoredAssessmentSessionId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const preview = new URLSearchParams(window.location.search).get('preview');
+    const key = preview === '1' || preview === 'true' ? PREVIEW_SESSION_ID_KEY : SESSION_ID_KEY;
+    const value = localStorage.getItem(key);
+    return value && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function assessmentSessionHeaders(): Record<string, string> {
+  const sessionId = readStoredAssessmentSessionId();
+  return sessionId ? { [ASSESSMENT_SESSION_HEADER]: sessionId } : {};
+}
+
+/**
+ * Owner responses may include the session id. Guest responses do not, so the
+ * same browser uses the id it already stored.
+ */
+export function resolveResultsSessionId(sessionIdFromOwner: string | null | undefined): string {
+  if (sessionIdFromOwner) return sessionIdFromOwner;
+  return readStoredAssessmentSessionId() ?? '';
+}
+

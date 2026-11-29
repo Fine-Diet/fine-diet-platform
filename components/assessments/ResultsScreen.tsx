@@ -57,6 +57,7 @@ import { useResultsScreenIndex } from './results/useResultsScreenIndex';
 import { MethodLinkEmail } from './results/MethodLinkEmail';
 import { EmailYourResults } from './results/EmailYourResults';
 import { SavedToAccountBanner } from './results/SavedToAccountBanner';
+import { assessmentSessionHeaders, resolveResultsSessionId } from '@/lib/assessmentSession';
 import { buildAuthUrl } from '@/lib/auth/authContext';
 
 export function ResultsScreen() {
@@ -86,6 +87,7 @@ export function ResultsScreen() {
   // submission-load and pack-load. Happy-path rendered output is unchanged.
   const isLoading = submissionLoading || packLoading;
   const error = submissionError || packError;
+  const sessionId = resolveResultsSessionId(submissionData?.session_id);
 
   // --- Local UI state -----------------------------------------------------
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
@@ -104,7 +106,7 @@ export function ResultsScreen() {
         trackResultsScrolled(
           submissionData.assessment_type,
           submissionData.assessment_version,
-          submissionData.session_id,
+          sessionId,
           submissionData.primary_avatar
         );
         hasTrackedScroll.current = true;
@@ -150,7 +152,7 @@ export function ResultsScreen() {
     setIsDownloadingPdf(true);
 
     // Start download (non-blocking)
-    fetch(`/api/assessments/results-pdf?submissionId=${sid}`)
+    fetch(`/api/assessments/results-pdf?submissionId=${sid}`, { headers: assessmentSessionHeaders() })
       .then(async (response) => {
         if (!response.ok) {
           throw new Error('Failed to generate PDF');
@@ -408,7 +410,7 @@ export function ResultsScreen() {
                           <EmailCaptureInline
                             assessmentType={submissionData.assessment_type}
                             assessmentVersion={submissionData.assessment_version}
-                            sessionId={submissionData.session_id}
+                            sessionId={sessionId}
                             levelId={submissionData.primary_avatar}
                             resultsVersion={resultsContentVersion}
                             submissionId={submissionData.id}
@@ -472,7 +474,7 @@ export function ResultsScreen() {
                               redirectTo: `/results/${submissionData.id}`,
                               assessmentSlug: submissionData.assessment_type,
                               submissionId: submissionData.id,
-                              sessionId: submissionData.session_id,
+                              sessionId: sessionId,
                             })
                           );
                         }}
@@ -640,7 +642,7 @@ export function ResultsScreen() {
                           trackMethodVslClicked(
                             submissionData.assessment_type as any,
                             submissionData.assessment_version,
-                            submissionData.session_id,
+                            sessionId,
                             submissionData.primary_avatar,
                             methodUrl
                           );
@@ -687,7 +689,7 @@ export function ResultsScreen() {
           pack={resultsPack}
           assessmentType={submissionData.assessment_type}
           assessmentVersion={submissionData.assessment_version}
-          sessionId={submissionData.session_id}
+          sessionId={sessionId}
         />
 
         {/* Results Mechanism */}
@@ -698,7 +700,7 @@ export function ResultsScreen() {
           pack={resultsPack}
           assessmentType={submissionData.assessment_type}
           assessmentVersion={submissionData.assessment_version}
-          sessionId={submissionData.session_id}
+          sessionId={sessionId}
           levelId={submissionData.primary_avatar}
         />
 
@@ -707,7 +709,7 @@ export function ResultsScreen() {
           <EmailCaptureInline
             assessmentType={submissionData.assessment_type}
             assessmentVersion={submissionData.assessment_version}
-            sessionId={submissionData.session_id}
+            sessionId={sessionId}
             levelId={submissionData.primary_avatar}
             resultsVersion={resultsContentVersion}
             submissionId={submissionData.id}

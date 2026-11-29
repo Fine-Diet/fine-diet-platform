@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { assessmentSessionHeaders } from '@/lib/assessmentSession';
 import type { SubmissionData } from '@/lib/assessments/results/types';
 
 export interface UseAssessmentSubmissionResult {
@@ -44,7 +45,8 @@ export function useAssessmentSubmissionResult(
 
       try {
         const response = await fetch(
-          `/api/assessments/submission?submission_id=${submissionId}`
+          `/api/assessments/submission?submission_id=${submissionId}`,
+          { headers: assessmentSessionHeaders() },
         );
         const result = await response.json();
 

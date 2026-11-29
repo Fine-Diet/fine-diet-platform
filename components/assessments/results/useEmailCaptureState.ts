@@ -21,6 +21,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { resolveResultsSessionId } from '@/lib/assessmentSession';
 import { createClient } from '@/lib/supabaseBrowser';
 import { resolveResultsContentVersion } from '@/lib/assessments/operationsContract';
 import { useTurnstileToken } from '@/components/security/useTurnstileToken';
@@ -106,7 +107,7 @@ export function useEmailCaptureState(
           turnstileToken,
           assessmentType: submissionData.assessment_type,
           assessmentVersion: submissionData.assessment_version,
-          sessionId: submissionData.session_id,
+          sessionId: resolveResultsSessionId(submissionData.session_id),
           levelId: submissionData.primary_avatar,
           resultsVersion: resolveResultsContentVersion(submissionData.assessment_type),
           submissionId: submissionData.id,

@@ -21,7 +21,7 @@ export interface SubmissionData {
   confidence_score: number;
   assessment_type: string;
   assessment_version: number;
-  session_id: string;
+  session_id?: string;
   /** Persisted email from the submission row (set via email-capture). */
   email?: string | null;
   /** User id when the submission has been attached to an account (isAttached = !!user_id). */

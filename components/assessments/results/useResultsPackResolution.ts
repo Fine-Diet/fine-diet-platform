@@ -23,6 +23,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { assessmentSessionHeaders } from '@/lib/assessmentSession';
 import { useRouter } from 'next/router';
 import type { ResultsPack } from '@/lib/assessments/results/loadResultsPack';
 import { buildResultsPackResolveQuery } from '@/lib/assessments/results/buildResultsPackResolveQuery';
@@ -89,7 +90,7 @@ export function useResultsPackResolution(
         if (!existingRef && result.resultsPackRef) {
           fetch('/api/assessments/update-pack-ref', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...assessmentSessionHeaders() },
             body: JSON.stringify({
               submissionId: submissionData.id,
               resultsPackRef: result.resultsPackRef,
