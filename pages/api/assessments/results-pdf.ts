@@ -41,7 +41,7 @@ export default async function handler(
     const { data: submission, error: submissionError } = await supabaseAdmin
       .from('assessment_submissions')
       .select(
-        'id, primary_avatar, secondary_avatar, score_map, normalized_score_map, confidence_score, assessment_type, assessment_version, session_id, metadata'
+        'id, primary_avatar, secondary_avatar, score_map, normalized_score_map, confidence_score, assessment_type, assessment_version, session_id, user_id, metadata'
       )
       .eq('id', submissionId)
       .single();
@@ -58,20 +58,13 @@ export default async function handler(
     const levelId = submission.primary_avatar;
     const resultsVersion = GUT_CHECK_RESULTS_CONTENT_VERSION;
     
-    // Get user role for preview support (silent - don't send error response if not authenticated)
-    let userRole: 'user' | 'editor' | 'admin' | 'staff' | 'coach' = 'user';
-    try {
-      // Use getCurrentUserWithRoleFromApi to check auth (returns null if not authenticated)
-      const { getCurrentUserWithRoleFromApi } = await import('@/lib/authServer');
-      const user = await getCurrentUserWithRoleFromApi(req, res);
-      
-      if (user) {
-        userRole = user.role;
-      }
-    } catch {
-      // Not authenticated or error - default to 'user' (silent failure)
-      // PDF generation should work even without auth
+    const { getCurrentUserWithRoleFromApi } = await import('@/lib/authServer');
+    const { assessmentSubmissionViewer, presentedAssessmentSession } = await import('@/lib/assessments/submissionAccess');
+    const user = await getCurrentUserWithRoleFromApi(req, res);
+    if (!assessmentSubmissionViewer(submission, user?.id ?? null, presentedAssessmentSession(req))) {
+      return res.status(404).json({ error: 'Submission not found' });
     }
+    let userRole: 'user' | 'editor' | 'admin' | 'staff' | 'coach' = user?.role ?? 'user';
 
     // Check for existing resultsPackRef in metadata
     const existingRef = submission.metadata?.resultsPackRef as any;

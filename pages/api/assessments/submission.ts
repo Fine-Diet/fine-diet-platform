@@ -9,6 +9,12 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import { getCurrentUserWithRoleFromApi } from '@/lib/authServer';
+import {
+  assessmentSubmissionViewer,
+  presentedAssessmentSession,
+  projectAssessmentSubmission,
+} from '@/lib/assessments/submissionAccess';
 
 interface SubmissionResponse {
   success: boolean;
@@ -21,7 +27,7 @@ interface SubmissionResponse {
     confidence_score: number;
     assessment_type: string;
     assessment_version: number;
-    session_id: string;
+    session_id?: string;
     email?: string | null;
     user_id?: string | null;
     metadata?: Record<string, unknown> | null;
@@ -56,37 +62,36 @@ export default async function handler(
       .eq('id', submissionId)
       .single();
 
-    if (error) {
-      console.error('Error fetching submission:', error);
-      return res.status(500).json({
-        success: false,
-        error: `Database error: ${error.message}`,
-      });
-    }
-
-    if (!submission) {
+    if (error || !submission) {
       return res.status(404).json({
         success: false,
         error: 'Submission not found',
       });
     }
 
+    const user = await getCurrentUserWithRoleFromApi(req, res);
+    const viewer = assessmentSubmissionViewer(
+      submission,
+      user?.id ?? null,
+      presentedAssessmentSession(req),
+    );
+    if (!viewer) {
+      return res.status(404).json({
+        success: false,
+        error: 'Submission not found',
+      });
+    }
+
+    const projected = projectAssessmentSubmission({
+      ...submission,
+      score_map: submission.score_map as Record<string, number>,
+      normalized_score_map: submission.normalized_score_map as Record<string, number>,
+      metadata: submission.metadata as Record<string, unknown> | null,
+    }, viewer);
+
     return res.status(200).json({
       success: true,
-      data: {
-        id: submission.id,
-        primary_avatar: submission.primary_avatar,
-        secondary_avatar: submission.secondary_avatar,
-        score_map: submission.score_map as Record<string, number>,
-        normalized_score_map: submission.normalized_score_map as Record<string, number>,
-        confidence_score: submission.confidence_score,
-        assessment_type: submission.assessment_type,
-        assessment_version: submission.assessment_version,
-        session_id: submission.session_id,
-        email: submission.email || null,
-        user_id: submission.user_id || null,
-        metadata: submission.metadata as Record<string, unknown> | null,
-      },
+      data: projected,
     });
   } catch (error) {
     console.error('Submission fetch error:', error);
