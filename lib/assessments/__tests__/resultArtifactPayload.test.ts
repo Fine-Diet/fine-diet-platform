@@ -117,6 +117,13 @@ describe('buildResultArtifactPayload', () => {
     expect(noToken.claimToken).toBeNull();
   });
 
+  it('keeps an included session id and leaves an omitted one null', () => {
+    expect(buildResultArtifactPayload({ submission: makeSubmission() }).sessionId).toBe('sess-1');
+    expect(buildResultArtifactPayload({
+      submission: makeSubmission({ session_id: undefined }),
+    }).sessionId).toBeNull();
+  });
+
   it('defaults channel flags to web+email true, pdf false', () => {
     const p = buildResultArtifactPayload({ submission: makeSubmission() });
     expect(p.channels).toEqual({ web: true, email: true, pdf: false });

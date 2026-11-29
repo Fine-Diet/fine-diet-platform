@@ -44,20 +44,21 @@ export function assessmentSubmissionViewer(
 export function projectAssessmentSubmission<T extends AssessmentSubmissionAccessRow & {
   metadata?: Record<string, unknown> | null;
   email?: string | null;
-}>(row: T, viewer: AssessmentSubmissionViewer): T & { session_id?: string; metadata: Record<string, unknown> } {
+}>(row: T, viewer: AssessmentSubmissionViewer) {
   const source = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   const metadata: Record<string, unknown> = {};
   for (const key of RESULT_METADATA_KEYS) {
     if (source[key] !== undefined) metadata[key] = source[key];
   }
+  const { session_id: storedSessionId, ...rest } = row;
   const projected = {
-    ...row,
+    ...rest,
     email: row.email ?? null,
     user_id: viewer === 'owner' ? row.user_id : null,
     metadata,
   };
-  if (viewer === 'guest') {
-    delete projected.session_id;
+  if (viewer === 'owner' && typeof storedSessionId === 'string' && storedSessionId.length > 0) {
+    return { ...projected, session_id: storedSessionId };
   }
   return projected;
 }
