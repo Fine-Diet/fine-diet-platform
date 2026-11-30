@@ -1,0 +1,183 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'crypto';
+
+export interface OauthRecord {
+  kind: string;
+  hashedId: string;
+  payload: Record<string, unknown>;
+  grantId?: string;
+  uid?: string;
+  userCode?: string;
+  sealedId?: string;
+  expiresAt?: number;
+}
+
+export interface OauthStore {
+  upsert(record: OauthRecord): Promise<void>;
+  find(kind: string, hashedId: string): Promise<OauthRecord | undefined>;
+  findByUid(kind: string, uid: string): Promise<OauthRecord | undefined>;
+  findByUserCode(kind: string, userCode: string): Promise<OauthRecord | undefined>;
+  destroy(kind: string, hashedId: string): Promise<void>;
+  revokeByGrantId(grantId: string): Promise<void>;
+  listGrantIds(accountId: string, clientId: string): Promise<string[]>;
+  dump(): Promise<string>;
+}
+
+export function hashCredential(value: string): string {
+  return createHash('sha256').update(value).digest('base64url');
+}
+
+export function sealKeyFrom(secret: string): Buffer {
+  return createHash('sha256').update(secret).digest();
+}
+
+function seal(key: Buffer, plaintext: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+}
+
+function unseal(key: Buffer, sealed: string): string {
+  const buffer = Buffer.from(sealed, 'base64url');
+  const iv = buffer.subarray(0, 12);
+  const tag = buffer.subarray(12, 28);
+  const encrypted = buffer.subarray(28);
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+}
+
+const SEALED_KINDS = new Set(['Session', 'Interaction']);
+
+export function createMemoryOauthStore(): OauthStore {
+  const rows = new Map<string, OauthRecord>();
+  const keyOf = (kind: string, hashedId: string) => `${kind}:${hashedId}`;
+  return {
+    async upsert(record) {
+      rows.set(keyOf(record.kind, record.hashedId), record);
+    },
+    async find(kind, hashedId) {
+      return rows.get(keyOf(kind, hashedId));
+    },
+    async findByUid(kind, uid) {
+      for (const row of rows.values()) {
+        if (row.kind === kind && row.uid === uid) return row;
+      }
+      return undefined;
+    },
+    async findByUserCode(kind, userCode) {
+      for (const row of rows.values()) {
+        if (row.kind === kind && row.userCode === userCode) return row;
+      }
+      return undefined;
+    },
+    async destroy(kind, hashedId) {
+      rows.delete(keyOf(kind, hashedId));
+    },
+    async revokeByGrantId(grantId) {
+      for (const [key, row] of rows) {
+        if (row.grantId === grantId) rows.delete(key);
+      }
+    },
+    async listGrantIds(accountId, clientId) {
+      const ids: string[] = [];
+      for (const row of rows.values()) {
+        if (
+          row.kind === 'Grant'
+          && row.grantId
+          && row.payload.accountId === accountId
+          && row.payload.clientId === clientId
+        ) {
+          ids.push(row.grantId);
+        }
+      }
+      return ids;
+    },
+    async dump() {
+      return JSON.stringify([...rows.values()]);
+    },
+  };
+}
+
+/**
+ * oidc-provider looks tokens up by their raw value. The store keeps only the
+ * SHA-256 of that value. Session and interaction ids are sealed so a uid
+ * lookup can resume the browser interaction without storing those ids in
+ * clear text. Access tokens, refresh tokens, and authorization codes are
+ * never written except as a hash.
+ */
+export function hashingAdapter(store: OauthStore, sealSecret: string) {
+  const key = sealKeyFrom(sealSecret);
+  return class HashingAdapter {
+    constructor(public name: string) {}
+
+    async upsert(id: string, payload: Record<string, unknown>, expiresIn?: number): Promise<void> {
+      const stored = { ...payload };
+      delete stored.jti;
+      const grantId = typeof stored.grantId === 'string'
+        ? stored.grantId
+        : this.name === 'Grant'
+          ? id
+          : undefined;
+      await store.upsert({
+        kind: this.name,
+        hashedId: hashCredential(id),
+        payload: stored,
+        grantId,
+        uid: typeof stored.uid === 'string' ? stored.uid : undefined,
+        userCode: typeof stored.userCode === 'string' ? stored.userCode : undefined,
+        sealedId: SEALED_KINDS.has(this.name) ? seal(key, id) : undefined,
+        expiresAt: typeof expiresIn === 'number' ? Date.now() + expiresIn * 1000 : undefined,
+      });
+    }
+
+    async find(id: string): Promise<Record<string, unknown> | undefined> {
+      const row = await store.find(this.name, hashCredential(id));
+      if (!row) return undefined;
+      return { ...row.payload, jti: id };
+    }
+
+    async findByUid(uid: string): Promise<Record<string, unknown> | undefined> {
+      const row = await store.findByUid(this.name, uid);
+      if (!row?.sealedId) return undefined;
+      return this.find(unseal(key, row.sealedId));
+    }
+
+    async findByUserCode(userCode: string): Promise<Record<string, unknown> | undefined> {
+      const row = await store.findByUserCode(this.name, userCode);
+      if (!row?.sealedId) return undefined;
+      return this.find(unseal(key, row.sealedId));
+    }
+
+    async consume(id: string): Promise<void> {
+      const row = await store.find(this.name, hashCredential(id));
+      if (!row) return;
+      row.payload = { ...row.payload, consumed: Math.floor(Date.now() / 1000) };
+      await store.upsert(row);
+    }
+
+    async destroy(id: string): Promise<void> {
+      await store.destroy(this.name, hashCredential(id));
+    }
+
+    async revokeByGrantId(grantId: string): Promise<void> {
+      await store.revokeByGrantId(grantId);
+    }
+  };
+}
+
+export async function revokeClientGrants(
+  store: OauthStore,
+  accountId: string,
+  clientId: string,
+): Promise<number> {
+  const ids = await store.listGrantIds(accountId, clientId);
+  for (const id of ids) await store.revokeByGrantId(id);
+  return ids.length;
+}

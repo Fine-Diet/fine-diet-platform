@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    // oidc-provider is ESM-only. Keep it out of the server webpack bundle.
+    serverComponentsExternalPackages: ['oidc-provider'],
+  },
   // Vercel's project ID is not included in its public framework variables.
   // Expose this non-secret build identity so browser origin resolution can
   // bind the generated branch URL to the dedicated QA project.
@@ -31,6 +35,15 @@ const nextConfig = {
           { key: 'Cache-Control', value: 'no-store' },
           { key: 'Referrer-Policy', value: 'no-referrer' },
         ],
+      },
+    ];
+  },
+
+  async rewrites() {
+    return [
+      {
+        source: '/.well-known/oauth-authorization-server/api/member/oauth',
+        destination: '/api/member/oauth/.well-known/oauth-authorization-server',
       },
     ];
   },
