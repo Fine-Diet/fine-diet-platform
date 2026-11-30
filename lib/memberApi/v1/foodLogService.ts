@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 
+import { logDraftJournalId } from '@/lib/logDraft/logDraftIds';
 import { APP_ROUTE_BUILDERS } from '@/lib/routes/appRoutes';
 import { calculateDailyTotals, type JournalEntry } from '@/lib/journal/types';
 import { computeQuantities } from '@/lib/units/convert';
@@ -14,7 +15,12 @@ import {
 import type { RateBucket, RateDecision } from './rateLimit';
 import { resolveOccurredInstant } from './occurredAt';
 
-export type MemberScope = 'food.read' | 'journal.read' | 'journal.write';
+export type MemberScope = 'food.read' | 'food.write' | 'journal.read' | 'journal.write';
+
+export function scopeForMemberAction(action: string): MemberScope {
+  if (action === 'create_personal_food') return 'food.write';
+  return 'journal.write';
+}
 
 export interface MemberContext {
   authUserId: string;
@@ -89,6 +95,15 @@ const ITEM_CAP = 10;
 const PREVIEW_MS = 5 * 60 * 1000;
 const COMMIT_OPERATION = 'commit_food_log';
 
+interface ConsumedSnapshot {
+  calories: number | null;
+  protein_g: number | null;
+  carbs_g: number | null;
+  fat_g: number | null;
+  fiber_g: number | null;
+  quantity_g: number | null;
+}
+
 interface NormalizedItem {
   foodId: string;
   quantity: number;
@@ -98,7 +113,7 @@ interface NormalizedItem {
   journalPayload: Record<string, unknown>;
   committable: boolean;
   warning: string | null;
-  consumed: { calories: number | null; protein_g: number | null; quantity_g: number | null };
+  consumed: ConsumedSnapshot;
 }
 
 function requireScope(ctx: MemberContext, scope: MemberScope): void {
@@ -205,23 +220,37 @@ async function normalizeItem(
     consumed: {
       calories: unresolved ? null : scaled(food.calories, conversion.servingQty),
       protein_g: unresolved ? null : scaled(food.proteinG, conversion.servingQty),
+      carbs_g: unresolved ? null : scaled(food.carbsG, conversion.servingQty),
+      fat_g: unresolved ? null : scaled(food.fatG, conversion.servingQty),
+      fiber_g: unresolved ? null : scaled(food.fiberG, conversion.servingQty),
       quantity_g: conversion.quantityG,
     },
   };
+}
+
+function itemName(item: NormalizedItem): string {
+  const name = item.journalPayload.name;
+  return typeof name === 'string' && name.trim() ? name : item.foodId;
 }
 
 function entryLink(id: string): { path: string } {
   return { path: APP_ROUTE_BUILDERS.logEntry(id) };
 }
 
-function consumedFromRow(row: MemberJournalRow): { calories: number | null; protein_g: number | null } {
+function consumedFromRow(row: MemberJournalRow): ConsumedSnapshot {
   const payload = row.payload;
   const grouped = payload.meal_group != null;
   const qty = grouped ? 1 : typeof payload.quantity === 'number' ? payload.quantity : 1;
-  const calories = typeof payload.calories === 'number' ? payload.calories * qty : null;
-  const macros = payload.macros as { protein?: number } | undefined;
-  const protein = typeof macros?.protein === 'number' ? macros.protein * qty : null;
-  return { calories, protein_g: protein };
+  const macros = payload.macros as { protein?: number; carbs?: number; fat?: number; fiber?: number } | undefined;
+  const total = (value: unknown): number | null => (typeof value === 'number' ? value * qty : null);
+  return {
+    calories: total(payload.calories),
+    protein_g: total(macros?.protein),
+    carbs_g: total(macros?.carbs),
+    fat_g: total(macros?.fat),
+    fiber_g: total(macros?.fiber),
+    quantity_g: row.quantityG,
+  };
 }
 
 function toJournalEntry(row: MemberJournalRow): JournalEntry {
@@ -410,21 +439,25 @@ export function createMemberApi(deps: MemberApiDependencies) {
     },
 
     async reviewPreview(ctx: MemberContext, previewId: unknown) {
-      requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
       const id = cleanId(previewId, 'preview_id');
       const preview = await deps.store.getPreview(id);
       if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
         throw notFound();
       }
+      requireScope(ctx, scopeForMemberAction(preview.action));
       return publicPreview(preview, deps.now());
     },
 
     async confirmPreview(ctx: MemberContext, previewId: unknown) {
-      requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
       await takeRate(deps, ctx, 'write');
       const id = cleanId(previewId, 'preview_id');
+      const existing = await deps.store.getPreview(id);
+      if (!existing || existing.personId !== ctx.personId || existing.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      requireScope(ctx, scopeForMemberAction(existing.action));
       const nowIso = deps.now().toISOString();
       const preview = await deps.store.confirmPreview(id, ctx.personId, ctx.connectionId, nowIso);
       if (!preview) throw notFound();
@@ -438,7 +471,6 @@ export function createMemberApi(deps: MemberApiDependencies) {
     },
 
     async commitFoodLog(ctx: MemberContext, input: { preview_id?: unknown; idempotency_key?: unknown }) {
-      requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
       await takeRate(deps, ctx, 'write');
       const previewId = cleanId(input.preview_id, 'preview_id');
@@ -447,6 +479,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
       if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
         throw notFound();
       }
+      requireScope(ctx, scopeForMemberAction(preview.action));
       const claimInput: ClaimCommitInput = {
         personId: ctx.personId,
         connectionId: ctx.connectionId,
@@ -592,10 +625,14 @@ function publicPreview(preview: StoredPreview, now: Date) {
     status: preview.status,
     expires_at: preview.expiresAt,
     date_local: payload.dateLocal,
+    occurred_at: (preview.payload as { occurredAt?: string }).occurredAt ?? null,
+    time_zone: (preview.payload as { timeZone?: string }).timeZone ?? null,
+    target: preview.action === 'undo_food_log' ? 'Remove this food log entry' : 'Food log',
     committable: payload.committable,
     entry_id: payload.entryId,
     items: payload.items.map((item) => ({
       food_id: item.foodId,
+      name: itemName(item),
       quantity: item.quantity,
       unit: item.unit,
       consumed: item.consumed,
@@ -694,21 +731,39 @@ async function executePreview(
     })),
   });
   const entries = committed.entries.filter((row) => row.type === 'intake');
-  for (const row of entries) {
-    const item = payload.items.find((candidate) => candidate.draftEntryId === row.id);
-    if (item) assertPersistedNutrition(item, row);
+  const matched: MemberJournalRow[] = [];
+  for (const item of payload.items) {
+    const journalId = logDraftJournalId(preview.id, item.draftEntryId);
+    const row = entries.find((candidate) => candidate.id === journalId);
+    if (!row || row.payload.log_draft_entry_id !== item.draftEntryId || row.payload.foodObjectId !== item.foodId) {
+      throw new MemberApiError('unavailable', 'Persisted nutrition did not match the preview.', 500);
+    }
+    assertPersistedNutrition(item, row);
+    matched.push(row);
   }
   return {
     status: committed.alreadyCommitted ? 'already_committed' : 'committed',
     already_committed: committed.alreadyCommitted,
-    entries: entries.map(presentEntry),
+    entries: matched.map(presentEntry),
   };
 }
 
-function nutritionMatches(item: NormalizedItem, row: MemberJournalRow): boolean {
+export function persistedFoodMatches(
+  expected: { foodId: string; consumed: ConsumedSnapshot },
+  row: MemberJournalRow,
+): boolean {
   const consumed = consumedFromRow(row);
-  return (item.consumed.calories == null || consumed.calories === item.consumed.calories)
-    && (item.consumed.protein_g == null || consumed.protein_g === item.consumed.protein_g);
+  return row.payload.foodObjectId === expected.foodId
+    && consumed.calories === expected.consumed.calories
+    && consumed.protein_g === expected.consumed.protein_g
+    && consumed.carbs_g === expected.consumed.carbs_g
+    && consumed.fat_g === expected.consumed.fat_g
+    && consumed.fiber_g === expected.consumed.fiber_g
+    && consumed.quantity_g === expected.consumed.quantity_g;
+}
+
+function nutritionMatches(item: NormalizedItem, row: MemberJournalRow): boolean {
+  return persistedFoodMatches(item, row);
 }
 
 function assertPersistedNutrition(item: NormalizedItem, row: MemberJournalRow): void {

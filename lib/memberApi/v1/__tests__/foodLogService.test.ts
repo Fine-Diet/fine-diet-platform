@@ -1,4 +1,5 @@
 import { computeQuantities } from '@/lib/units/convert';
+import { logDraftJournalId } from '@/lib/logDraft/logDraftIds';
 import { MemoryConfirmationStore } from '../confirmationStore';
 import { MemoryRateLimiter } from '../rateLimit';
 import { createMemberApi, type MemberApiDependencies, type MemberContext, type MemberFood, type MemberJournalRow } from '../foodLogService';
@@ -45,6 +46,7 @@ function harness(options?: {
   grantAllowed?: boolean;
   grantFailed?: boolean;
   takeRate?: MemberApiDependencies['takeRate'];
+  commitIdentity?: 'journal' | 'draft';
 }) {
   const catalog = new Map<string, MemberFood>([
     [CHICKEN, food()],
@@ -84,7 +86,9 @@ function harness(options?: {
         const unit = entry.payload.unit as string;
         const conversion = computeQuantities(unit, quantity, 100, null, { refuseUnknownHousehold: true });
         const row: MemberJournalRow = {
-          id: entry.draftEntryId,
+          id: options?.commitIdentity === 'draft'
+            ? entry.draftEntryId
+            : logDraftJournalId(input.sessionId, entry.draftEntryId),
           type: 'intake',
           occurredAt: input.occurredAt,
           updatedAt: '2026-06-01T18:00:00.000Z',
@@ -93,6 +97,7 @@ function harness(options?: {
             ...entry.payload,
             quantity: conversion.servingQty,
             unit: conversion.unit,
+            log_draft_entry_id: entry.draftEntryId,
             consumed_day: { date_local: '2026-06-01', time_zone: input.requestTimeZone },
           },
         };
@@ -156,7 +161,10 @@ describe('member API v1 food log', () => {
       time_zone: 'America/Chicago',
     });
     expect(preview.date_local).toBe('2026-06-01');
-    expect(preview.items[0].consumed).toEqual({ calories: 300, protein_g: 15, quantity_g: 150 });
+    expect(preview.items[0].name).toBe('Roasted chicken');
+    expect(preview.items[0].consumed).toEqual({
+      calories: 300, protein_g: 15, carbs_g: 0, fat_g: 7.5, fiber_g: 0, quantity_g: 150,
+    });
     expect(preview.confirmation.path).toBe(`/app/log/confirm/${preview.preview_id}`);
 
     await expect(api.commitFoodLog(member, {
@@ -169,7 +177,9 @@ describe('member API v1 food log', () => {
       preview_id: preview.preview_id,
       idempotency_key: 'same-key-01',
     }) as { entries: Array<{ id: string; link: { path: string }; consumed: { calories: number; protein_g: number } }> };
-    expect(committed.entries[0].consumed).toEqual({ calories: 300, protein_g: 15 });
+    expect(committed.entries[0].consumed).toEqual({
+      calories: 300, protein_g: 15, carbs_g: 0, fat_g: 7.5, fiber_g: 0, quantity_g: 150,
+    });
     expect(committed.entries[0].link.path).toBe(`/app/log/entry/${committed.entries[0].id}`);
 
     const day = await api.getFoodLog(member, '2026-06-01');
@@ -190,7 +200,9 @@ describe('member API v1 food log', () => {
       preview_id: correction.preview_id,
       idempotency_key: 'correct-key-1',
     }) as { entry: { consumed: { calories: number; protein_g: number }; id: string; version: string } };
-    expect(corrected.entry.consumed).toEqual({ calories: 200, protein_g: 10 });
+    expect(corrected.entry.consumed).toEqual({
+      calories: 200, protein_g: 10, carbs_g: 0, fat_g: 5, fiber_g: 0, quantity_g: 100,
+    });
 
     const undo = await api.undoFoodLogEntry(member, {
       entry_id: corrected.entry.id,
@@ -372,5 +384,97 @@ describe('member API v1 food log', () => {
       occurred_at: '2026-06-01T18:00:00.000Z',
       time_zone: 'America/Chicago',
     })).rejects.toMatchObject({ code: 'rate_limited' });
+  });
+
+  it('rejects a commit whose journal id is not the draft hash', async () => {
+    const { api } = harness({ commitIdentity: 'draft' });
+    const member = ctx(A);
+    const preview = await api.previewFoodLog(member, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await api.confirmPreview(member, preview.preview_id);
+    await expect(api.commitFoodLog(member, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'wrong-id-key',
+    })).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('keeps a stale correction stale when only protein matches', async () => {
+    const { api, rows } = harness();
+    const member = ctx(A);
+    const preview = await api.previewFoodLog(member, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await api.confirmPreview(member, preview.preview_id);
+    const committed = await api.commitFoodLog(member, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'partial-key',
+    }) as { entries: Array<{ id: string }> };
+    const correction = await api.correctFoodLogEntry(member, {
+      entry_id: committed.entries[0].id,
+      expected_version: '2026-06-01T18:00:00.000Z',
+      food_id: CHICKEN,
+      quantity: 100,
+      unit: 'g',
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    const row = rows.get(committed.entries[0].id);
+    if (!row) throw new Error('missing row');
+    row.payload = { ...row.payload, calories: 1 };
+    row.updatedAt = '2026-06-01T18:30:00.000Z';
+    await api.confirmPreview(member, correction.preview_id);
+    await expect(api.commitFoodLog(member, {
+      preview_id: correction.preview_id,
+      idempotency_key: 'partial-correct',
+    })).rejects.toMatchObject({ code: 'stale' });
+    expect(rows.get(committed.entries[0].id)?.payload.calories).toBe(1);
+  });
+
+  it('does not recreate an entry that disappeared before undo finished', async () => {
+    const { api, rows } = harness();
+    const member = ctx(A);
+    const preview = await api.previewFoodLog(member, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await api.confirmPreview(member, preview.preview_id);
+    const committed = await api.commitFoodLog(member, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'undo-gap',
+    }) as { entries: Array<{ id: string; version: string }> };
+    const undo = await api.undoFoodLogEntry(member, {
+      entry_id: committed.entries[0].id,
+      expected_version: committed.entries[0].version,
+    });
+    await api.confirmPreview(member, undo.preview_id);
+    rows.delete(committed.entries[0].id);
+    const removed = await api.commitFoodLog(member, {
+      preview_id: undo.preview_id,
+      idempotency_key: 'undo-gap-commit',
+    }) as { status: string };
+    expect(removed.status).toBe('removed');
+    expect(rows.size).toBe(0);
+  });
+
+  it('does not let food.write confirm or commit a food log', async () => {
+    const { api } = harness();
+    const writer = ctx(A);
+    const foodOnly = ctx(A, ['food.read', 'food.write']);
+    const preview = await api.previewFoodLog(writer, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await expect(api.confirmPreview(foodOnly, preview.preview_id)).rejects.toMatchObject({ code: 'not_authorized' });
+    await expect(api.commitFoodLog(foodOnly, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'scope-key',
+    })).rejects.toMatchObject({ code: 'not_authorized' });
   });
 });

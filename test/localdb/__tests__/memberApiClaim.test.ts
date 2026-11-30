@@ -13,6 +13,7 @@ jest.setTimeout(180_000);
 const MIGRATIONS = [
   path.join(process.cwd(), 'supabase/migrations/20261129235900_member_api_v1_confirmation_idempotency.sql'),
   path.join(process.cwd(), 'supabase/migrations/20261130013000_member_api_v1_claim_and_rate.sql'),
+  path.join(process.cwd(), 'supabase/migrations/20261130021000_member_api_v1_grants.sql'),
 ];
 
 const PERSON = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
