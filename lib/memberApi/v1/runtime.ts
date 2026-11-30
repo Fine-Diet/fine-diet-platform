@@ -39,9 +39,25 @@ import {
   type MemberContext,
   type MemberFood,
   type MemberJournalRow,
+  type MemberScope,
 } from './foodLogService';
+import { householdDependencies } from './householdRuntime';
 
 const WEB_CONNECTION = 'web';
+
+// First-party cookie session only. External MCP stays closed and does not receive these scopes.
+const WEB_SCOPES: MemberScope[] = [
+  'food.read',
+  'food.write',
+  'journal.read',
+  'journal.write',
+  'plan.read',
+  'plan.write',
+  'pantry.read',
+  'pantry.write',
+  'grocery.read',
+  'grocery.write',
+];
 
 function toFood(food: FoodObject): MemberFood {
   return {
@@ -210,7 +226,7 @@ export async function memberContextFromAuthUser(authUserId: string): Promise<Mem
     authUserId,
     personId: person.personId,
     connectionId: WEB_CONNECTION,
-    scopes: ['food.read', 'food.write', 'journal.read', 'journal.write'],
+    scopes: WEB_SCOPES,
     grantSource,
   };
 }
@@ -297,6 +313,7 @@ export function memberApiForRequest() {
       if (edited.status !== 'ok') return edited;
       return { status: 'ok', entry: toRow(edited.entry) };
     },
+    ...householdDependencies(),
     takeRate: (personId, bucket, nowMs) => store.takeRate(personId, bucket, nowMs),
     store,
   });
