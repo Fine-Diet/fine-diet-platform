@@ -46,6 +46,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/d3": "^7.4.3",
     "@types/formidable": "^3.4.5",
     "@types/jest": "^29.5.12",

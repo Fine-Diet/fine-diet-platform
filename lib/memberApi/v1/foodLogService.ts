@@ -1,0 +1,773 @@
+import { randomUUID } from 'crypto';
+
+import { logDraftJournalId } from '@/lib/logDraft/logDraftIds';
+import { APP_ROUTE_BUILDERS } from '@/lib/routes/appRoutes';
+import { calculateDailyTotals, type JournalEntry } from '@/lib/journal/types';
+import { computeQuantities } from '@/lib/units/convert';
+import { invalid, MemberApiError, notAuthorized, notFound } from './errors';
+import {
+  COMMIT_LEASE_MS,
+  requestHash,
+  type ClaimCommitInput,
+  type ConfirmationStore,
+  type StoredPreview,
+} from './confirmationStore';
+import type { RateBucket, RateDecision } from './rateLimit';
+import { resolveOccurredInstant } from './occurredAt';
+
+export type MemberScope = 'food.read' | 'food.write' | 'journal.read' | 'journal.write';
+
+export function scopeForMemberAction(action: string): MemberScope {
+  if (action === 'create_personal_food') return 'food.write';
+  return 'journal.write';
+}
+
+export interface MemberContext {
+  authUserId: string;
+  personId: string;
+  connectionId: string;
+  scopes: MemberScope[];
+  grantSource: 'entitlement' | 'legacy_subscription_compat';
+}
+
+export interface MemberFood {
+  id: string;
+  name: string;
+  brandName: string | null;
+  servingSizeG: number | null;
+  servingUnit: string | null;
+  measures: Array<{ unit: string; grams: number; label?: string }>;
+  calories: number | null;
+  proteinG: number | null;
+  carbsG: number | null;
+  fatG: number | null;
+  fiberG: number | null;
+  sourceType: string;
+  sourceProvider: string | null;
+  confidence: string | null;
+  verified: boolean;
+  updatedAt: string;
+}
+
+export interface MemberJournalRow {
+  id: string;
+  type: string;
+  occurredAt: string;
+  updatedAt: string;
+  quantityG: number | null;
+  payload: Record<string, unknown>;
+}
+
+export interface MemberApiDependencies {
+  now: () => Date;
+  lookupGrant: (personId: string) => Promise<{ allowed: boolean; failed?: boolean }>;
+  searchFoods: (query: string, personId: string, limit: number) => Promise<MemberFood[]>;
+  getFood: (foodId: string, personId: string) => Promise<MemberFood | null>;
+  commitDraft: (
+    personId: string,
+    input: {
+      sessionId: string;
+      occurredAt: string;
+      requestTimeZone: string;
+      entries: Array<{ draftEntryId: string; payload: Record<string, unknown> }>;
+    },
+  ) => Promise<{ entries: MemberJournalRow[]; alreadyCommitted: boolean }>;
+  listIntakeDay: (personId: string, date: string) => Promise<MemberJournalRow[]>;
+  getEntry: (personId: string, entryId: string) => Promise<MemberJournalRow | null>;
+  updateEntry: (
+    personId: string,
+    entryId: string,
+    patch: {
+      occurredAt?: Date;
+      payload: Record<string, unknown>;
+      quantityG?: number;
+      requestTimeZone: string;
+      expectedUpdatedAt?: string;
+    },
+  ) => Promise<MemberJournalRow | null>;
+  deleteEntry: (personId: string, entryId: string, expectedUpdatedAt: string) => Promise<boolean>;
+  takeRate?: (personId: string, bucket: RateBucket, nowMs: number) => Promise<RateDecision>;
+  store: ConfirmationStore;
+}
+
+const SEARCH_CAP = 20;
+const ITEM_CAP = 10;
+const PREVIEW_MS = 5 * 60 * 1000;
+const COMMIT_OPERATION = 'commit_food_log';
+
+interface ConsumedSnapshot {
+  calories: number | null;
+  protein_g: number | null;
+  carbs_g: number | null;
+  fat_g: number | null;
+  fiber_g: number | null;
+  quantity_g: number | null;
+}
+
+interface NormalizedItem {
+  foodId: string;
+  quantity: number;
+  unit: string;
+  draftEntryId: string;
+  catalogDigest: string;
+  journalPayload: Record<string, unknown>;
+  committable: boolean;
+  warning: string | null;
+  consumed: ConsumedSnapshot;
+}
+
+function requireScope(ctx: MemberContext, scope: MemberScope): void {
+  if (!ctx.scopes.includes(scope)) throw notAuthorized();
+}
+
+async function requireGrant(ctx: MemberContext, deps: MemberApiDependencies): Promise<void> {
+  let grant: { allowed: boolean; failed?: boolean };
+  try {
+    grant = await deps.lookupGrant(ctx.personId);
+  } catch {
+    throw notAuthorized();
+  }
+  if (!grant || grant.failed || !grant.allowed) throw notAuthorized();
+}
+
+async function takeRate(deps: MemberApiDependencies, ctx: MemberContext, bucket: RateBucket): Promise<void> {
+  if (!deps.takeRate) return;
+  const decision = await deps.takeRate(ctx.personId, bucket, deps.now().getTime());
+  if (!decision.allowed) {
+    throw new MemberApiError('rate_limited', 'Too many requests.', 429, decision.retryAfterSeconds);
+  }
+}
+
+function finitePositive(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw invalid(`${label} must be a positive finite number.`);
+  }
+  return value;
+}
+
+function cleanUnit(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('unit is required.');
+  const unit = value.trim();
+  if (!unit || unit.length > 40 || /[\u0000-\u001f]/.test(unit)) throw invalid('unit is not supported.');
+  return unit;
+}
+
+function cleanId(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw invalid(`${label} is required.`);
+  const id = value.trim();
+  if (!id || id.length > 80 || /[,\s()]/.test(id)) throw invalid(`${label} is not valid.`);
+  return id;
+}
+
+function catalogDigest(food: MemberFood): string {
+  return requestHash({
+    id: food.id,
+    calories: food.calories,
+    proteinG: food.proteinG,
+    carbsG: food.carbsG,
+    fatG: food.fatG,
+    fiberG: food.fiberG,
+    servingSizeG: food.servingSizeG,
+    updatedAt: food.updatedAt,
+  });
+}
+
+function scaled(perServing: number | null, servingQty: number): number | null {
+  if (typeof perServing !== 'number' || !Number.isFinite(perServing)) return null;
+  return perServing * servingQty;
+}
+
+async function normalizeItem(
+  deps: MemberApiDependencies,
+  personId: string,
+  raw: { food_id?: unknown; quantity?: unknown; unit?: unknown },
+): Promise<NormalizedItem> {
+  const foodId = cleanId(raw.food_id, 'food_id');
+  const quantity = finitePositive(raw.quantity, 'quantity');
+  const unit = cleanUnit(raw.unit);
+  const food = await deps.getFood(foodId, personId);
+  if (!food) throw notFound();
+  const conversion = computeQuantities(unit, quantity, food.servingSizeG, food.measures, {
+    refuseUnknownHousehold: true,
+  });
+  const unresolved = conversion.status !== 'exact';
+  const macros: Record<string, number> = {};
+  if (typeof food.proteinG === 'number') macros.protein = food.proteinG;
+  if (typeof food.carbsG === 'number') macros.carbs = food.carbsG;
+  if (typeof food.fatG === 'number') macros.fat = food.fatG;
+  if (typeof food.fiberG === 'number') macros.fiber = food.fiberG;
+  const journalPayload: Record<string, unknown> = {
+    name: food.name,
+    quantity,
+    unit,
+    foodObjectId: food.id,
+    foodSourceKey: `food:${food.id}`,
+    nutrition_basis: 'per_serving',
+    ...(food.servingSizeG ? { servingSizeG: food.servingSizeG } : {}),
+    ...(food.measures.length ? { measures: food.measures } : {}),
+    ...(typeof food.calories === 'number' ? { calories: food.calories } : {}),
+    ...(Object.keys(macros).length ? { macros } : {}),
+  };
+  return {
+    foodId,
+    quantity,
+    unit,
+    draftEntryId: randomUUID(),
+    catalogDigest: catalogDigest(food),
+    journalPayload,
+    committable: !unresolved,
+    warning: unresolved ? 'The measure cannot be converted to grams.' : null,
+    consumed: {
+      calories: unresolved ? null : scaled(food.calories, conversion.servingQty),
+      protein_g: unresolved ? null : scaled(food.proteinG, conversion.servingQty),
+      carbs_g: unresolved ? null : scaled(food.carbsG, conversion.servingQty),
+      fat_g: unresolved ? null : scaled(food.fatG, conversion.servingQty),
+      fiber_g: unresolved ? null : scaled(food.fiberG, conversion.servingQty),
+      quantity_g: conversion.quantityG,
+    },
+  };
+}
+
+function itemName(item: NormalizedItem): string {
+  const name = item.journalPayload.name;
+  return typeof name === 'string' && name.trim() ? name : item.foodId;
+}
+
+function entryLink(id: string): { path: string } {
+  return { path: APP_ROUTE_BUILDERS.logEntry(id) };
+}
+
+function consumedFromRow(row: MemberJournalRow): ConsumedSnapshot {
+  const payload = row.payload;
+  const grouped = payload.meal_group != null;
+  const qty = grouped ? 1 : typeof payload.quantity === 'number' ? payload.quantity : 1;
+  const macros = payload.macros as { protein?: number; carbs?: number; fat?: number; fiber?: number } | undefined;
+  const total = (value: unknown): number | null => (typeof value === 'number' ? value * qty : null);
+  return {
+    calories: total(payload.calories),
+    protein_g: total(macros?.protein),
+    carbs_g: total(macros?.carbs),
+    fat_g: total(macros?.fat),
+    fiber_g: total(macros?.fiber),
+    quantity_g: row.quantityG,
+  };
+}
+
+function toJournalEntry(row: MemberJournalRow): JournalEntry {
+  const timestamp = new Date(row.occurredAt);
+  return {
+    id: row.id,
+    type: 'intake',
+    timestamp,
+    block: 'midday',
+    payload: row.payload as JournalEntry['payload'],
+    created_at: timestamp,
+    updated_at: new Date(row.updatedAt),
+    quantityG: row.quantityG,
+  };
+}
+
+function presentEntry(row: MemberJournalRow) {
+  const consumed = consumedFromRow(row);
+  const day = row.payload.consumed_day as { date_local?: string; time_zone?: string } | undefined;
+  return {
+    id: row.id,
+    occurred_at: row.occurredAt,
+    version: row.updatedAt,
+    quantity_g: row.quantityG,
+    consumed,
+    consumed_day: day?.date_local ?? null,
+    time_zone: day?.time_zone ?? null,
+    link: entryLink(row.id),
+  };
+}
+
+function presentFood(food: MemberFood) {
+  return {
+    id: food.id,
+    name: food.name,
+    brand: food.brandName,
+    serving_grams: food.servingSizeG,
+    serving_unit: food.servingUnit,
+    measures: food.measures.map((measure) => ({
+      unit: measure.unit,
+      grams: measure.grams,
+      ...(measure.label ? { label: measure.label } : {}),
+    })),
+    nutrients_per_serving: {
+      calories: food.calories,
+      protein_g: food.proteinG,
+      carbs_g: food.carbsG,
+      fat_g: food.fatG,
+      fiber_g: food.fiberG,
+    },
+    source: food.sourceProvider,
+    source_type: food.sourceType,
+    confidence: food.confidence,
+    verified: food.verified,
+  };
+}
+
+async function ownedIntake(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  entryId: string,
+): Promise<MemberJournalRow> {
+  const row = await deps.getEntry(ctx.personId, entryId);
+  if (!row || row.type !== 'intake') throw notFound();
+  if (row.payload.meal_group != null) {
+    throw invalid('Grouped meal entries cannot be changed in this API.');
+  }
+  return row;
+}
+
+export function createMemberApi(deps: MemberApiDependencies) {
+  return {
+    async searchFoods(ctx: MemberContext, query: unknown, limit: unknown) {
+      requireScope(ctx, 'food.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      if (typeof query !== 'string' || !query.trim()) throw invalid('q is required.');
+      const q = query.trim();
+      if (q.length > 80) throw invalid('q is too long.');
+      const cap = limit == null ? SEARCH_CAP : finitePositive(limit, 'limit');
+      const bounded = Math.min(SEARCH_CAP, Math.floor(cap));
+      if (q.length < 2) return { results: [] };
+      const foods = await deps.searchFoods(q, ctx.personId, bounded);
+      return { results: foods.slice(0, bounded).map(presentFood) };
+    },
+
+    async getFoodLog(ctx: MemberContext, date: unknown) {
+      requireScope(ctx, 'journal.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw invalid('date must be YYYY-MM-DD.');
+      }
+      const rows = (await deps.listIntakeDay(ctx.personId, date)).filter((row) => {
+        if (row.type !== 'intake') return false;
+        const day = row.payload.consumed_day as { date_local?: string } | undefined;
+        return day?.date_local === date;
+      });
+      const entries = rows.map(presentEntry);
+      const known = entries.filter((entry) => entry.consumed.calories != null && entry.consumed.protein_g != null);
+      const incomplete = known.length !== entries.length;
+      const totals = calculateDailyTotals(rows.map(toJournalEntry));
+      return {
+        date,
+        entries,
+        totals: {
+          calories: incomplete ? null : totals.caloriesConsumed,
+          protein_g: incomplete ? null : totals.macrosConsumed.protein,
+          incomplete,
+        },
+      };
+    },
+
+    async previewFoodLog(
+      ctx: MemberContext,
+      input: { items?: unknown; occurred_at?: unknown; time_zone?: unknown },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return savePreview(deps, ctx, 'commit_food_log', input, null);
+    },
+
+    async correctFoodLogEntry(
+      ctx: MemberContext,
+      input: {
+        entry_id?: unknown;
+        expected_version?: unknown;
+        food_id?: unknown;
+        quantity?: unknown;
+        unit?: unknown;
+        occurred_at?: unknown;
+        time_zone?: unknown;
+      },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const entryId = cleanId(input.entry_id, 'entry_id');
+      const expected = requireVersion(input.expected_version);
+      const current = await ownedIntake(deps, ctx, entryId);
+      if (current.updatedAt !== expected) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      if (typeof input.occurred_at !== 'string' || typeof input.time_zone !== 'string') {
+        throw invalid('occurred_at and time_zone are required.');
+      }
+      return savePreview(
+        deps,
+        ctx,
+        'correct_food_log',
+        {
+          items: [{ food_id: input.food_id, quantity: input.quantity, unit: input.unit }],
+          occurred_at: input.occurred_at,
+          time_zone: input.time_zone,
+        },
+        { entryId, expectedVersion: expected },
+      );
+    },
+
+    async undoFoodLogEntry(
+      ctx: MemberContext,
+      input: { entry_id?: unknown; expected_version?: unknown },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const entryId = cleanId(input.entry_id, 'entry_id');
+      const expected = requireVersion(input.expected_version);
+      const current = await ownedIntake(deps, ctx, entryId);
+      if (current.updatedAt !== expected) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      const now = deps.now();
+      const preview = await persistPreview(deps, ctx, {
+        action: 'undo_food_log',
+        occurredAt: current.occurredAt,
+        timeZone: 'UTC',
+        dateLocal: current.occurredAt.slice(0, 10),
+        items: [],
+        entryId,
+        expectedVersion: expected,
+        committable: true,
+      }, now);
+      return publicPreview(preview, now);
+    },
+
+    async reviewPreview(ctx: MemberContext, previewId: unknown) {
+      await requireGrant(ctx, deps);
+      const id = cleanId(previewId, 'preview_id');
+      const preview = await deps.store.getPreview(id);
+      if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      requireScope(ctx, scopeForMemberAction(preview.action));
+      return publicPreview(preview, deps.now());
+    },
+
+    async confirmPreview(ctx: MemberContext, previewId: unknown) {
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const id = cleanId(previewId, 'preview_id');
+      const existing = await deps.store.getPreview(id);
+      if (!existing || existing.personId !== ctx.personId || existing.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      requireScope(ctx, scopeForMemberAction(existing.action));
+      const nowIso = deps.now().toISOString();
+      const preview = await deps.store.confirmPreview(id, ctx.personId, ctx.connectionId, nowIso);
+      if (!preview) throw notFound();
+      if (preview.expiresAt <= nowIso && preview.status !== 'confirmed' && preview.status !== 'consumed') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      if (preview.status === 'pending') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      return { preview_id: preview.id, status: preview.status };
+    },
+
+    async commitFoodLog(ctx: MemberContext, input: { preview_id?: unknown; idempotency_key?: unknown }) {
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const previewId = cleanId(input.preview_id, 'preview_id');
+      const idempotencyKey = cleanIdempotencyKey(input.idempotency_key);
+      const preview = await deps.store.getPreview(previewId);
+      if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      requireScope(ctx, scopeForMemberAction(preview.action));
+      const claimInput: ClaimCommitInput = {
+        personId: ctx.personId,
+        connectionId: ctx.connectionId,
+        operation: COMMIT_OPERATION,
+        idempotencyKey,
+        requestHash: requestHash({ previewId: preview.id, digest: preview.payloadDigest, action: preview.action }),
+        previewId: preview.id,
+        nowIso: deps.now().toISOString(),
+        leaseMs: COMMIT_LEASE_MS,
+      };
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        await requireGrant(ctx, deps);
+        claimInput.nowIso = deps.now().toISOString();
+        const claim = await deps.store.claimCommit(claimInput);
+        if (claim.kind === 'completed') return claim.receipt;
+        if (claim.kind === 'in_progress') {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          continue;
+        }
+        if (claim.kind === 'conflict') throw new MemberApiError('conflict', claim.message, 409);
+        if (claim.kind === 'unconfirmed') throw new MemberApiError('unconfirmed', 'Preview is not confirmed.', 409);
+        if (claim.kind === 'expired') throw new MemberApiError('expired', 'Preview expired.', 409);
+        if (claim.kind === 'not_found') throw notFound();
+        try {
+          const current = await deps.store.getPreview(preview.id);
+          if (!current) throw notFound();
+          const receipt = await executePreview(deps, ctx, current);
+          const recorded = await deps.store.completeCommit(claimInput, claim.claimToken, receipt);
+          if (!recorded) throw new MemberApiError('unavailable', 'Commit could not be recorded.', 500);
+          return receipt;
+        } catch (error) {
+          if (error instanceof MemberApiError && (error.code === 'stale' || error.code === 'invalid' || error.code === 'not_found')) {
+            await deps.store.abortCommit(claimInput, claim.claimToken);
+          }
+          throw error;
+        }
+      }
+      throw new MemberApiError('unavailable', 'Commit is still in progress.', 503);
+    },
+  };
+}
+
+function requireVersion(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw invalid('expected_version is required.');
+  return value;
+}
+
+function cleanIdempotencyKey(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('idempotency_key is required.');
+  const key = value.trim();
+  if (key.length < 8 || key.length > 200 || /[\u0000-\u001f]/.test(key)) {
+    throw invalid('idempotency_key is not valid.');
+  }
+  return key;
+}
+
+async function savePreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  action: StoredPreview['action'],
+  input: { items?: unknown; occurred_at?: unknown; time_zone?: unknown },
+  target: { entryId: string; expectedVersion: string } | null,
+) {
+  if (!Array.isArray(input.items) || input.items.length === 0) throw invalid('At least one item is required.');
+  if (input.items.length > ITEM_CAP) throw invalid(`A preview can contain at most ${ITEM_CAP} items.`);
+  if (typeof input.occurred_at !== 'string' || typeof input.time_zone !== 'string') {
+    throw invalid('occurred_at and time_zone are required.');
+  }
+  let occurrence;
+  try {
+    occurrence = resolveOccurredInstant(input.occurred_at, input.time_zone);
+  } catch (error) {
+    throw invalid(error instanceof Error ? error.message : 'occurred_at is not valid.');
+  }
+  const items: NormalizedItem[] = [];
+  for (const raw of input.items) {
+    if (!raw || typeof raw !== 'object') throw invalid('Each item must be an object.');
+    items.push(await normalizeItem(deps, ctx.personId, raw as { food_id?: unknown; quantity?: unknown; unit?: unknown }));
+  }
+  const now = deps.now();
+  const preview = await persistPreview(deps, ctx, {
+    action,
+    occurredAt: occurrence.instant.toISOString(),
+    timeZone: occurrence.timeZone,
+    dateLocal: occurrence.dateLocal,
+    items,
+    entryId: target?.entryId ?? null,
+    expectedVersion: target?.expectedVersion ?? null,
+    committable: items.every((item) => item.committable),
+  }, now);
+  return publicPreview(preview, now);
+}
+
+async function persistPreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  body: {
+    action: StoredPreview['action'];
+    occurredAt: string;
+    timeZone: string;
+    dateLocal: string;
+    items: NormalizedItem[];
+    entryId: string | null;
+    expectedVersion: string | null;
+    committable: boolean;
+  },
+  now: Date,
+): Promise<StoredPreview> {
+  const payload = {
+    occurredAt: body.occurredAt,
+    timeZone: body.timeZone,
+    dateLocal: body.dateLocal,
+    items: body.items,
+    entryId: body.entryId,
+    expectedVersion: body.expectedVersion,
+    committable: body.committable,
+  };
+  const preview: StoredPreview = {
+    id: randomUUID(),
+    personId: ctx.personId,
+    connectionId: ctx.connectionId,
+    action: body.action,
+    payloadDigest: requestHash(payload),
+    payload,
+    status: 'pending',
+    expiresAt: new Date(now.getTime() + PREVIEW_MS).toISOString(),
+    confirmedAt: null,
+  };
+  await deps.store.savePreview(preview);
+  return preview;
+}
+
+function publicPreview(preview: StoredPreview, now: Date) {
+  const payload = preview.payload as {
+    dateLocal: string;
+    items: NormalizedItem[];
+    committable: boolean;
+    entryId: string | null;
+  };
+  return {
+    preview_id: preview.id,
+    action: preview.action,
+    status: preview.status,
+    expires_at: preview.expiresAt,
+    date_local: payload.dateLocal,
+    occurred_at: (preview.payload as { occurredAt?: string }).occurredAt ?? null,
+    time_zone: (preview.payload as { timeZone?: string }).timeZone ?? null,
+    target: preview.action === 'undo_food_log' ? 'Remove this food log entry' : 'Food log',
+    committable: payload.committable,
+    entry_id: payload.entryId,
+    items: payload.items.map((item) => ({
+      food_id: item.foodId,
+      name: itemName(item),
+      quantity: item.quantity,
+      unit: item.unit,
+      consumed: item.consumed,
+      warning: item.warning,
+    })),
+    confirmation: {
+      method: 'first_party_page',
+      path: `/app/log/confirm/${preview.id}`,
+      preview_id: preview.id,
+    },
+    server_now: now.toISOString(),
+  };
+}
+
+async function executePreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  preview: StoredPreview,
+): Promise<Record<string, unknown>> {
+  const payload = preview.payload as {
+    occurredAt: string;
+    timeZone: string;
+    items: NormalizedItem[];
+    entryId: string | null;
+    expectedVersion: string | null;
+    committable: boolean;
+  };
+  if (!payload.committable) throw invalid('Preview has an unresolved measure.');
+  if (preview.action === 'undo_food_log') {
+    const entryId = payload.entryId;
+    if (!entryId || !payload.expectedVersion) throw invalid('Undo preview is incomplete.');
+    const current = await deps.getEntry(ctx.personId, entryId);
+    if (!current) {
+      return { status: 'removed', entry_id: entryId, link: null };
+    }
+    if (current.type !== 'intake') throw notFound();
+    if (current.payload.meal_group != null) {
+      throw invalid('Grouped meal entries cannot be changed in this API.');
+    }
+    if (current.updatedAt !== payload.expectedVersion) {
+      throw new MemberApiError('stale', 'The entry changed.', 409);
+    }
+    const removed = await deps.deleteEntry(ctx.personId, entryId, payload.expectedVersion);
+    const after = await deps.getEntry(ctx.personId, entryId);
+    if (after) {
+      if (after.updatedAt !== payload.expectedVersion) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      if (!removed) throw new MemberApiError('unavailable', 'Undo did not remove the entry.', 500);
+    }
+    return { status: 'removed', entry_id: entryId, link: null };
+  }
+
+  for (const item of payload.items) {
+    const food = await deps.getFood(item.foodId, ctx.personId);
+    if (!food || catalogDigest(food) !== item.catalogDigest) {
+      throw new MemberApiError('stale', 'The food changed since the preview.', 409);
+    }
+  }
+
+  if (preview.action === 'correct_food_log') {
+    const entryId = payload.entryId;
+    const item = payload.items[0];
+    if (!entryId || !payload.expectedVersion || !item) throw invalid('Correction preview is incomplete.');
+    const current = await deps.getEntry(ctx.personId, entryId);
+    if (!current || current.type !== 'intake') throw notFound();
+    if (current.payload.meal_group != null) {
+      throw invalid('Grouped meal entries cannot be changed in this API.');
+    }
+    const alreadyApplied = current.updatedAt !== payload.expectedVersion
+      && nutritionMatches(item, current);
+    if (current.updatedAt !== payload.expectedVersion && !alreadyApplied) {
+      throw new MemberApiError('stale', 'The entry changed.', 409);
+    }
+    const updated = alreadyApplied
+      ? current
+      : await deps.updateEntry(ctx.personId, entryId, {
+        occurredAt: new Date(payload.occurredAt),
+        payload: item.journalPayload,
+        quantityG: item.unit === 'g' ? item.quantity : undefined,
+        requestTimeZone: payload.timeZone,
+        expectedUpdatedAt: payload.expectedVersion,
+      });
+    if (!updated) throw new MemberApiError('stale', 'The entry changed.', 409);
+    assertPersistedNutrition(item, updated);
+    return { status: 'corrected', entry: presentEntry(updated) };
+  }
+
+  const committed = await deps.commitDraft(ctx.personId, {
+    sessionId: preview.id,
+    occurredAt: payload.occurredAt,
+    requestTimeZone: payload.timeZone,
+    entries: payload.items.map((item) => ({
+      draftEntryId: item.draftEntryId,
+      payload: item.journalPayload,
+    })),
+  });
+  const entries = committed.entries.filter((row) => row.type === 'intake');
+  const matched: MemberJournalRow[] = [];
+  for (const item of payload.items) {
+    const journalId = logDraftJournalId(preview.id, item.draftEntryId);
+    const row = entries.find((candidate) => candidate.id === journalId);
+    if (!row || row.payload.log_draft_entry_id !== item.draftEntryId || row.payload.foodObjectId !== item.foodId) {
+      throw new MemberApiError('unavailable', 'Persisted nutrition did not match the preview.', 500);
+    }
+    assertPersistedNutrition(item, row);
+    matched.push(row);
+  }
+  return {
+    status: committed.alreadyCommitted ? 'already_committed' : 'committed',
+    already_committed: committed.alreadyCommitted,
+    entries: matched.map(presentEntry),
+  };
+}
+
+export function persistedFoodMatches(
+  expected: { foodId: string; consumed: ConsumedSnapshot },
+  row: MemberJournalRow,
+): boolean {
+  const consumed = consumedFromRow(row);
+  return row.payload.foodObjectId === expected.foodId
+    && consumed.calories === expected.consumed.calories
+    && consumed.protein_g === expected.consumed.protein_g
+    && consumed.carbs_g === expected.consumed.carbs_g
+    && consumed.fat_g === expected.consumed.fat_g
+    && consumed.fiber_g === expected.consumed.fiber_g
+    && consumed.quantity_g === expected.consumed.quantity_g;
+}
+
+function nutritionMatches(item: NormalizedItem, row: MemberJournalRow): boolean {
+  return persistedFoodMatches(item, row);
+}
+
+function assertPersistedNutrition(item: NormalizedItem, row: MemberJournalRow): void {
+  if (!nutritionMatches(item, row)) {
+    throw new MemberApiError('unavailable', 'Persisted nutrition did not match the preview.', 500);
+  }
+}
