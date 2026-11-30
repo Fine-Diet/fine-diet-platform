@@ -536,6 +536,7 @@ async function executeAcquire(deps: MemberApiDependencies, personId: string, dat
     name: result.name,
     already_transferred: result.alreadyTransferred,
     quantity_added: result.quantityAdded,
+    committed_quantity_added: result.committedQuantityAdded,
     grocery_status: result.groceryStatus,
     pantry: result.pantry
       ? {

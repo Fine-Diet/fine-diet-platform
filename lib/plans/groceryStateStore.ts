@@ -385,12 +385,31 @@ export async function getPantryOnHandItemByKey(
   return rowToPantryItem(data as PantryOnHandItemRow);
 }
 
+function pantryLockMissing(error: { code?: string; message?: string }): boolean {
+  const message = error.message ?? '';
+  return error.code === 'PGRST202'
+    || error.code === '42883'
+    || (/member_api_v1_set_pantry_quantity/i.test(message) && /does not exist|could not find/i.test(message));
+}
+
 export async function savePantryOnHandItem(
   personId: string,
   item: PantryOnHandItem,
 ): Promise<void> {
   if (!isPantryOnHandItem(item)) {
     throw new Error('Pantry on-hand item contains malformed records.');
+  }
+  const locked = await supabaseAdmin.rpc('member_api_v1_set_pantry_quantity', {
+    p_person_id: personId,
+    p_key: item.key,
+    p_food: item.food_object_id,
+    p_name: item.name,
+    p_quantity: item.quantity,
+    p_unit: item.unit,
+  });
+  if (!locked.error) return;
+  if (!pantryLockMissing(locked.error)) {
+    throw new Error(`Failed to save pantry on-hand item: ${locked.error.message}`);
   }
   const { error } = await supabaseAdmin
     .from('pantry_on_hand_items')

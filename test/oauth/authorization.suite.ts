@@ -87,8 +87,12 @@ async function call(origin: string, jar: Jar, url: string, opts: { method?: stri
   };
 }
 
-async function boot(options?: { accessToken?: number; approved?: string[] }) {
-  const store = adapter.createMemoryOauthStore();
+async function boot(options?: {
+  accessToken?: number;
+  approved?: string[];
+  store?: ReturnType<typeof adapter.createMemoryOauthStore>;
+}) {
+  const store = options?.store ?? adapter.createMemoryOauthStore();
   const port = await new Promise<number>((resolve) => {
     const probe = createServer();
     probe.listen(0, '127.0.0.1', () => {
@@ -395,13 +399,141 @@ test('access tokens expire and a revoked client grant cannot be refreshed', asyn
         resource: RESOURCE,
       }));
       assert.equal(refresh.status, 400);
-      await assert.rejects(
-        resourceServer.authenticateOpaqueAccessToken(fresh.provider, second.access_token, RESOURCE, async () => ({ personId: PERSON }), async () => ({ allowed: true })),
-        (error: unknown) => resourceCode(error, 'invalid_token'),
-      );
-    } finally {
-      await fresh.close();
+    await assert.rejects(
+      resourceServer.authenticateOpaqueAccessToken(fresh.provider, second.access_token, RESOURCE, async () => ({ personId: PERSON }), async () => ({ allowed: true })),
+      (error: unknown) => resourceCode(error, 'invalid_token'),
+    );
+  } finally {
+    await fresh.close();
+  }
+  } finally {
+    await app.close();
+  }
+});
+
+function raceGate(inner: ReturnType<typeof adapter.createMemoryOauthStore>, kinds: string[]) {
+  let armed = false;
+  const lanes = new Map(kinds.map((kind) => [kind, {
+    findCount: 0,
+    consumeCount: 0,
+    findWaiters: [] as Array<() => void>,
+    consumeWaiters: [] as Array<() => void>,
+  }]));
+  const barrier = (kind: string, bucket: 'find' | 'consume') => new Promise<void>((resolve, reject) => {
+    const lane = lanes.get(kind);
+    if (!lane) {
+      resolve();
+      return;
     }
+    const waiters = bucket === 'find' ? lane.findWaiters : lane.consumeWaiters;
+    const timer = setTimeout(() => reject(new Error(`${kind} ${bucket} barrier timed out`)), 5000);
+    waiters.push(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+    if (waiters.length >= 2) {
+      const release = waiters.splice(0, waiters.length);
+      release.forEach((finish) => finish());
+    }
+  });
+  const store: ReturnType<typeof adapter.createMemoryOauthStore> = {
+    ...inner,
+    async find(recordKind, hashedId) {
+      const lane = lanes.get(recordKind);
+      if (armed && lane && lane.findCount < 2) {
+        lane.findCount += 1;
+        await barrier(recordKind, 'find');
+      }
+      return inner.find(recordKind, hashedId);
+    },
+    async consume(recordKind, hashedId) {
+      const lane = lanes.get(recordKind);
+      if (armed && lane && lane.consumeCount < 2) {
+        lane.consumeCount += 1;
+        await barrier(recordKind, 'consume');
+      }
+      return inner.consume(recordKind, hashedId);
+    },
+  };
+  return {
+    store,
+    arm() {
+      armed = true;
+    },
+  };
+}
+
+async function postToken(origin: string, body: Record<string, string>) {
+  const response = await fetch(new URL(`${constants.OAUTH_MOUNT_PATH}/token`, origin), {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body),
+  });
+  return { status: response.status, text: await response.text() };
+}
+
+test('simultaneous code and refresh exchanges issue once', async () => {
+  const gate = raceGate(adapter.createMemoryOauthStore(), ['AuthorizationCode', 'RefreshToken']);
+  const app = await boot({ store: gate.store });
+  try {
+    const { verifier, redirected } = await authorize(app);
+    const code = redirected.searchParams.get('code');
+    assert.ok(code);
+    gate.arm();
+    const codeBody = {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      client_id: CLIENT,
+      code_verifier: verifier,
+      resource: RESOURCE,
+    };
+    const [firstCode, secondCode] = await Promise.all([
+      postToken(app.origin, codeBody),
+      postToken(app.origin, codeBody),
+    ]);
+    const codeWins = [firstCode, secondCode].filter((result) => result.status === 200);
+    const codeLoss = [firstCode, secondCode].filter((result) => result.status !== 200);
+    assert.equal(codeWins.length, 1);
+    assert.equal(codeLoss.length, 1);
+    assert.equal(codeLoss[0].status, 400);
+    assert.match(codeLoss[0].text, /invalid_grant/);
+    const issued = JSON.parse(codeWins[0].text) as { access_token: string; refresh_token: string };
+    assert.equal(codeLoss[0].text.includes(issued.access_token), false);
+    const context = await resourceServer.authenticateOpaqueAccessToken(
+      app.provider,
+      issued.access_token,
+      RESOURCE,
+      async () => ({ personId: PERSON }),
+      async () => ({ allowed: true, grantSource: 'entitlement' }),
+    );
+    assert.equal(context.personId, PERSON);
+
+    const refreshBody = {
+      grant_type: 'refresh_token',
+      refresh_token: issued.refresh_token,
+      client_id: CLIENT,
+      resource: RESOURCE,
+    };
+    const [firstRefresh, secondRefresh] = await Promise.all([
+      postToken(app.origin, refreshBody),
+      postToken(app.origin, refreshBody),
+    ]);
+    const refreshWins = [firstRefresh, secondRefresh].filter((result) => result.status === 200);
+    const refreshLoss = [firstRefresh, secondRefresh].filter((result) => result.status !== 200);
+    assert.equal(refreshWins.length, 1, `${firstRefresh.status} ${firstRefresh.text} / ${secondRefresh.status} ${secondRefresh.text}`);
+    assert.equal(refreshLoss.length, 1);
+    assert.equal(refreshLoss[0].status, 400);
+    assert.match(refreshLoss[0].text, /invalid_grant/);
+    const rotated = JSON.parse(refreshWins[0].text) as { access_token: string; refresh_token: string };
+    assert.notEqual(rotated.refresh_token, issued.refresh_token);
+    const again = await postToken(app.origin, {
+      grant_type: 'refresh_token',
+      refresh_token: rotated.refresh_token,
+      client_id: CLIENT,
+      resource: RESOURCE,
+    });
+    assert.equal(again.status, 200, again.text);
   } finally {
     await app.close();
   }

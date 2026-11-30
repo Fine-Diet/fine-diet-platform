@@ -33,6 +33,19 @@ export function hashCredential(value: string): string {
   return createHash('sha256').update(value).digest('base64url');
 }
 
+/** oidc-provider keeps issuing when consume resolves. A lost compare-and-swap must reject. */
+export class MemberOauthConsumedError extends Error {
+  readonly status = 400;
+  readonly statusCode = 400;
+  readonly expose = true;
+  readonly error_description = 'credential already used';
+
+  constructor() {
+    super('invalid_grant');
+    this.name = 'MemberOauthConsumedError';
+  }
+}
+
 export function sealKeyFrom(secret: string): Buffer {
   return createHash('sha256').update(secret).digest();
 }
@@ -181,7 +194,8 @@ export function hashingAdapter(store: OauthStore, sealSecret: string) {
     }
 
     async consume(id: string): Promise<void> {
-      await store.consume(this.name, hashCredential(id));
+      const won = await store.consume(this.name, hashCredential(id));
+      if (!won) throw new MemberOauthConsumedError();
     }
 
     async destroy(id: string): Promise<void> {

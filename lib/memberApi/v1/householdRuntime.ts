@@ -22,6 +22,7 @@ import {
   GroceryListValidationError,
   reconcilePlanScopeIntoGroceryList,
 } from '@/lib/plans/groceryListService';
+import { groceryTransferKey } from '@/lib/plans/groceryTransferIdentity';
 import {
   deletePantryOnHandItem,
   normalizePantryOnHandUnit,
@@ -102,7 +103,7 @@ function groceryPort(): GroceryTransferPort {
     async loadItem(personId, itemId) {
       const { data, error } = await supabaseAdmin
         .from('grocery_items')
-        .select('id, name, food_object_id, quantity, unit, status')
+        .select('id, name, food_object_id, quantity, unit, status, grocery_list_id, generated_grocery_lists(plan_id, date_range_start, date_range_end)')
         .eq('id', itemId)
         .eq('person_id', personId)
         .maybeSingle();
@@ -110,33 +111,64 @@ function groceryPort(): GroceryTransferPort {
       if (!data) return null;
       const status = data.status;
       const allowed: GroceryItemStatus[] = ['pending', 'have', 'bought', 'skipped'];
+      const foodObjectId = data.food_object_id == null ? null : String(data.food_object_id);
+      const unit = data.unit == null ? null : String(data.unit);
+      const list = Array.isArray(data.generated_grocery_lists)
+        ? data.generated_grocery_lists[0]
+        : data.generated_grocery_lists;
+      const transferKey = list && list.plan_id && list.date_range_start && list.date_range_end
+        ? groceryTransferKey({
+          planId: String(list.plan_id),
+          dateStart: String(list.date_range_start).slice(0, 10),
+          dateEnd: String(list.date_range_end).slice(0, 10),
+          foodObjectId,
+          name: String(data.name ?? ''),
+          unit,
+        })
+        : null;
       return {
         id: String(data.id),
         name: String(data.name ?? ''),
-        foodObjectId: data.food_object_id == null ? null : String(data.food_object_id),
+        foodObjectId,
         quantity: data.quantity == null ? null : Number(data.quantity),
-        unit: data.unit == null ? null : String(data.unit),
+        unit,
         status: allowed.includes(status as GroceryItemStatus) ? status as GroceryItemStatus : 'pending',
+        transferKey,
       } satisfies TransferGroceryItem;
     },
     async loadPantry(personId, key) {
       const items = await listPantryOnHandItems(personId);
       return items.find((item) => item.key === key) ?? null;
     },
-    async hasTransfer(personId, itemId) {
-      const { data, error } = await supabaseAdmin
+    async hasTransfer(personId, itemId, transferKey) {
+      const found = await this.findTransfer(personId, itemId, transferKey);
+      return Boolean(found);
+    },
+    async findTransfer(personId, itemId, transferKey) {
+      const byItem = await supabaseAdmin
         .from('member_api_v1_grocery_transfers')
-        .select('grocery_item_id')
+        .select('quantity_added')
         .eq('person_id', personId)
         .eq('grocery_item_id', itemId)
         .maybeSingle();
-      if (error) throw new MemberApiError('unavailable', 'Grocery acquisition is not available.', 500);
-      return Boolean(data);
+      if (byItem.error) throw new MemberApiError('unavailable', 'Grocery acquisition is not available.', 500);
+      if (byItem.data) return { quantityAdded: Number(byItem.data.quantity_added) };
+      if (!transferKey) return null;
+      const byNeed = await supabaseAdmin
+        .from('member_api_v1_grocery_transfers')
+        .select('quantity_added')
+        .eq('person_id', personId)
+        .eq('transfer_key', transferKey)
+        .maybeSingle();
+      if (byNeed.error) throw new MemberApiError('unavailable', 'Grocery acquisition is not available.', 500);
+      if (!byNeed.data) return null;
+      return { quantityAdded: Number(byNeed.data.quantity_added) };
     },
     async insertTransfer(input) {
       const { error } = await supabaseAdmin.from('member_api_v1_grocery_transfers').insert({
         person_id: input.personId,
         grocery_item_id: input.itemId,
+        transfer_key: input.transferKey || `item:${input.itemId}`,
         pantry_key: input.key,
         quantity_added: input.quantityAdded,
         unit: input.unit,
@@ -166,8 +198,8 @@ function groceryPort(): GroceryTransferPort {
       const { data, error } = await supabaseAdmin.rpc('member_api_v1_acquire_grocery_into_pantry', {
         p_person_id: input.personId,
         p_item_id: input.itemId,
-        p_key: input.key,
-        p_unit: input.unit,
+        p_expected_quantity: input.expectedQuantity,
+        p_expected_unit: input.expectedUnit,
         p_name: input.name,
       });
       if (error) throw new MemberApiError('unavailable', 'Grocery acquisition is not available.', 500);
@@ -176,18 +208,40 @@ function groceryPort(): GroceryTransferPort {
         quantity?: number | string | null;
         status?: string;
         name?: string;
+        quantity_added?: number | string | null;
+        committed_quantity_added?: number | string | null;
+        unit?: string | null;
+        key?: string | null;
       };
       if (row.outcome === 'not_found') throw notFound();
+      if (row.outcome === 'stale') {
+        return {
+          outcome: 'stale',
+          quantity: row.quantity == null ? null : Number(row.quantity),
+          status: 'pending',
+          name: input.name,
+          quantityAdded: 0,
+          committedQuantityAdded: null,
+          unit: row.unit ?? null,
+          key: null,
+        };
+      }
       if (row.outcome !== 'acquired' && row.outcome !== 'duplicate') {
         throw invalid('This grocery item cannot move into pantry.');
       }
       const allowed: GroceryItemStatus[] = ['pending', 'have', 'bought', 'skipped'];
       const status = allowed.includes(row.status as GroceryItemStatus) ? row.status as GroceryItemStatus : 'bought';
+      const added = row.quantity_added == null ? 0 : Number(row.quantity_added);
+      const committed = row.committed_quantity_added == null ? null : Number(row.committed_quantity_added);
       return {
         outcome: row.outcome,
         quantity: row.quantity == null ? null : Number(row.quantity),
         status,
         name: row.name || input.name,
+        quantityAdded: added,
+        committedQuantityAdded: committed,
+        unit: row.unit ?? input.unit,
+        key: row.key ?? input.key,
       };
     },
   };

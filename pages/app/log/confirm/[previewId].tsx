@@ -114,7 +114,7 @@ export async function getServerSideProps(
   };
   try {
     const ctx = await memberContextFromAuthUser(user.id);
-    const preview = await memberApiForRequest().reviewPreview(ctx, previewId) as {
+    const preview = await memberApiForRequest().reviewSignedInPreview(ctx, previewId) as {
       action: string;
       target?: string;
       occurred_at?: string | null;

@@ -477,4 +477,33 @@ describe('member API v1 food log', () => {
       idempotency_key: 'scope-key',
     })).rejects.toMatchObject({ code: 'not_authorized' });
   });
+
+  it('keeps an external connection when a signed-in member confirms the preview', async () => {
+    const { api } = harness();
+    const external = ctx(A, ['food.read', 'journal.read', 'journal.write']);
+    external.connectionId = 'oauth:grant-1';
+    const web = ctx(A, ['food.read', 'journal.read', 'journal.write']);
+    web.connectionId = 'web';
+    const preview = await api.previewFoodLog(external, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-02T03:30:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await expect(api.reviewPreview(web, preview.preview_id)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(api.reviewSignedInPreview(ctx(B), preview.preview_id)).rejects.toMatchObject({ code: 'not_found' });
+    const reviewed = await api.reviewSignedInPreview(web, preview.preview_id);
+    expect(reviewed.items[0]?.name).toBe('Roasted chicken');
+    await expect(api.confirmPreview(web, preview.preview_id)).rejects.toMatchObject({ code: 'not_found' });
+    const confirmed = await api.confirmSignedInPreview(web, preview.preview_id);
+    expect(confirmed.connection_id).toBe('oauth:grant-1');
+    const committed = await api.commitFoodLog(external, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'external-confirm',
+    }) as { entries: unknown[] };
+    expect(committed.entries).toHaveLength(1);
+    await expect(api.commitFoodLog(web, {
+      preview_id: preview.preview_id,
+      idempotency_key: 'web-cannot-commit',
+    })).rejects.toMatchObject({ code: 'not_found' });
+  });
 });

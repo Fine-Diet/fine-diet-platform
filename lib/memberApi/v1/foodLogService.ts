@@ -578,6 +578,34 @@ export function createMemberApi(deps: MemberApiDependencies) {
       return { preview_id: preview.id, status: preview.status };
     },
 
+    async reviewSignedInPreview(ctx: MemberContext, previewId: unknown) {
+      await requireGrant(ctx, deps);
+      const id = cleanId(previewId, 'preview_id');
+      const preview = await deps.store.getPreview(id);
+      if (!preview || preview.personId !== ctx.personId) throw notFound();
+      requireActionScopes(ctx, preview.action);
+      return publicPreview(preview, deps.now());
+    },
+
+    async confirmSignedInPreview(ctx: MemberContext, previewId: unknown) {
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const id = cleanId(previewId, 'preview_id');
+      const existing = await deps.store.getPreview(id);
+      if (!existing || existing.personId !== ctx.personId) throw notFound();
+      requireActionScopes(ctx, existing.action);
+      const nowIso = deps.now().toISOString();
+      const preview = await deps.store.confirmPreview(id, ctx.personId, existing.connectionId, nowIso);
+      if (!preview) throw notFound();
+      if (preview.expiresAt <= nowIso && preview.status !== 'confirmed' && preview.status !== 'consumed') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      if (preview.status === 'pending') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      return { preview_id: preview.id, status: preview.status, connection_id: preview.connectionId };
+    },
+
     async commitFoodLog(ctx: MemberContext, input: { preview_id?: unknown; idempotency_key?: unknown }) {
       await requireGrant(ctx, deps);
       await takeRate(deps, ctx, 'write');
@@ -614,7 +642,10 @@ export function createMemberApi(deps: MemberApiDependencies) {
         try {
           const current = await deps.store.getPreview(preview.id);
           if (!current) throw notFound();
-          const receipt = await executePreview(deps, ctx, current);
+          const receipt = finalizeCommitReceipt(
+            await executePreview(deps, ctx, current),
+            claim.kind === 'recover',
+          );
           const recorded = await deps.store.completeCommit(claimInput, claim.claimToken, receipt);
           if (!recorded) throw new MemberApiError('unavailable', 'Commit could not be recorded.', 500);
           return receipt;
@@ -921,6 +952,27 @@ async function stageLibrary(
   };
   await deps.store.savePreview(preview);
   return publicPreview(preview, now);
+}
+
+export function finalizeCommitReceipt(
+  receipt: Record<string, unknown>,
+  replaying: boolean,
+): Record<string, unknown> {
+  const committed = receipt.committed_quantity_added;
+  const next = { ...receipt };
+  delete next.committed_quantity_added;
+  if (
+    replaying
+    && next.status === 'already_acquired'
+    && typeof committed === 'number'
+    && Number.isFinite(committed)
+    && committed > 0
+  ) {
+    next.status = 'acquired';
+    next.already_transferred = false;
+    next.quantity_added = committed;
+  }
+  return next;
 }
 
 async function executePreview(

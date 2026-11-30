@@ -32,4 +32,19 @@ describe('oauth grant concurrency and revocation', () => {
     }, 60)).rejects.toThrow(/revoked/);
     expect(await store.listGrantIds('auth-user', 'synthetic-public')).toEqual([]);
   });
+
+  it('throws when a second adapter consume loses the compare-and-swap', async () => {
+    const store = createMemoryOauthStore();
+    const adapter = hashingAdapter(store, 'test-only-cookie-key');
+    const codes = new adapter('AuthorizationCode');
+    await codes.upsert('code-raw', { grantId: 'grant-2', accountId: 'auth-user' }, 60);
+    const results = await Promise.allSettled([
+      codes.consume('code-raw'),
+      codes.consume('code-raw'),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    const found = await codes.find('code-raw');
+    expect(found?.consumed).toEqual(expect.any(Number));
+  });
 });

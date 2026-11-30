@@ -30,7 +30,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return;
     }
     const ctx = await memberContextFromAuthUser(user.id);
-    const result = await memberApiForRequest().confirmPreview(ctx, body.preview_id);
+    const result = await memberApiForRequest().confirmSignedInPreview(ctx, body.preview_id);
     res.status(200).json(result);
   } catch (error) {
     sendMemberError(res, error);

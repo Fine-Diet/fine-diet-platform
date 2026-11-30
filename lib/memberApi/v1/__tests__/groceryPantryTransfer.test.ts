@@ -1,5 +1,7 @@
 import type { PantryOnHandItem } from '@/lib/plans/types';
 
+import { groceryTransferKey } from '@/lib/plans/groceryTransferIdentity';
+
 import {
   commitGroceryPantryTransfer,
   type GroceryTransferPort,
@@ -15,19 +17,46 @@ function memoryPort(seed: TransferGroceryItem[]) {
   const items = new Map(seed.map((item) => [`${PERSON}\n${item.id}`, item]));
   const pantry = new Map<string, PantryOnHandItem>();
   const transfers = new Set<string>();
+  const ledger = new Map<string, number>();
+  const needByItem = new Map<string, string>();
   let failMark = false;
+  const itemKey = (personId: string, itemId: string) => `${personId}\n${itemId}`;
+  const needKey = (personId: string, transferKey: string) => `need\n${personId}\n${transferKey}`;
   const port: GroceryTransferPort = {
-    loadItem: async (personId, itemId) => items.get(`${personId}\n${itemId}`) ?? null,
+    loadItem: async (personId, itemId) => items.get(itemKey(personId, itemId)) ?? null,
     loadPantry: async (_personId, key) => pantry.get(key) ?? null,
-    hasTransfer: async (personId, itemId) => transfers.has(`${personId}\n${itemId}`),
+    hasTransfer: async (personId, itemId, transferKey) => (
+      transfers.has(itemKey(personId, itemId))
+      || Boolean(transferKey && transfers.has(needKey(personId, transferKey)))
+    ),
+    findTransfer: async (personId, itemId, transferKey) => {
+      const amount = ledger.get(itemKey(personId, itemId))
+        ?? (transferKey ? ledger.get(needKey(personId, transferKey)) : undefined);
+      return amount == null ? null : { quantityAdded: amount };
+    },
     insertTransfer: async (input) => {
-      const key = `${input.personId}\n${input.itemId}`;
-      if (transfers.has(key)) return 'duplicate';
+      const key = itemKey(input.personId, input.itemId);
+      const need = input.transferKey ? needKey(input.personId, input.transferKey) : null;
+      if (transfers.has(key) || (need && transfers.has(need))) return 'duplicate';
       transfers.add(key);
+      ledger.set(key, input.quantityAdded);
+      if (need) {
+        transfers.add(need);
+        ledger.set(need, input.quantityAdded);
+        needByItem.set(key, need);
+      }
       return 'inserted';
     },
     deleteTransfer: async (personId, itemId) => {
-      transfers.delete(`${personId}\n${itemId}`);
+      const key = itemKey(personId, itemId);
+      const need = needByItem.get(key);
+      transfers.delete(key);
+      ledger.delete(key);
+      if (need) {
+        transfers.delete(need);
+        ledger.delete(need);
+        needByItem.delete(key);
+      }
     },
     savePantry: async (_personId, item) => {
       pantry.set(item.key, item);
@@ -51,6 +80,10 @@ function memoryPort(seed: TransferGroceryItem[]) {
     },
     allowMark() {
       failMark = false;
+    },
+    replace(itemId: string, next: TransferGroceryItem) {
+      items.delete(`${PERSON}\n${itemId}`);
+      items.set(`${PERSON}\n${next.id}`, next);
     },
   };
 }
@@ -134,5 +167,95 @@ describe('grocery to pantry transfer', () => {
     expect(first.quantityAdded + other.quantityAdded).toBe(5);
     expect(store.pantry.get(`${FOOD}::cup`)?.quantity).toBe(5);
     expect(store.transfers.size).toBe(2);
+  });
+
+  it('retries a stale unit instead of adding the new quantity in the old unit', async () => {
+    const item: TransferGroceryItem = {
+      id: ITEM,
+      name: 'Oats',
+      foodObjectId: FOOD,
+      quantity: 2,
+      unit: 'cup',
+      status: 'pending',
+    };
+    const store = memoryPort([item]);
+    let calls = 0;
+    store.port.acquireAtomic = async (input) => {
+      calls += 1;
+      if (calls === 1) {
+        item.quantity = 3;
+        item.unit = 'kg';
+        return {
+          outcome: 'stale',
+          quantity: 3,
+          status: 'pending',
+          name: 'Oats',
+          quantityAdded: 0,
+          committedQuantityAdded: null,
+          unit: 'kg',
+          key: null,
+        };
+      }
+      expect(input.expectedQuantity).toBe(3);
+      expect(input.expectedUnit).toBe('kg');
+      const key = `${FOOD}::kg`;
+      store.pantry.set(key, {
+        key,
+        food_object_id: FOOD,
+        name: 'Oats',
+        quantity: 3,
+        unit: 'kg',
+        updated_at: '2026-06-02T00:00:00.000Z',
+      });
+      return {
+        outcome: 'acquired',
+        quantity: 3,
+        status: 'bought',
+        name: 'Oats',
+        quantityAdded: 3,
+        committedQuantityAdded: 3,
+        unit: 'kg',
+        key,
+      };
+    };
+    const result = await commitGroceryPantryTransfer(store.port, PERSON, ITEM);
+    expect(result).toMatchObject({ quantityAdded: 3, pantry: { quantity: 3, unit: 'kg' } });
+    expect(store.pantry.has(`${FOOD}::cup`)).toBe(false);
+  });
+
+  it('does not add the same planned need after regeneration changes the row id', async () => {
+    const replacement = '33333333-3333-4333-8333-333333333333';
+    const transferKey = groceryTransferKey({
+      planId: '44444444-4444-4444-8444-444444444444',
+      dateStart: '2026-06-01',
+      dateEnd: '2026-06-07',
+      foodObjectId: FOOD,
+      name: 'Oats',
+      unit: 'cup',
+    });
+    const store = memoryPort([{
+      id: ITEM,
+      name: 'Oats',
+      foodObjectId: FOOD,
+      quantity: 2,
+      unit: 'cup',
+      status: 'pending',
+      transferKey,
+    }]);
+    const first = await commitGroceryPantryTransfer(store.port, PERSON, ITEM);
+    expect(first.quantityAdded).toBe(2);
+    store.replace(ITEM, {
+      id: replacement,
+      name: 'Oats',
+      foodObjectId: FOOD,
+      quantity: 2,
+      unit: 'cup',
+      status: 'bought',
+      transferKey,
+    });
+    const second = await commitGroceryPantryTransfer(store.port, PERSON, replacement);
+    expect(second).toMatchObject({ alreadyTransferred: true, quantityAdded: 0 });
+    expect(second.committedQuantityAdded).toBe(2);
+    expect(store.pantry.get(`${FOOD}::cup`)?.quantity).toBe(2);
   });
 });

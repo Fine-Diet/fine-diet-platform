@@ -11,6 +11,7 @@ jest.setTimeout(180_000);
 
 const OAUTH = path.join(process.cwd(), 'supabase/migrations/20261130043000_member_oauth_authorization.sql');
 const INTEGRITY = path.join(process.cwd(), 'supabase/migrations/20261130051000_member_api_release_integrity.sql');
+const REVIEW = path.join(process.cwd(), 'supabase/migrations/20261130052000_member_api_review_integrity.sql');
 
 const PERSON = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const FOOD = '11111111-1111-4111-8111-111111111111';
@@ -24,8 +25,16 @@ describe('member release integrity on isolated postgres', () => {
     cluster = await startLocalCluster({
       onReady: async (client) => {
         await client.query(`
+          create table public.generated_grocery_lists (
+            id uuid primary key,
+            plan_id uuid not null,
+            person_id uuid not null,
+            date_range_start date not null,
+            date_range_end date not null
+          );
           create table public.grocery_items (
             id uuid primary key,
+            grocery_list_id uuid references public.generated_grocery_lists(id) on delete cascade,
             person_id uuid not null,
             name text not null,
             quantity numeric,
@@ -61,6 +70,7 @@ describe('member release integrity on isolated postgres', () => {
         `);
         await applySqlFile(client, OAUTH);
         await applySqlFile(client, INTEGRITY);
+        await applySqlFile(client, REVIEW);
       },
     });
   });
@@ -77,13 +87,17 @@ describe('member release integrity on isolated postgres', () => {
       [FIRST, SECOND, PERSON, FOOD],
     );
     await setup.end();
-    const key = `${FOOD}::cup`;
     const call = async (itemId: string) => {
       const client = await cluster.connect();
       try {
         const result = await client.query(
-          `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, $3, 'cup', 'Oats') as row`,
-          [PERSON, itemId, key],
+          `select public.member_api_v1_acquire_grocery_into_pantry(
+             $1, $2,
+             (select quantity from public.grocery_items where id = $2),
+             (select unit from public.grocery_items where id = $2),
+             'Oats'
+           ) as row`,
+          [PERSON, itemId],
         );
         return result.rows[0].row as { outcome: string; quantity: number };
       } finally {
@@ -95,12 +109,12 @@ describe('member release integrity on isolated postgres', () => {
     const check = await cluster.connect();
     const pantry = await check.query(
       'select quantity::float as quantity from public.pantry_on_hand_items where person_id = $1 and key = $2',
-      [PERSON, key],
+      [PERSON, `${FOOD}::cup`],
     );
     const transfers = await check.query('select count(*)::int as count from public.member_api_v1_grocery_transfers');
     const again = await check.query(
-      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, $3, 'cup', 'Oats') as row`,
-      [PERSON, FIRST, key],
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 2, 'cup', 'Oats') as row`,
+      [PERSON, FIRST],
     );
     expect(pantry.rows[0].quantity).toBe(5);
     expect(transfers.rows[0].count).toBe(2);
@@ -111,11 +125,123 @@ describe('member release integrity on isolated postgres', () => {
     await check.query('grant usage on schema public to member_release_probe');
     await check.query('set role member_release_probe');
     await expect(check.query(
-      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, $3, 'cup', 'Oats')`,
-      [PERSON, SECOND, key],
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 3, 'cup', 'Oats')`,
+      [PERSON, SECOND],
     )).rejects.toThrow(/permission denied/);
     await check.query('reset role');
     await check.end();
+  });
+
+  it('rejects a stale unit and does not add the same planned need after regeneration', async () => {
+    const plan = '44444444-4444-4444-8444-444444444444';
+    const listA = '55555555-5555-4555-8555-555555555555';
+    const listB = '66666666-6666-4666-8666-666666666666';
+    const original = '77777777-7777-4777-8777-777777777777';
+    const replacement = '88888888-8888-4888-8888-888888888888';
+    const edited = '99999999-9999-4999-8999-999999999999';
+    const food = 'abcdabcd-abcd-4bcd-8bcd-abcdabcdabcd';
+    const client = await cluster.connect();
+    await client.query(
+      `insert into public.generated_grocery_lists (id, plan_id, person_id, date_range_start, date_range_end)
+       values ($1, $3, $4, '2026-06-01', '2026-06-07'), ($2, $3, $4, '2026-06-01', '2026-06-07')`,
+      [listA, listB, plan, PERSON],
+    );
+    await client.query(
+      `insert into public.grocery_items (id, grocery_list_id, person_id, name, quantity, unit, food_object_id)
+       values ($1, $2, $3, 'Oats', 2, 'cup', $4), ($5, $2, $3, 'Oats', 2, 'cup', $4)`,
+      [original, listA, PERSON, food, edited],
+    );
+    const acquired = await client.query(
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 2, 'cup', 'Oats') as row`,
+      [PERSON, original],
+    );
+    expect(acquired.rows[0].row.outcome).toBe('acquired');
+    expect(Number(acquired.rows[0].row.quantity_added)).toBe(2);
+
+    await client.query(`update public.grocery_items set quantity = 3, unit = 'kg' where id = $1`, [edited]);
+    const stale = await client.query(
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 2, 'cup', 'Oats') as row`,
+      [PERSON, edited],
+    );
+    expect(stale.rows[0].row.outcome).toBe('stale');
+    const consistent = await client.query(
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 3, 'kg', 'Oats') as row`,
+      [PERSON, edited],
+    );
+    expect(consistent.rows[0].row).toMatchObject({ outcome: 'acquired', unit: 'kg' });
+    expect(Number(consistent.rows[0].row.quantity_added)).toBe(3);
+
+    await client.query('delete from public.grocery_items where id = $1', [original]);
+    await client.query(
+      `insert into public.grocery_items (id, grocery_list_id, person_id, name, quantity, unit, food_object_id, status)
+       values ($1, $2, $3, 'Oats', 2, 'cup', $4, 'bought')`,
+      [replacement, listB, PERSON, food],
+    );
+    const again = await client.query(
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 2, 'cup', 'Oats') as row`,
+      [PERSON, replacement],
+    );
+    expect(again.rows[0].row.outcome).toBe('duplicate');
+    expect(Number(again.rows[0].row.quantity_added)).toBe(0);
+    expect(Number(again.rows[0].row.committed_quantity_added)).toBe(2);
+    const pantry = await client.query(
+      'select key, quantity::float as quantity from public.pantry_on_hand_items where person_id = $1 and food_object_id = $2 order by key',
+      [PERSON, food],
+    );
+    expect(pantry.rows).toEqual([
+      { key: `${food}::cup`, quantity: 2 },
+      { key: `${food}::kg`, quantity: 3 },
+    ]);
+    const marker = await client.query(
+      'select grocery_item_id from public.member_api_v1_grocery_transfers where person_id = $1 and pantry_key = $2',
+      [PERSON, `${food}::cup`],
+    );
+    expect(marker.rows[0].grocery_item_id).toBe(replacement);
+    await client.end();
+  });
+
+  it('waits for a direct pantry set before adding', async () => {
+    const food = 'bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc';
+    const item = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    const key = `${food}::cup`;
+    const setup = await cluster.connect();
+    await setup.query(
+      `insert into public.grocery_items (id, person_id, name, quantity, unit, food_object_id)
+       values ($1, $2, 'Rice', 2, 'cup', $3)`,
+      [item, PERSON, food],
+    );
+    await setup.end();
+    const holder = await cluster.connect();
+    const setter = await cluster.connect();
+    const reader = await cluster.connect();
+    await holder.query('begin');
+    await holder.query(
+      `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
+      [`${PERSON}\u001f${key}`],
+    );
+    const setting = setter.query(
+      `select public.member_api_v1_set_pantry_quantity($1, $2, $3, 'Rice', 10, 'cup')`,
+      [PERSON, key, food],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const hidden = await reader.query(
+      'select quantity from public.pantry_on_hand_items where person_id = $1 and key = $2',
+      [PERSON, key],
+    );
+    expect(hidden.rows).toHaveLength(0);
+    await holder.query('commit');
+    await setting;
+    const acquirer = await cluster.connect();
+    const acquired = await acquirer.query(
+      `select public.member_api_v1_acquire_grocery_into_pantry($1, $2, 2, 'cup', 'Rice') as row`,
+      [PERSON, item],
+    );
+    expect(acquired.rows[0].row.outcome).toBe('acquired');
+    expect(Number(acquired.rows[0].row.quantity)).toBe(12);
+    await holder.end();
+    await setter.end();
+    await reader.end();
+    await acquirer.end();
   });
 
   it('lets one of two consume calls win and blocks a revoked grant from a later upsert', async () => {
