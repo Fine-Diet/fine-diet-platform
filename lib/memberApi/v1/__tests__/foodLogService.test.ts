@@ -1,6 +1,7 @@
 import { computeQuantities } from '@/lib/units/convert';
 import { MemoryConfirmationStore } from '../confirmationStore';
-import { createMemberApi, type MemberContext, type MemberFood, type MemberJournalRow } from '../foodLogService';
+import { MemoryRateLimiter } from '../rateLimit';
+import { createMemberApi, type MemberApiDependencies, type MemberContext, type MemberFood, type MemberJournalRow } from '../foodLogService';
 import { dispatchMemberTool } from '../dispatch';
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -40,7 +41,11 @@ function ctx(personId: string, scopes: MemberContext['scopes'] = ['food.read', '
   };
 }
 
-function harness(options?: { grantAllowed?: boolean; grantFailed?: boolean }) {
+function harness(options?: {
+  grantAllowed?: boolean;
+  grantFailed?: boolean;
+  takeRate?: MemberApiDependencies['takeRate'];
+}) {
   const catalog = new Map<string, MemberFood>([
     [CHICKEN, food()],
     [SECRET, food({ id: SECRET, name: 'Private bar', sourceType: 'user', sourceProvider: 'fine_diet', owner: B } as Partial<MemberFood>)],
@@ -105,6 +110,7 @@ function harness(options?: { grantAllowed?: boolean; grantFailed?: boolean }) {
     updateEntry: async (_personId, id, patch) => {
       const current = rows.get(id);
       if (!current) return null;
+      if (patch.expectedUpdatedAt && current.updatedAt !== patch.expectedUpdatedAt) return null;
       const quantity = patch.payload.quantity as number;
       const unit = patch.payload.unit as string;
       const conversion = computeQuantities(unit, quantity, 100, null, { refuseUnknownHousehold: true });
@@ -122,9 +128,13 @@ function harness(options?: { grantAllowed?: boolean; grantFailed?: boolean }) {
       rows.set(id, next);
       return next;
     },
-    deleteEntry: async (_personId, id) => {
+    deleteEntry: async (_personId, id, expected) => {
+      const current = rows.get(id);
+      if (!current || (expected && current.updatedAt !== expected)) return false;
       rows.delete(id);
+      return true;
     },
+    takeRate: options?.takeRate,
     store: new MemoryConfirmationStore(),
   });
   return {
@@ -147,7 +157,7 @@ describe('member API v1 food log', () => {
     });
     expect(preview.date_local).toBe('2026-06-01');
     expect(preview.items[0].consumed).toEqual({ calories: 300, protein_g: 15, quantity_g: 150 });
-    expect(preview.confirmation.path).toBe('/api/member/v1/food-log/confirm');
+    expect(preview.confirmation.path).toBe(`/app/log/confirm/${preview.preview_id}`);
 
     await expect(api.commitFoodLog(member, {
       preview_id: preview.preview_id,
@@ -322,5 +332,45 @@ describe('member API v1 food log', () => {
     expect(await dispatchMemberTool(api, member, 'search_foods', { q: 'chicken', limit: 5 })).toMatchObject({
       results: [expect.objectContaining({ id: CHICKEN, name: 'Roasted chicken' })],
     });
+  });
+
+  it('refuses to correct or undo a grouped meal entry', async () => {
+    const { api, rows } = harness();
+    rows.set('group-1', {
+      id: 'group-1',
+      type: 'intake',
+      occurredAt: '2026-06-01T18:00:00.000Z',
+      updatedAt: '2026-06-01T18:00:00.000Z',
+      quantityG: 100,
+      payload: { meal_group: { name: 'Lunch' }, calories: 400, quantity: 1 },
+    });
+    await expect(api.correctFoodLogEntry(ctx(A), {
+      entry_id: 'group-1',
+      expected_version: '2026-06-01T18:00:00.000Z',
+      food_id: CHICKEN,
+      quantity: 100,
+      unit: 'g',
+      occurred_at: '2026-06-01T18:00:00.000Z',
+      time_zone: 'America/Chicago',
+    })).rejects.toMatchObject({ code: 'invalid' });
+    expect(rows.has('group-1')).toBe(true);
+  });
+
+  it('stops the next write after the per-minute write limit', async () => {
+    const limiter = new MemoryRateLimiter({ read: 60, write: 1 });
+    const { api } = harness({
+      takeRate: (personId, bucket, nowMs) => limiter.take(personId, bucket, nowMs),
+    });
+    const member = ctx(A);
+    await api.previewFoodLog(member, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-01T18:00:00.000Z',
+      time_zone: 'America/Chicago',
+    });
+    await expect(api.previewFoodLog(member, {
+      items: [{ food_id: CHICKEN, quantity: 100, unit: 'g' }],
+      occurred_at: '2026-06-01T18:00:00.000Z',
+      time_zone: 'America/Chicago',
+    })).rejects.toMatchObject({ code: 'rate_limited' });
   });
 });

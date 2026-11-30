@@ -5,6 +5,9 @@ import { memberApiReadsEnabled } from '@/lib/memberApi/v1/flags';
 
 export function sendMemberError(res: NextApiResponse, error: unknown): void {
   if (error instanceof MemberApiError) {
+    if (error.retryAfterSeconds != null) {
+      res.setHeader('Retry-After', String(error.retryAfterSeconds));
+    }
     res.status(error.httpStatus).json({ error: error.code, message: error.message });
     return;
   }

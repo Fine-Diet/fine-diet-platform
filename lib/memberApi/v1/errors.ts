@@ -6,17 +6,25 @@ export type MemberApiCode =
   | 'unconfirmed'
   | 'expired'
   | 'stale'
-  | 'unavailable';
+  | 'unavailable'
+  | 'rate_limited';
 
 export class MemberApiError extends Error {
   readonly code: MemberApiCode;
   readonly httpStatus: number;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(code: MemberApiCode, message: string, httpStatus: number) {
+  constructor(
+    code: MemberApiCode,
+    message: string,
+    httpStatus: number,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = 'MemberApiError';
     this.code = code;
     this.httpStatus = httpStatus;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

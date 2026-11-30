@@ -19,11 +19,11 @@ import {
 } from '@/lib/journal/journalServerService';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import {
-  MemoryConfirmationStore,
-  type ConfirmationStore,
+  type ClaimCommitInput,
+  type CommitClaim,
   type StoredPreview,
-  type StoredReceipt,
 } from './confirmationStore';
+import type { RateBucket, RateDecision } from './rateLimit';
 import { notAuthorized } from './errors';
 import {
   createMemberApi,
@@ -69,8 +69,6 @@ function toRow(entry: JournalEntry): MemberJournalRow {
 class TableConfirmationStore implements ConfirmationStore {
   constructor(private readonly db: SupabaseClient) {}
 
-  private readonly tails = new Map<string, Promise<void>>();
-
   async savePreview(preview: StoredPreview): Promise<void> {
     const { error } = await this.db.from('member_api_v1_previews').insert(this.previewRow(preview));
     if (error) throw new Error('Confirmation store rejected the preview.');
@@ -102,59 +100,60 @@ class TableConfirmationStore implements ConfirmationStore {
     return data ? this.previewFrom(data) : current;
   }
 
-  async consumePreview(id: string): Promise<void> {
-    const { error } = await this.db
-      .from('member_api_v1_previews')
-      .update({ status: 'consumed' })
-      .eq('id', id);
-    if (error) throw new Error('Confirmation store could not consume the preview.');
-  }
-
-  async getReceipt(personId: string, connectionId: string, operation: string, idempotencyKey: string): Promise<StoredReceipt | null> {
-    const { data, error } = await this.db
-      .from('member_api_v1_idempotency')
-      .select('request_hash, receipt')
-      .eq('person_id', personId)
-      .eq('connection_id', connectionId)
-      .eq('operation', operation)
-      .eq('idempotency_key', idempotencyKey)
-      .maybeSingle();
-    if (error) throw new Error('Confirmation store could not read the receipt.');
-    if (!data) return null;
-    return { requestHash: data.request_hash as string, receipt: data.receipt as Record<string, unknown> };
-  }
-
-  async saveReceipt(
-    personId: string,
-    connectionId: string,
-    operation: string,
-    idempotencyKey: string,
-    receipt: StoredReceipt,
-  ): Promise<void> {
-    const { error } = await this.db.from('member_api_v1_idempotency').insert({
-      person_id: personId,
-      connection_id: connectionId,
-      operation,
-      idempotency_key: idempotencyKey,
-      request_hash: receipt.requestHash,
-      receipt: receipt.receipt,
+  async claimCommit(input: ClaimCommitInput): Promise<CommitClaim> {
+    const data = await this.rpc('member_api_v1_claim_commit', {
+      p_person_id: input.personId,
+      p_connection_id: input.connectionId,
+      p_operation: input.operation,
+      p_idempotency_key: input.idempotencyKey,
+      p_request_hash: input.requestHash,
+      p_preview_id: input.previewId,
+      p_now: input.nowIso,
+      p_lease_seconds: Math.ceil(input.leaseMs / 1000),
     });
-    if (error) throw new Error('Confirmation store rejected the receipt.');
+    return data as CommitClaim;
   }
 
-  async withLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tails.get(lockKey) ?? Promise.resolve();
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+  async completeCommit(input: ClaimCommitInput, claimToken: string, receipt: Record<string, unknown>): Promise<boolean> {
+    const data = await this.rpc('member_api_v1_complete_commit', {
+      p_person_id: input.personId,
+      p_connection_id: input.connectionId,
+      p_operation: input.operation,
+      p_idempotency_key: input.idempotencyKey,
+      p_claim_token: claimToken,
+      p_receipt: receipt,
     });
-    this.tails.set(lockKey, previous.then(() => gate));
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
+    return data === true;
+  }
+
+  async abortCommit(input: ClaimCommitInput, claimToken: string): Promise<void> {
+    await this.rpc('member_api_v1_abort_commit', {
+      p_person_id: input.personId,
+      p_connection_id: input.connectionId,
+      p_operation: input.operation,
+      p_idempotency_key: input.idempotencyKey,
+      p_claim_token: claimToken,
+    });
+  }
+
+  async takeRate(personId: string, bucket: RateBucket, nowMs: number): Promise<RateDecision> {
+    const data = await this.rpc('member_api_v1_take_rate', {
+      p_person_id: personId,
+      p_bucket: bucket,
+      p_limit: bucket === 'read' ? 60 : 10,
+      p_now: new Date(nowMs).toISOString(),
+    });
+    const row = data as { allowed?: boolean; retry_after_seconds?: number };
+    return {
+      allowed: row.allowed === true,
+      retryAfterSeconds: Number(row.retry_after_seconds ?? 1),
+    };
+  }
+
+  private async rpc(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const { data, error } = await this.db.rpc(name, args);
+    if (error) throw new Error('Confirmation store rejected the request.');
+    return data;
   }
 
   private previewRow(preview: StoredPreview) {
@@ -186,8 +185,7 @@ class TableConfirmationStore implements ConfirmationStore {
   }
 }
 
-function confirmationStore(): ConfirmationStore {
-  if (process.env.MEMBER_API_V1_CONFIRMATION_STORE === 'memory') return new MemoryConfirmationStore();
+function confirmationStore(): TableConfirmationStore {
   return new TableConfirmationStore(supabaseAdmin);
 }
 
@@ -209,6 +207,7 @@ export async function memberContextFromAuthUser(authUserId: string): Promise<Mem
 }
 
 export function memberApiForRequest() {
+  const store = confirmationStore();
   return createMemberApi({
     now: () => new Date(),
     lookupGrant: async (personId) => {
@@ -262,13 +261,13 @@ export function memberApiForRequest() {
         quantityG: patch.quantityG,
         requestTimeZone: patch.requestTimeZone,
         requestIsSubjectThemselves: true,
+        expectedUpdatedAt: patch.expectedUpdatedAt,
       });
       return entry ? toRow(entry) : null;
     },
-    deleteEntry: async (personId, entryId) => {
-      await deleteEntry(personId, entryId);
-    },
-    store: confirmationStore(),
+    deleteEntry: async (personId, entryId, expectedUpdatedAt) => deleteEntry(personId, entryId, expectedUpdatedAt),
+    takeRate: (personId, bucket, nowMs) => store.takeRate(personId, bucket, nowMs),
+    store,
   });
 }
 

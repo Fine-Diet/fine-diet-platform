@@ -569,6 +569,11 @@ export interface UpdateEntryArgs {
   requestTimeZone?: string | null;
   /** True only when the authenticated caller IS `personId`. Defaults to false. */
   requestIsSubjectThemselves?: boolean;
+  /**
+   * When set, the update matches this `updated_at` and returns null if a
+   * concurrent edit won. Omitted callers keep the previous unconditional write.
+   */
+  expectedUpdatedAt?: string;
 }
 
 /**
@@ -624,6 +629,7 @@ export async function updateEntry(args: UpdateEntryArgs): Promise<JournalEntry |
     quantityG: clientQuantityG,
     requestTimeZone,
     requestIsSubjectThemselves = false,
+    expectedUpdatedAt,
   } = args;
 
   // First fetch the existing entry to merge payload
@@ -734,17 +740,23 @@ export async function updateEntry(args: UpdateEntryArgs): Promise<JournalEntry |
     return rowToEntry(existing as JournalEntryRow);
   }
 
-  const { data, error } = await supabaseAdmin
+  let updateQuery = supabaseAdmin
     .from('journal_entries')
     .update(updates)
     .eq('id', entryId)
-    .eq('person_id', personId)
-    .select()
-    .single();
+    .eq('person_id', personId);
+  if (expectedUpdatedAt) {
+    updateQuery = updateQuery.eq('updated_at', expectedUpdatedAt);
+  }
+  const { data, error } = expectedUpdatedAt
+    ? await updateQuery.select().maybeSingle()
+    : await updateQuery.select().single();
 
   if (error) {
+    if (expectedUpdatedAt && error.code === 'PGRST116') return null;
     throw new Error(`Failed to update journal entry: ${error.message}`);
   }
+  if (!data) return null;
 
   // Note: Database trigger (enqueue_nds_recompute) automatically enqueues
   // the NDS recompute for (person_id, date_local)
@@ -752,17 +764,25 @@ export async function updateEntry(args: UpdateEntryArgs): Promise<JournalEntry |
   return rowToEntry(data as JournalEntryRow);
 }
 
-export async function deleteEntry(personId: string, entryId: string): Promise<boolean> {
-  const { error, count } = await supabaseAdmin
+export async function deleteEntry(
+  personId: string,
+  entryId: string,
+  expectedUpdatedAt?: string,
+): Promise<boolean> {
+  let query = supabaseAdmin
     .from('journal_entries')
     .delete()
     .eq('id', entryId)
     .eq('person_id', personId);
-
+  if (expectedUpdatedAt) {
+    const { data, error } = await query.eq('updated_at', expectedUpdatedAt).select('id');
+    if (error) throw new Error(`Failed to delete journal entry: ${error.message}`);
+    return Array.isArray(data) && data.length > 0;
+  }
+  const { error } = await query;
   if (error) {
     throw new Error(`Failed to delete journal entry: ${error.message}`);
   }
-
   return true;
 }
 

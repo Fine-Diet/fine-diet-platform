@@ -5,10 +5,13 @@ import { calculateDailyTotals, type JournalEntry } from '@/lib/journal/types';
 import { computeQuantities } from '@/lib/units/convert';
 import { invalid, MemberApiError, notAuthorized, notFound } from './errors';
 import {
+  COMMIT_LEASE_MS,
   requestHash,
+  type ClaimCommitInput,
   type ConfirmationStore,
   type StoredPreview,
 } from './confirmationStore';
+import type { RateBucket, RateDecision } from './rateLimit';
 import { resolveOccurredInstant } from './occurredAt';
 
 export type MemberScope = 'food.read' | 'journal.read' | 'journal.write';
@@ -73,9 +76,11 @@ export interface MemberApiDependencies {
       payload: Record<string, unknown>;
       quantityG?: number;
       requestTimeZone: string;
+      expectedUpdatedAt?: string;
     },
   ) => Promise<MemberJournalRow | null>;
-  deleteEntry: (personId: string, entryId: string) => Promise<void>;
+  deleteEntry: (personId: string, entryId: string, expectedUpdatedAt: string) => Promise<boolean>;
+  takeRate?: (personId: string, bucket: RateBucket, nowMs: number) => Promise<RateDecision>;
   store: ConfirmationStore;
 }
 
@@ -108,6 +113,14 @@ async function requireGrant(ctx: MemberContext, deps: MemberApiDependencies): Pr
     throw notAuthorized();
   }
   if (!grant || grant.failed || !grant.allowed) throw notAuthorized();
+}
+
+async function takeRate(deps: MemberApiDependencies, ctx: MemberContext, bucket: RateBucket): Promise<void> {
+  if (!deps.takeRate) return;
+  const decision = await deps.takeRate(ctx.personId, bucket, deps.now().getTime());
+  if (!decision.allowed) {
+    throw new MemberApiError('rate_limited', 'Too many requests.', 429, decision.retryAfterSeconds);
+  }
 }
 
 function finitePositive(value: unknown, label: string): number {
@@ -273,6 +286,9 @@ async function ownedIntake(
 ): Promise<MemberJournalRow> {
   const row = await deps.getEntry(ctx.personId, entryId);
   if (!row || row.type !== 'intake') throw notFound();
+  if (row.payload.meal_group != null) {
+    throw invalid('Grouped meal entries cannot be changed in this API.');
+  }
   return row;
 }
 
@@ -281,6 +297,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
     async searchFoods(ctx: MemberContext, query: unknown, limit: unknown) {
       requireScope(ctx, 'food.read');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
       if (typeof query !== 'string' || !query.trim()) throw invalid('q is required.');
       const q = query.trim();
       if (q.length > 80) throw invalid('q is too long.');
@@ -294,6 +311,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
     async getFoodLog(ctx: MemberContext, date: unknown) {
       requireScope(ctx, 'journal.read');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
       if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         throw invalid('date must be YYYY-MM-DD.');
       }
@@ -323,6 +341,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
     ) {
       requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
       return savePreview(deps, ctx, 'commit_food_log', input, null);
     },
 
@@ -340,6 +359,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
     ) {
       requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
       const entryId = cleanId(input.entry_id, 'entry_id');
       const expected = requireVersion(input.expected_version);
       const current = await ownedIntake(deps, ctx, entryId);
@@ -368,6 +388,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
     ) {
       requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
       const entryId = cleanId(input.entry_id, 'entry_id');
       const expected = requireVersion(input.expected_version);
       const current = await ownedIntake(deps, ctx, entryId);
@@ -388,9 +409,21 @@ export function createMemberApi(deps: MemberApiDependencies) {
       return publicPreview(preview, now);
     },
 
+    async reviewPreview(ctx: MemberContext, previewId: unknown) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      const id = cleanId(previewId, 'preview_id');
+      const preview = await deps.store.getPreview(id);
+      if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      return publicPreview(preview, deps.now());
+    },
+
     async confirmPreview(ctx: MemberContext, previewId: unknown) {
       requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
       const id = cleanId(previewId, 'preview_id');
       const nowIso = deps.now().toISOString();
       const preview = await deps.store.confirmPreview(id, ctx.personId, ctx.connectionId, nowIso);
@@ -407,41 +440,51 @@ export function createMemberApi(deps: MemberApiDependencies) {
     async commitFoodLog(ctx: MemberContext, input: { preview_id?: unknown; idempotency_key?: unknown }) {
       requireScope(ctx, 'journal.write');
       await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
       const previewId = cleanId(input.preview_id, 'preview_id');
       const idempotencyKey = cleanIdempotencyKey(input.idempotency_key);
-      const lock = `${ctx.personId}:${ctx.connectionId}:${idempotencyKey}`;
-      return deps.store.withLock(lock, async () => {
+      const preview = await deps.store.getPreview(previewId);
+      if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
+        throw notFound();
+      }
+      const claimInput: ClaimCommitInput = {
+        personId: ctx.personId,
+        connectionId: ctx.connectionId,
+        operation: COMMIT_OPERATION,
+        idempotencyKey,
+        requestHash: requestHash({ previewId: preview.id, digest: preview.payloadDigest, action: preview.action }),
+        previewId: preview.id,
+        nowIso: deps.now().toISOString(),
+        leaseMs: COMMIT_LEASE_MS,
+      };
+      for (let attempt = 0; attempt < 25; attempt += 1) {
         await requireGrant(ctx, deps);
-        const preview = await deps.store.getPreview(previewId);
-        if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
-          throw notFound();
+        claimInput.nowIso = deps.now().toISOString();
+        const claim = await deps.store.claimCommit(claimInput);
+        if (claim.kind === 'completed') return claim.receipt;
+        if (claim.kind === 'in_progress') {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          continue;
         }
-        const hash = requestHash({ previewId: preview.id, digest: preview.payloadDigest, action: preview.action });
-        const existing = await deps.store.getReceipt(ctx.personId, ctx.connectionId, COMMIT_OPERATION, idempotencyKey);
-        if (existing) {
-          if (existing.requestHash !== hash) {
-            throw new MemberApiError('conflict', 'Idempotency key was used for a different request.', 409);
+        if (claim.kind === 'conflict') throw new MemberApiError('conflict', claim.message, 409);
+        if (claim.kind === 'unconfirmed') throw new MemberApiError('unconfirmed', 'Preview is not confirmed.', 409);
+        if (claim.kind === 'expired') throw new MemberApiError('expired', 'Preview expired.', 409);
+        if (claim.kind === 'not_found') throw notFound();
+        try {
+          const current = await deps.store.getPreview(preview.id);
+          if (!current) throw notFound();
+          const receipt = await executePreview(deps, ctx, current);
+          const recorded = await deps.store.completeCommit(claimInput, claim.claimToken, receipt);
+          if (!recorded) throw new MemberApiError('unavailable', 'Commit could not be recorded.', 500);
+          return receipt;
+        } catch (error) {
+          if (error instanceof MemberApiError && (error.code === 'stale' || error.code === 'invalid' || error.code === 'not_found')) {
+            await deps.store.abortCommit(claimInput, claim.claimToken);
           }
-          return existing.receipt;
+          throw error;
         }
-        const nowIso = deps.now().toISOString();
-        if (preview.status === 'consumed') {
-          throw new MemberApiError('conflict', 'Preview was already committed.', 409);
-        }
-        if (preview.status !== 'confirmed') {
-          throw new MemberApiError('unconfirmed', 'Preview is not confirmed.', 409);
-        }
-        if (preview.expiresAt <= nowIso) {
-          throw new MemberApiError('expired', 'Preview expired.', 409);
-        }
-        const receipt = await executePreview(deps, ctx, preview);
-        await deps.store.saveReceipt(ctx.personId, ctx.connectionId, COMMIT_OPERATION, idempotencyKey, {
-          requestHash: hash,
-          receipt,
-        });
-        await deps.store.consumePreview(preview.id);
-        return receipt;
-      });
+      }
+      throw new MemberApiError('unavailable', 'Commit is still in progress.', 503);
     },
   };
 }
@@ -559,8 +602,8 @@ function publicPreview(preview: StoredPreview, now: Date) {
       warning: item.warning,
     })),
     confirmation: {
-      method: 'first_party_post',
-      path: '/api/member/v1/food-log/confirm',
+      method: 'first_party_page',
+      path: `/app/log/confirm/${preview.id}`,
       preview_id: preview.id,
     },
     server_now: now.toISOString(),
@@ -584,14 +627,26 @@ async function executePreview(
   if (preview.action === 'undo_food_log') {
     const entryId = payload.entryId;
     if (!entryId || !payload.expectedVersion) throw invalid('Undo preview is incomplete.');
-    const current = await ownedIntake(deps, ctx, entryId);
+    const current = await deps.getEntry(ctx.personId, entryId);
+    if (!current) {
+      return { status: 'removed', entry_id: entryId, link: null };
+    }
+    if (current.type !== 'intake') throw notFound();
+    if (current.payload.meal_group != null) {
+      throw invalid('Grouped meal entries cannot be changed in this API.');
+    }
     if (current.updatedAt !== payload.expectedVersion) {
       throw new MemberApiError('stale', 'The entry changed.', 409);
     }
-    await deps.deleteEntry(ctx.personId, entryId);
+    const removed = await deps.deleteEntry(ctx.personId, entryId, payload.expectedVersion);
     const after = await deps.getEntry(ctx.personId, entryId);
-    if (after) throw new MemberApiError('unavailable', 'Undo did not remove the entry.', 500);
-    return { status: 'removed', entry_id: entryId, link: entryLink(entryId) };
+    if (after) {
+      if (after.updatedAt !== payload.expectedVersion) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      if (!removed) throw new MemberApiError('unavailable', 'Undo did not remove the entry.', 500);
+    }
+    return { status: 'removed', entry_id: entryId, link: null };
   }
 
   for (const item of payload.items) {
@@ -605,17 +660,27 @@ async function executePreview(
     const entryId = payload.entryId;
     const item = payload.items[0];
     if (!entryId || !payload.expectedVersion || !item) throw invalid('Correction preview is incomplete.');
-    const current = await ownedIntake(deps, ctx, entryId);
-    if (current.updatedAt !== payload.expectedVersion) {
+    const current = await deps.getEntry(ctx.personId, entryId);
+    if (!current || current.type !== 'intake') throw notFound();
+    if (current.payload.meal_group != null) {
+      throw invalid('Grouped meal entries cannot be changed in this API.');
+    }
+    const alreadyApplied = current.updatedAt !== payload.expectedVersion
+      && nutritionMatches(item, current);
+    if (current.updatedAt !== payload.expectedVersion && !alreadyApplied) {
       throw new MemberApiError('stale', 'The entry changed.', 409);
     }
-    const updated = await deps.updateEntry(ctx.personId, entryId, {
-      occurredAt: new Date(payload.occurredAt),
-      payload: item.journalPayload,
-      quantityG: item.unit === 'g' ? item.quantity : undefined,
-      requestTimeZone: payload.timeZone,
-    });
-    if (!updated) throw notFound();
+    const updated = alreadyApplied
+      ? current
+      : await deps.updateEntry(ctx.personId, entryId, {
+        occurredAt: new Date(payload.occurredAt),
+        payload: item.journalPayload,
+        quantityG: item.unit === 'g' ? item.quantity : undefined,
+        requestTimeZone: payload.timeZone,
+        expectedUpdatedAt: payload.expectedVersion,
+      });
+    if (!updated) throw new MemberApiError('stale', 'The entry changed.', 409);
+    assertPersistedNutrition(item, updated);
     return { status: 'corrected', entry: presentEntry(updated) };
   }
 
@@ -628,9 +693,26 @@ async function executePreview(
       payload: item.journalPayload,
     })),
   });
+  const entries = committed.entries.filter((row) => row.type === 'intake');
+  for (const row of entries) {
+    const item = payload.items.find((candidate) => candidate.draftEntryId === row.id);
+    if (item) assertPersistedNutrition(item, row);
+  }
   return {
     status: committed.alreadyCommitted ? 'already_committed' : 'committed',
     already_committed: committed.alreadyCommitted,
-    entries: committed.entries.filter((row) => row.type === 'intake').map(presentEntry),
+    entries: entries.map(presentEntry),
   };
+}
+
+function nutritionMatches(item: NormalizedItem, row: MemberJournalRow): boolean {
+  const consumed = consumedFromRow(row);
+  return (item.consumed.calories == null || consumed.calories === item.consumed.calories)
+    && (item.consumed.protein_g == null || consumed.protein_g === item.consumed.protein_g);
+}
+
+function assertPersistedNutrition(item: NormalizedItem, row: MemberJournalRow): void {
+  if (!nutritionMatches(item, row)) {
+    throw new MemberApiError('unavailable', 'Persisted nutrition did not match the preview.', 500);
+  }
 }

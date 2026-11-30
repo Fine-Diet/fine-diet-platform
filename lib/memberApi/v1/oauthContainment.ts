@@ -8,10 +8,13 @@
  * Fine Diet food.read / journal.write grant. Those tokens are the same class
  * of user credential that can call Supabase Data API and existing web APIs.
  *
- * No synthetic project was available here to prove that an issued token is
- * rejected by the Data API, storage, RPC, and existing routes. Until that
- * containment is demonstrated, Member MCP stays fail-closed. A browser session
- * cookie or a normal Supabase user token is not an MCP token.
+ * External Member MCP stays closed. The authorization review (2026-11-29)
+ * keeps Supabase Auth as the only login and keeps these first-party routes
+ * cookie-authenticated. A later external client needs a first-party
+ * authorization server that mints opaque resource-bound tokens after the
+ * existing session. Supabase OAuth tokens are full user-session credentials
+ * and are not handed to clients. This file does not select or implement that
+ * server. `mcpExternalExposureAllowed` stays false.
  */
 export interface McpExposureDecision {
   exposed: false;

@@ -1023,7 +1023,7 @@ export function memberFoodVisibilityFilter(personId: string): string {
   if (!MEMBER_PERSON_ID.test(personId)) {
     throw new Error('Member food visibility requires a person UUID.');
   }
-  return `and(person_id.is.null,source_provider.neq.off,source_type.neq.user,source_type.neq.provisional),person_id.eq.${personId}`;
+  return `and(person_id.is.null,or(source_provider.is.null,source_provider.neq.off),source_type.neq.user,source_type.neq.provisional),person_id.eq.${personId}`;
 }
 
 export function isFoodRowVisibleToMember(
@@ -1328,7 +1328,7 @@ export async function searchFoods(
     minSimilarity: FUZZY_SQL_MIN_SIMILARITY,
   };
   const fuzzySimilarityById = new Map<string, number>();
-  if (fuzzyDecision.run) {
+  if (fuzzyDecision.run && !memberOwnerId) {
     const fuzzy = await retrieveFuzzyFoodRows(normalized, tokens, tokenGroups, instr);
     fuzzyFallbackDebug = {
       fired: fuzzy.invoked,
@@ -2275,6 +2275,7 @@ export async function searchFoods(
   // (not gated on debug=true) so production browser-vs-API drift, slow
   // searches, and OFF lookup timeouts are visible without re-running the
   // request with debug=true. Single line, JSON-friendly fields.
+  if (!memberOwnerId) {
   try {
     const topResult = slottedResults[0];
     console.info('[searchFoods.metrics]', JSON.stringify({
@@ -2318,6 +2319,7 @@ export async function searchFoods(
     }));
   } catch {
     /* logging is non-fatal; never block the response */
+  }
   }
 
   return response;

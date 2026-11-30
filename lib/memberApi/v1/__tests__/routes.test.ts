@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import searchHandler from '@/pages/api/member/v1/foods/search';
+import confirmHandler from '@/pages/api/member/v1/food-log/confirm';
 import mcpHandler from '@/pages/api/mcp';
 import { mcpExternalExposureAllowed } from '../oauthContainment';
 
@@ -50,5 +51,20 @@ describe('member API routes stay gated', () => {
     expect(res.statusCode).toBe(401);
     expect(res.body).toEqual({ error: 'member_mcp_unavailable' });
     expect(res.headers['WWW-Authenticate']).toContain('invalid_token');
+  });
+
+  it('rejects a confirmation that has the session shape but no review token', async () => {
+    process.env.MEMBER_API_V1_WRITES_ENABLED = 'true';
+    const res = response();
+    await confirmHandler(
+      { method: 'POST', body: { preview_id: '11111111-1111-4111-8111-111111111111' }, cookies: {} } as unknown as NextApiRequest,
+      res as unknown as NextApiResponse,
+    );
+    delete process.env.MEMBER_API_V1_WRITES_ENABLED;
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({
+      error: 'not_authorized',
+      message: 'Confirmation must come from the review page.',
+    });
   });
 });
