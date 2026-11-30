@@ -70,6 +70,15 @@ function unseal(key: Buffer, sealed: string): string {
 
 const SEALED_KINDS = new Set(['Session', 'Interaction']);
 
+function eachRecord(
+  rows: Map<string, OauthRecord>,
+  visit: (row: OauthRecord, key: string) => void,
+): void {
+  rows.forEach((row, key) => {
+    visit(row, key);
+  });
+}
+
 export function createMemoryOauthStore(): OauthStore {
   const rows = new Map<string, OauthRecord>();
   const revoked = new Set<string>();
@@ -88,16 +97,18 @@ export function createMemoryOauthStore(): OauthStore {
       return row;
     },
     async findByUid(kind, uid) {
-      for (const row of rows.values()) {
-        if (row.kind === kind && row.uid === uid) return row;
-      }
-      return undefined;
+      let found: OauthRecord | undefined;
+      eachRecord(rows, (row) => {
+        if (!found && row.kind === kind && row.uid === uid) found = row;
+      });
+      return found;
     },
     async findByUserCode(kind, userCode) {
-      for (const row of rows.values()) {
-        if (row.kind === kind && row.userCode === userCode) return row;
-      }
-      return undefined;
+      let found: OauthRecord | undefined;
+      eachRecord(rows, (row) => {
+        if (!found && row.kind === kind && row.userCode === userCode) found = row;
+      });
+      return found;
     },
     async destroy(kind, hashedId) {
       rows.delete(keyOf(kind, hashedId));
@@ -113,9 +124,11 @@ export function createMemoryOauthStore(): OauthStore {
     },
     async revokeByGrantId(grantId) {
       revoked.add(grantId);
-      for (const [key, row] of rows) {
-        if (row.grantId === grantId && row.kind !== 'Revocation') rows.delete(key);
-      }
+      const drop: string[] = [];
+      eachRecord(rows, (row, key) => {
+        if (row.grantId === grantId && row.kind !== 'Revocation') drop.push(key);
+      });
+      for (let index = 0; index < drop.length; index += 1) rows.delete(drop[index]);
       rows.set(keyOf('Revocation', grantId), {
         kind: 'Revocation',
         hashedId: grantId,
@@ -125,7 +138,7 @@ export function createMemoryOauthStore(): OauthStore {
     },
     async listGrantIds(accountId, clientId) {
       const ids: string[] = [];
-      for (const row of rows.values()) {
+      eachRecord(rows, (row) => {
         if (
           row.kind === 'Grant'
           && row.grantId
@@ -134,11 +147,15 @@ export function createMemoryOauthStore(): OauthStore {
         ) {
           ids.push(row.grantId);
         }
-      }
+      });
       return ids;
     },
     async dump() {
-      return JSON.stringify([...rows.values()]);
+      const values: OauthRecord[] = [];
+      eachRecord(rows, (row) => {
+        values.push(row);
+      });
+      return JSON.stringify(values);
     },
   };
 }

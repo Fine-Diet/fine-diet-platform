@@ -45,6 +45,10 @@ const nextConfig = {
         source: '/.well-known/oauth-authorization-server/api/member/oauth',
         destination: '/api/member/oauth/.well-known/oauth-authorization-server',
       },
+      {
+        source: '/.well-known/oauth-protected-resource/api/mcp',
+        destination: '/api/member/mcp/protected-resource',
+      },
     ];
   },
 
