@@ -4,13 +4,14 @@
  * Renders SEO metadata tags in Next.js <Head> component.
  * Takes normalized SeoMeta and outputs all required meta tags.
  * 
- * Extended (Phase 1 / Step 2): Also renders browser asset tags (favicon, theme-color, etc.)
+ * Extended (Phase 1 / Step 2): Also renders browser asset tags (theme-color, etc.)
+ * The tab favicon is declared once, in pages/_document, so route heads do not
+ * emit a second icon link.
  */
 
 import Head from 'next/head';
 import type { SeoMeta, SeoForRouteResult } from '@/lib/seo/getSeo';
 import type { BrowserAssets } from '@/lib/contentTypes';
-import { PAGES_ROUTER_FAVICON } from '@/lib/config/favicons';
 
 interface SeoHeadProps {
   seo: SeoMeta;
@@ -28,8 +29,7 @@ export function SeoHead({ seo, assets }: SeoHeadProps) {
       {/* Canonical URL */}
       <link rel="canonical" href={seo.canonical} />
 
-      {/* Browser Assets (Phase 1 / Step 2) */}
-      <link rel="icon" href={PAGES_ROUTER_FAVICON} />
+      {/* Apple Touch and theme-color stay on the CMS asset record. */}
       {assets?.appleTouchIcon && (
         <link rel="apple-touch-icon" href={assets.appleTouchIcon} />
       )}
