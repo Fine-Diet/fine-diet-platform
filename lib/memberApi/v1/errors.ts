@@ -22,6 +22,7 @@ export class MemberApiError extends Error {
   ) {
     super(message);
     this.name = 'MemberApiError';
+    Object.setPrototypeOf(this, new.target.prototype);
     this.code = code;
     this.httpStatus = httpStatus;
     this.retryAfterSeconds = retryAfterSeconds;

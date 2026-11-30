@@ -7,7 +7,7 @@ import type { MemberApiDependencies, MemberContext, MemberFood, MemberJournalRow
 import { parsePersonalFoodSpec, personalFoodProvenance, type PersonalFoodSpec } from './personalFood';
 
 export interface LibraryPreviewBody {
-  kind: 'library';
+  kind: 'library' | 'household';
   summary: string;
   warning: string | null;
   committable: true;

@@ -14,6 +14,7 @@ import {
 } from './confirmationStore';
 import type { RateBucket, RateDecision } from './rateLimit';
 import type { MealDocument } from '@/lib/meals/types';
+import type { PantryOnHandItem } from '@/lib/plans/types';
 import {
   executeLibraryPreview,
   planPersonalFood,
@@ -22,14 +23,51 @@ import {
   planSavedMealLog,
   type LibraryPreviewBody,
 } from './libraryActions';
+import {
+  executeHouseholdPreview,
+  planAcquireGrocery,
+  planAttachSavedMeal,
+  planReconcileGroceries,
+  planRemovePantry,
+  planRemoveSavedMeal,
+  planSetPantry,
+  readGroceryRequirements,
+  readMemberPlanDay,
+  readMemberPlanWeek,
+  readPantry,
+  type MemberPlanDayView,
+  type MemberPlanWeekView,
+  type PlannedAttachment,
+  type PlannedGroceryNeed,
+  type ReconciledGroceryList,
+} from './householdActions';
+import type { GroceryAcquisitionResult } from './groceryPantryTransfer';
 import { resolveOccurredInstant } from './occurredAt';
 import type { PersonalFoodInsert } from './personalFood';
 
-export type MemberScope = 'food.read' | 'food.write' | 'journal.read' | 'journal.write';
+export type MemberScope =
+  | 'food.read'
+  | 'food.write'
+  | 'journal.read'
+  | 'journal.write'
+  | 'plan.read'
+  | 'plan.write'
+  | 'pantry.read'
+  | 'pantry.write'
+  | 'grocery.read'
+  | 'grocery.write';
 
 export function scopeForMemberAction(action: string): MemberScope {
   if (action === 'create_personal_food') return 'food.write';
+  if (action === 'attach_saved_meal' || action === 'remove_saved_meal') return 'plan.write';
+  if (action === 'set_pantry_item' || action === 'remove_pantry_item') return 'pantry.write';
+  if (action === 'reconcile_grocery_list' || action === 'acquire_grocery_pantry') return 'grocery.write';
   return 'journal.write';
+}
+
+function requireActionScopes(ctx: MemberContext, action: string): void {
+  requireScope(ctx, scopeForMemberAction(action));
+  if (action === 'acquire_grocery_pantry') requireScope(ctx, 'pantry.write');
 }
 
 export interface MemberContext {
@@ -122,6 +160,42 @@ export interface MemberApiDependencies {
     | { status: 'stale' }
     | { status: 'not_grouped' }
   >;
+  readPlanDay?: (personId: string, planId: string, date: string) => Promise<MemberPlanDayView | null>;
+  readPlanWeek?: (personId: string, planId: string, startDate: string) => Promise<MemberPlanWeekView | null>;
+  getPlannedAttachment?: (personId: string, plannedMealId: string) => Promise<PlannedAttachment | null>;
+  attachSavedMeal?: (
+    personId: string,
+    input: { planId: string; planDayId: string; planSlotId: string; mealType: string; mealId: string },
+  ) => Promise<{ plannedMealId: string; savedMealId: string; reused: boolean }>;
+  removeSavedMeal?: (
+    personId: string,
+    input: { plannedMealId: string; mealId: string },
+  ) => Promise<{ removed: boolean }>;
+  listPantry?: (personId: string) => Promise<PantryOnHandItem[]>;
+  getPantryItem?: (personId: string, key: string) => Promise<PantryOnHandItem | null>;
+  setPantryItem?: (
+    personId: string,
+    input: { foodObjectId: string; quantity: number; unit: string | null },
+  ) => Promise<PantryOnHandItem>;
+  removePantryItem?: (personId: string, key: string) => Promise<{ removed: boolean }>;
+  deriveGroceryRequirements?: (
+    personId: string,
+    planId: string,
+    dateStart: string,
+    dateEnd: string,
+  ) => Promise<{
+    items: PlannedGroceryNeed[];
+    pantry: PantryOnHandItem[];
+    sourceMealCount: number;
+    pendingMealCount: number;
+    emptyReason: string | null;
+  }>;
+  reconcileGroceryList?: (
+    personId: string,
+    input: { planId: string; dateStart: string; dateEnd: string; targetListId: string | null },
+  ) => Promise<ReconciledGroceryList>;
+  inspectGroceryAcquisition?: (personId: string, itemId: string) => Promise<GroceryAcquisitionResult>;
+  acquireGroceryIntoPantry?: (personId: string, itemId: string) => Promise<GroceryAcquisitionResult>;
   store: ConfirmationStore;
 }
 
@@ -479,7 +553,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
       if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
         throw notFound();
       }
-      requireScope(ctx, scopeForMemberAction(preview.action));
+      requireActionScopes(ctx, preview.action);
       return publicPreview(preview, deps.now());
     },
 
@@ -491,7 +565,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
       if (!existing || existing.personId !== ctx.personId || existing.connectionId !== ctx.connectionId) {
         throw notFound();
       }
-      requireScope(ctx, scopeForMemberAction(existing.action));
+      requireActionScopes(ctx, existing.action);
       const nowIso = deps.now().toISOString();
       const preview = await deps.store.confirmPreview(id, ctx.personId, ctx.connectionId, nowIso);
       if (!preview) throw notFound();
@@ -513,7 +587,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
       if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
         throw notFound();
       }
-      requireScope(ctx, scopeForMemberAction(preview.action));
+      requireActionScopes(ctx, preview.action);
       const claimInput: ClaimCommitInput = {
         personId: ctx.personId,
         connectionId: ctx.connectionId,
@@ -545,7 +619,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
           if (!recorded) throw new MemberApiError('unavailable', 'Commit could not be recorded.', 500);
           return receipt;
         } catch (error) {
-          if (error instanceof MemberApiError && (error.code === 'stale' || error.code === 'invalid' || error.code === 'not_found')) {
+          if (error instanceof MemberApiError && (error.code === 'stale' || error.code === 'invalid' || error.code === 'not_found' || error.code === 'conflict')) {
             await deps.store.abortCommit(claimInput, claim.claimToken);
           }
           throw error;
@@ -599,6 +673,77 @@ export function createMemberApi(deps: MemberApiDependencies) {
       await takeRate(deps, ctx, 'write');
       const plan = await planSavedMealCorrection(deps, ctx.personId, input);
       return stageLibrary(deps, ctx, 'correct_saved_meal_log', plan);
+    },
+
+    async getPlanDay(ctx: MemberContext, planId: unknown, date: unknown) {
+      requireScope(ctx, 'plan.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      return readMemberPlanDay(deps, ctx.personId, planId, date);
+    },
+
+    async getPlanWeek(ctx: MemberContext, planId: unknown, startDate: unknown) {
+      requireScope(ctx, 'plan.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      return readMemberPlanWeek(deps, ctx.personId, planId, startDate);
+    },
+
+    async previewAttachSavedMeal(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'plan.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'attach_saved_meal', await planAttachSavedMeal(deps, ctx.personId, input));
+    },
+
+    async previewRemoveSavedMeal(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'plan.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'remove_saved_meal', await planRemoveSavedMeal(deps, ctx.personId, input));
+    },
+
+    async listPantry(ctx: MemberContext) {
+      requireScope(ctx, 'pantry.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      return readPantry(deps, ctx.personId);
+    },
+
+    async previewSetPantry(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'pantry.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'set_pantry_item', await planSetPantry(deps, ctx.personId, input));
+    },
+
+    async previewRemovePantry(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'pantry.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'remove_pantry_item', await planRemovePantry(deps, ctx.personId, input));
+    },
+
+    async getGroceryRequirements(ctx: MemberContext, planId: unknown, dateStart: unknown, dateEnd: unknown) {
+      requireScope(ctx, 'grocery.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      return readGroceryRequirements(deps, ctx.personId, planId, dateStart, dateEnd);
+    },
+
+    async previewReconcileGroceries(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'grocery.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'reconcile_grocery_list', await planReconcileGroceries(deps, ctx.personId, input));
+    },
+
+    async previewAcquireGrocery(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'grocery.write');
+      await requireGrant(ctx, deps);
+      if (!ctx.scopes.includes('pantry.write')) throw notAuthorized();
+      await takeRate(deps, ctx, 'write');
+      return stageLibrary(deps, ctx, 'acquire_grocery_pantry', await planAcquireGrocery(deps, ctx.personId, input));
     },
   };
 }
@@ -703,7 +848,7 @@ function publicPreview(preview: StoredPreview, now: Date) {
     committable: boolean;
     entryId?: string | null;
   };
-  if (payload.kind === 'library') {
+  if (payload.kind === 'library' || payload.kind === 'household') {
     return {
       preview_id: preview.id,
       action: preview.action,
@@ -798,6 +943,14 @@ async function executePreview(
       ctx,
       preview.action,
       preview.id,
+      preview.payload as unknown as LibraryPreviewBody,
+    );
+  }
+  if (payload.kind === 'household') {
+    return executeHouseholdPreview(
+      deps,
+      ctx.personId,
+      preview.action,
       preview.payload as unknown as LibraryPreviewBody,
     );
   }

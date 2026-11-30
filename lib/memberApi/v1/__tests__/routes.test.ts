@@ -2,6 +2,10 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 
 import searchHandler from '@/pages/api/member/v1/foods/search';
 import confirmHandler from '@/pages/api/member/v1/food-log/confirm';
+import planDayHandler from '@/pages/api/member/v1/plans/day';
+import attachMealHandler from '@/pages/api/member/v1/plans/meals/attach';
+import pantryHandler from '@/pages/api/member/v1/pantry';
+import acquireHandler from '@/pages/api/member/v1/groceries/acquire';
 import mcpHandler from '@/pages/api/mcp';
 import { mcpExternalExposureAllowed } from '../oauthContainment';
 
@@ -66,5 +70,22 @@ describe('member API routes stay gated', () => {
       error: 'not_authorized',
       message: 'Confirmation must come from the review page.',
     });
+  });
+
+  it('hides plan, pantry, and grocery routes until their gates are on', async () => {
+    delete process.env.MEMBER_API_V1_READS_ENABLED;
+    delete process.env.MEMBER_API_V1_WRITES_ENABLED;
+    const day = response();
+    await planDayHandler({ method: 'GET', query: {} } as unknown as NextApiRequest, day as unknown as NextApiResponse);
+    const attach = response();
+    await attachMealHandler({ method: 'POST', body: {} } as unknown as NextApiRequest, attach as unknown as NextApiResponse);
+    const pantry = response();
+    await pantryHandler({ method: 'GET', query: {} } as unknown as NextApiRequest, pantry as unknown as NextApiResponse);
+    const acquire = response();
+    await acquireHandler({ method: 'POST', body: {} } as unknown as NextApiRequest, acquire as unknown as NextApiResponse);
+    expect(day.statusCode).toBe(404);
+    expect(attach.statusCode).toBe(404);
+    expect(pantry.statusCode).toBe(404);
+    expect(acquire.statusCode).toBe(404);
   });
 });

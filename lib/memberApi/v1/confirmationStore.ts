@@ -4,7 +4,20 @@ export interface StoredPreview {
   id: string;
   personId: string;
   connectionId: string;
-  action: 'commit_food_log' | 'correct_food_log' | 'undo_food_log' | 'create_personal_food' | 'save_saved_meal' | 'log_saved_meal' | 'correct_saved_meal_log';
+  action:
+    | 'commit_food_log'
+    | 'correct_food_log'
+    | 'undo_food_log'
+    | 'create_personal_food'
+    | 'save_saved_meal'
+    | 'log_saved_meal'
+    | 'correct_saved_meal_log'
+    | 'attach_saved_meal'
+    | 'remove_saved_meal'
+    | 'set_pantry_item'
+    | 'remove_pantry_item'
+    | 'reconcile_grocery_list'
+    | 'acquire_grocery_pantry';
   payloadDigest: string;
   payload: Record<string, unknown>;
   status: 'pending' | 'confirmed' | 'executing' | 'consumed';
