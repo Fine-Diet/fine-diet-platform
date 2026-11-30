@@ -1,0 +1,636 @@
+import { randomUUID } from 'crypto';
+
+import { APP_ROUTE_BUILDERS } from '@/lib/routes/appRoutes';
+import { calculateDailyTotals, type JournalEntry } from '@/lib/journal/types';
+import { computeQuantities } from '@/lib/units/convert';
+import { invalid, MemberApiError, notAuthorized, notFound } from './errors';
+import {
+  requestHash,
+  type ConfirmationStore,
+  type StoredPreview,
+} from './confirmationStore';
+import { resolveOccurredInstant } from './occurredAt';
+
+export type MemberScope = 'food.read' | 'journal.read' | 'journal.write';
+
+export interface MemberContext {
+  authUserId: string;
+  personId: string;
+  connectionId: string;
+  scopes: MemberScope[];
+  grantSource: 'entitlement' | 'legacy_subscription_compat';
+}
+
+export interface MemberFood {
+  id: string;
+  name: string;
+  brandName: string | null;
+  servingSizeG: number | null;
+  servingUnit: string | null;
+  measures: Array<{ unit: string; grams: number; label?: string }>;
+  calories: number | null;
+  proteinG: number | null;
+  carbsG: number | null;
+  fatG: number | null;
+  fiberG: number | null;
+  sourceType: string;
+  sourceProvider: string | null;
+  confidence: string | null;
+  verified: boolean;
+  updatedAt: string;
+}
+
+export interface MemberJournalRow {
+  id: string;
+  type: string;
+  occurredAt: string;
+  updatedAt: string;
+  quantityG: number | null;
+  payload: Record<string, unknown>;
+}
+
+export interface MemberApiDependencies {
+  now: () => Date;
+  lookupGrant: (personId: string) => Promise<{ allowed: boolean; failed?: boolean }>;
+  searchFoods: (query: string, personId: string, limit: number) => Promise<MemberFood[]>;
+  getFood: (foodId: string, personId: string) => Promise<MemberFood | null>;
+  commitDraft: (
+    personId: string,
+    input: {
+      sessionId: string;
+      occurredAt: string;
+      requestTimeZone: string;
+      entries: Array<{ draftEntryId: string; payload: Record<string, unknown> }>;
+    },
+  ) => Promise<{ entries: MemberJournalRow[]; alreadyCommitted: boolean }>;
+  listIntakeDay: (personId: string, date: string) => Promise<MemberJournalRow[]>;
+  getEntry: (personId: string, entryId: string) => Promise<MemberJournalRow | null>;
+  updateEntry: (
+    personId: string,
+    entryId: string,
+    patch: {
+      occurredAt?: Date;
+      payload: Record<string, unknown>;
+      quantityG?: number;
+      requestTimeZone: string;
+    },
+  ) => Promise<MemberJournalRow | null>;
+  deleteEntry: (personId: string, entryId: string) => Promise<void>;
+  store: ConfirmationStore;
+}
+
+const SEARCH_CAP = 20;
+const ITEM_CAP = 10;
+const PREVIEW_MS = 5 * 60 * 1000;
+const COMMIT_OPERATION = 'commit_food_log';
+
+interface NormalizedItem {
+  foodId: string;
+  quantity: number;
+  unit: string;
+  draftEntryId: string;
+  catalogDigest: string;
+  journalPayload: Record<string, unknown>;
+  committable: boolean;
+  warning: string | null;
+  consumed: { calories: number | null; protein_g: number | null; quantity_g: number | null };
+}
+
+function requireScope(ctx: MemberContext, scope: MemberScope): void {
+  if (!ctx.scopes.includes(scope)) throw notAuthorized();
+}
+
+async function requireGrant(ctx: MemberContext, deps: MemberApiDependencies): Promise<void> {
+  let grant: { allowed: boolean; failed?: boolean };
+  try {
+    grant = await deps.lookupGrant(ctx.personId);
+  } catch {
+    throw notAuthorized();
+  }
+  if (!grant || grant.failed || !grant.allowed) throw notAuthorized();
+}
+
+function finitePositive(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw invalid(`${label} must be a positive finite number.`);
+  }
+  return value;
+}
+
+function cleanUnit(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('unit is required.');
+  const unit = value.trim();
+  if (!unit || unit.length > 40 || /[\u0000-\u001f]/.test(unit)) throw invalid('unit is not supported.');
+  return unit;
+}
+
+function cleanId(value: unknown, label: string): string {
+  if (typeof value !== 'string') throw invalid(`${label} is required.`);
+  const id = value.trim();
+  if (!id || id.length > 80 || /[,\s()]/.test(id)) throw invalid(`${label} is not valid.`);
+  return id;
+}
+
+function catalogDigest(food: MemberFood): string {
+  return requestHash({
+    id: food.id,
+    calories: food.calories,
+    proteinG: food.proteinG,
+    carbsG: food.carbsG,
+    fatG: food.fatG,
+    fiberG: food.fiberG,
+    servingSizeG: food.servingSizeG,
+    updatedAt: food.updatedAt,
+  });
+}
+
+function scaled(perServing: number | null, servingQty: number): number | null {
+  if (typeof perServing !== 'number' || !Number.isFinite(perServing)) return null;
+  return perServing * servingQty;
+}
+
+async function normalizeItem(
+  deps: MemberApiDependencies,
+  personId: string,
+  raw: { food_id?: unknown; quantity?: unknown; unit?: unknown },
+): Promise<NormalizedItem> {
+  const foodId = cleanId(raw.food_id, 'food_id');
+  const quantity = finitePositive(raw.quantity, 'quantity');
+  const unit = cleanUnit(raw.unit);
+  const food = await deps.getFood(foodId, personId);
+  if (!food) throw notFound();
+  const conversion = computeQuantities(unit, quantity, food.servingSizeG, food.measures, {
+    refuseUnknownHousehold: true,
+  });
+  const unresolved = conversion.status !== 'exact';
+  const macros: Record<string, number> = {};
+  if (typeof food.proteinG === 'number') macros.protein = food.proteinG;
+  if (typeof food.carbsG === 'number') macros.carbs = food.carbsG;
+  if (typeof food.fatG === 'number') macros.fat = food.fatG;
+  if (typeof food.fiberG === 'number') macros.fiber = food.fiberG;
+  const journalPayload: Record<string, unknown> = {
+    name: food.name,
+    quantity,
+    unit,
+    foodObjectId: food.id,
+    foodSourceKey: `food:${food.id}`,
+    nutrition_basis: 'per_serving',
+    ...(food.servingSizeG ? { servingSizeG: food.servingSizeG } : {}),
+    ...(food.measures.length ? { measures: food.measures } : {}),
+    ...(typeof food.calories === 'number' ? { calories: food.calories } : {}),
+    ...(Object.keys(macros).length ? { macros } : {}),
+  };
+  return {
+    foodId,
+    quantity,
+    unit,
+    draftEntryId: randomUUID(),
+    catalogDigest: catalogDigest(food),
+    journalPayload,
+    committable: !unresolved,
+    warning: unresolved ? 'The measure cannot be converted to grams.' : null,
+    consumed: {
+      calories: unresolved ? null : scaled(food.calories, conversion.servingQty),
+      protein_g: unresolved ? null : scaled(food.proteinG, conversion.servingQty),
+      quantity_g: conversion.quantityG,
+    },
+  };
+}
+
+function entryLink(id: string): { path: string } {
+  return { path: APP_ROUTE_BUILDERS.logEntry(id) };
+}
+
+function consumedFromRow(row: MemberJournalRow): { calories: number | null; protein_g: number | null } {
+  const payload = row.payload;
+  const grouped = payload.meal_group != null;
+  const qty = grouped ? 1 : typeof payload.quantity === 'number' ? payload.quantity : 1;
+  const calories = typeof payload.calories === 'number' ? payload.calories * qty : null;
+  const macros = payload.macros as { protein?: number } | undefined;
+  const protein = typeof macros?.protein === 'number' ? macros.protein * qty : null;
+  return { calories, protein_g: protein };
+}
+
+function toJournalEntry(row: MemberJournalRow): JournalEntry {
+  const timestamp = new Date(row.occurredAt);
+  return {
+    id: row.id,
+    type: 'intake',
+    timestamp,
+    block: 'midday',
+    payload: row.payload as JournalEntry['payload'],
+    created_at: timestamp,
+    updated_at: new Date(row.updatedAt),
+    quantityG: row.quantityG,
+  };
+}
+
+function presentEntry(row: MemberJournalRow) {
+  const consumed = consumedFromRow(row);
+  const day = row.payload.consumed_day as { date_local?: string; time_zone?: string } | undefined;
+  return {
+    id: row.id,
+    occurred_at: row.occurredAt,
+    version: row.updatedAt,
+    quantity_g: row.quantityG,
+    consumed,
+    consumed_day: day?.date_local ?? null,
+    time_zone: day?.time_zone ?? null,
+    link: entryLink(row.id),
+  };
+}
+
+function presentFood(food: MemberFood) {
+  return {
+    id: food.id,
+    name: food.name,
+    brand: food.brandName,
+    serving_grams: food.servingSizeG,
+    serving_unit: food.servingUnit,
+    measures: food.measures.map((measure) => ({
+      unit: measure.unit,
+      grams: measure.grams,
+      ...(measure.label ? { label: measure.label } : {}),
+    })),
+    nutrients_per_serving: {
+      calories: food.calories,
+      protein_g: food.proteinG,
+      carbs_g: food.carbsG,
+      fat_g: food.fatG,
+      fiber_g: food.fiberG,
+    },
+    source: food.sourceProvider,
+    source_type: food.sourceType,
+    confidence: food.confidence,
+    verified: food.verified,
+  };
+}
+
+async function ownedIntake(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  entryId: string,
+): Promise<MemberJournalRow> {
+  const row = await deps.getEntry(ctx.personId, entryId);
+  if (!row || row.type !== 'intake') throw notFound();
+  return row;
+}
+
+export function createMemberApi(deps: MemberApiDependencies) {
+  return {
+    async searchFoods(ctx: MemberContext, query: unknown, limit: unknown) {
+      requireScope(ctx, 'food.read');
+      await requireGrant(ctx, deps);
+      if (typeof query !== 'string' || !query.trim()) throw invalid('q is required.');
+      const q = query.trim();
+      if (q.length > 80) throw invalid('q is too long.');
+      const cap = limit == null ? SEARCH_CAP : finitePositive(limit, 'limit');
+      const bounded = Math.min(SEARCH_CAP, Math.floor(cap));
+      if (q.length < 2) return { results: [] };
+      const foods = await deps.searchFoods(q, ctx.personId, bounded);
+      return { results: foods.slice(0, bounded).map(presentFood) };
+    },
+
+    async getFoodLog(ctx: MemberContext, date: unknown) {
+      requireScope(ctx, 'journal.read');
+      await requireGrant(ctx, deps);
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw invalid('date must be YYYY-MM-DD.');
+      }
+      const rows = (await deps.listIntakeDay(ctx.personId, date)).filter((row) => {
+        if (row.type !== 'intake') return false;
+        const day = row.payload.consumed_day as { date_local?: string } | undefined;
+        return day?.date_local === date;
+      });
+      const entries = rows.map(presentEntry);
+      const known = entries.filter((entry) => entry.consumed.calories != null && entry.consumed.protein_g != null);
+      const incomplete = known.length !== entries.length;
+      const totals = calculateDailyTotals(rows.map(toJournalEntry));
+      return {
+        date,
+        entries,
+        totals: {
+          calories: incomplete ? null : totals.caloriesConsumed,
+          protein_g: incomplete ? null : totals.macrosConsumed.protein,
+          incomplete,
+        },
+      };
+    },
+
+    async previewFoodLog(
+      ctx: MemberContext,
+      input: { items?: unknown; occurred_at?: unknown; time_zone?: unknown },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      return savePreview(deps, ctx, 'commit_food_log', input, null);
+    },
+
+    async correctFoodLogEntry(
+      ctx: MemberContext,
+      input: {
+        entry_id?: unknown;
+        expected_version?: unknown;
+        food_id?: unknown;
+        quantity?: unknown;
+        unit?: unknown;
+        occurred_at?: unknown;
+        time_zone?: unknown;
+      },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      const entryId = cleanId(input.entry_id, 'entry_id');
+      const expected = requireVersion(input.expected_version);
+      const current = await ownedIntake(deps, ctx, entryId);
+      if (current.updatedAt !== expected) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      if (typeof input.occurred_at !== 'string' || typeof input.time_zone !== 'string') {
+        throw invalid('occurred_at and time_zone are required.');
+      }
+      return savePreview(
+        deps,
+        ctx,
+        'correct_food_log',
+        {
+          items: [{ food_id: input.food_id, quantity: input.quantity, unit: input.unit }],
+          occurred_at: input.occurred_at,
+          time_zone: input.time_zone,
+        },
+        { entryId, expectedVersion: expected },
+      );
+    },
+
+    async undoFoodLogEntry(
+      ctx: MemberContext,
+      input: { entry_id?: unknown; expected_version?: unknown },
+    ) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      const entryId = cleanId(input.entry_id, 'entry_id');
+      const expected = requireVersion(input.expected_version);
+      const current = await ownedIntake(deps, ctx, entryId);
+      if (current.updatedAt !== expected) {
+        throw new MemberApiError('stale', 'The entry changed.', 409);
+      }
+      const now = deps.now();
+      const preview = await persistPreview(deps, ctx, {
+        action: 'undo_food_log',
+        occurredAt: current.occurredAt,
+        timeZone: 'UTC',
+        dateLocal: current.occurredAt.slice(0, 10),
+        items: [],
+        entryId,
+        expectedVersion: expected,
+        committable: true,
+      }, now);
+      return publicPreview(preview, now);
+    },
+
+    async confirmPreview(ctx: MemberContext, previewId: unknown) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      const id = cleanId(previewId, 'preview_id');
+      const nowIso = deps.now().toISOString();
+      const preview = await deps.store.confirmPreview(id, ctx.personId, ctx.connectionId, nowIso);
+      if (!preview) throw notFound();
+      if (preview.expiresAt <= nowIso && preview.status !== 'confirmed' && preview.status !== 'consumed') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      if (preview.status === 'pending') {
+        throw new MemberApiError('expired', 'Preview expired.', 409);
+      }
+      return { preview_id: preview.id, status: preview.status };
+    },
+
+    async commitFoodLog(ctx: MemberContext, input: { preview_id?: unknown; idempotency_key?: unknown }) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      const previewId = cleanId(input.preview_id, 'preview_id');
+      const idempotencyKey = cleanIdempotencyKey(input.idempotency_key);
+      const lock = `${ctx.personId}:${ctx.connectionId}:${idempotencyKey}`;
+      return deps.store.withLock(lock, async () => {
+        await requireGrant(ctx, deps);
+        const preview = await deps.store.getPreview(previewId);
+        if (!preview || preview.personId !== ctx.personId || preview.connectionId !== ctx.connectionId) {
+          throw notFound();
+        }
+        const hash = requestHash({ previewId: preview.id, digest: preview.payloadDigest, action: preview.action });
+        const existing = await deps.store.getReceipt(ctx.personId, ctx.connectionId, COMMIT_OPERATION, idempotencyKey);
+        if (existing) {
+          if (existing.requestHash !== hash) {
+            throw new MemberApiError('conflict', 'Idempotency key was used for a different request.', 409);
+          }
+          return existing.receipt;
+        }
+        const nowIso = deps.now().toISOString();
+        if (preview.status === 'consumed') {
+          throw new MemberApiError('conflict', 'Preview was already committed.', 409);
+        }
+        if (preview.status !== 'confirmed') {
+          throw new MemberApiError('unconfirmed', 'Preview is not confirmed.', 409);
+        }
+        if (preview.expiresAt <= nowIso) {
+          throw new MemberApiError('expired', 'Preview expired.', 409);
+        }
+        const receipt = await executePreview(deps, ctx, preview);
+        await deps.store.saveReceipt(ctx.personId, ctx.connectionId, COMMIT_OPERATION, idempotencyKey, {
+          requestHash: hash,
+          receipt,
+        });
+        await deps.store.consumePreview(preview.id);
+        return receipt;
+      });
+    },
+  };
+}
+
+function requireVersion(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw invalid('expected_version is required.');
+  return value;
+}
+
+function cleanIdempotencyKey(value: unknown): string {
+  if (typeof value !== 'string') throw invalid('idempotency_key is required.');
+  const key = value.trim();
+  if (key.length < 8 || key.length > 200 || /[\u0000-\u001f]/.test(key)) {
+    throw invalid('idempotency_key is not valid.');
+  }
+  return key;
+}
+
+async function savePreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  action: StoredPreview['action'],
+  input: { items?: unknown; occurred_at?: unknown; time_zone?: unknown },
+  target: { entryId: string; expectedVersion: string } | null,
+) {
+  if (!Array.isArray(input.items) || input.items.length === 0) throw invalid('At least one item is required.');
+  if (input.items.length > ITEM_CAP) throw invalid(`A preview can contain at most ${ITEM_CAP} items.`);
+  if (typeof input.occurred_at !== 'string' || typeof input.time_zone !== 'string') {
+    throw invalid('occurred_at and time_zone are required.');
+  }
+  let occurrence;
+  try {
+    occurrence = resolveOccurredInstant(input.occurred_at, input.time_zone);
+  } catch (error) {
+    throw invalid(error instanceof Error ? error.message : 'occurred_at is not valid.');
+  }
+  const items: NormalizedItem[] = [];
+  for (const raw of input.items) {
+    if (!raw || typeof raw !== 'object') throw invalid('Each item must be an object.');
+    items.push(await normalizeItem(deps, ctx.personId, raw as { food_id?: unknown; quantity?: unknown; unit?: unknown }));
+  }
+  const now = deps.now();
+  const preview = await persistPreview(deps, ctx, {
+    action,
+    occurredAt: occurrence.instant.toISOString(),
+    timeZone: occurrence.timeZone,
+    dateLocal: occurrence.dateLocal,
+    items,
+    entryId: target?.entryId ?? null,
+    expectedVersion: target?.expectedVersion ?? null,
+    committable: items.every((item) => item.committable),
+  }, now);
+  return publicPreview(preview, now);
+}
+
+async function persistPreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  body: {
+    action: StoredPreview['action'];
+    occurredAt: string;
+    timeZone: string;
+    dateLocal: string;
+    items: NormalizedItem[];
+    entryId: string | null;
+    expectedVersion: string | null;
+    committable: boolean;
+  },
+  now: Date,
+): Promise<StoredPreview> {
+  const payload = {
+    occurredAt: body.occurredAt,
+    timeZone: body.timeZone,
+    dateLocal: body.dateLocal,
+    items: body.items,
+    entryId: body.entryId,
+    expectedVersion: body.expectedVersion,
+    committable: body.committable,
+  };
+  const preview: StoredPreview = {
+    id: randomUUID(),
+    personId: ctx.personId,
+    connectionId: ctx.connectionId,
+    action: body.action,
+    payloadDigest: requestHash(payload),
+    payload,
+    status: 'pending',
+    expiresAt: new Date(now.getTime() + PREVIEW_MS).toISOString(),
+    confirmedAt: null,
+  };
+  await deps.store.savePreview(preview);
+  return preview;
+}
+
+function publicPreview(preview: StoredPreview, now: Date) {
+  const payload = preview.payload as {
+    dateLocal: string;
+    items: NormalizedItem[];
+    committable: boolean;
+    entryId: string | null;
+  };
+  return {
+    preview_id: preview.id,
+    action: preview.action,
+    status: preview.status,
+    expires_at: preview.expiresAt,
+    date_local: payload.dateLocal,
+    committable: payload.committable,
+    entry_id: payload.entryId,
+    items: payload.items.map((item) => ({
+      food_id: item.foodId,
+      quantity: item.quantity,
+      unit: item.unit,
+      consumed: item.consumed,
+      warning: item.warning,
+    })),
+    confirmation: {
+      method: 'first_party_post',
+      path: '/api/member/v1/food-log/confirm',
+      preview_id: preview.id,
+    },
+    server_now: now.toISOString(),
+  };
+}
+
+async function executePreview(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  preview: StoredPreview,
+): Promise<Record<string, unknown>> {
+  const payload = preview.payload as {
+    occurredAt: string;
+    timeZone: string;
+    items: NormalizedItem[];
+    entryId: string | null;
+    expectedVersion: string | null;
+    committable: boolean;
+  };
+  if (!payload.committable) throw invalid('Preview has an unresolved measure.');
+  if (preview.action === 'undo_food_log') {
+    const entryId = payload.entryId;
+    if (!entryId || !payload.expectedVersion) throw invalid('Undo preview is incomplete.');
+    const current = await ownedIntake(deps, ctx, entryId);
+    if (current.updatedAt !== payload.expectedVersion) {
+      throw new MemberApiError('stale', 'The entry changed.', 409);
+    }
+    await deps.deleteEntry(ctx.personId, entryId);
+    const after = await deps.getEntry(ctx.personId, entryId);
+    if (after) throw new MemberApiError('unavailable', 'Undo did not remove the entry.', 500);
+    return { status: 'removed', entry_id: entryId, link: entryLink(entryId) };
+  }
+
+  for (const item of payload.items) {
+    const food = await deps.getFood(item.foodId, ctx.personId);
+    if (!food || catalogDigest(food) !== item.catalogDigest) {
+      throw new MemberApiError('stale', 'The food changed since the preview.', 409);
+    }
+  }
+
+  if (preview.action === 'correct_food_log') {
+    const entryId = payload.entryId;
+    const item = payload.items[0];
+    if (!entryId || !payload.expectedVersion || !item) throw invalid('Correction preview is incomplete.');
+    const current = await ownedIntake(deps, ctx, entryId);
+    if (current.updatedAt !== payload.expectedVersion) {
+      throw new MemberApiError('stale', 'The entry changed.', 409);
+    }
+    const updated = await deps.updateEntry(ctx.personId, entryId, {
+      occurredAt: new Date(payload.occurredAt),
+      payload: item.journalPayload,
+      quantityG: item.unit === 'g' ? item.quantity : undefined,
+      requestTimeZone: payload.timeZone,
+    });
+    if (!updated) throw notFound();
+    return { status: 'corrected', entry: presentEntry(updated) };
+  }
+
+  const committed = await deps.commitDraft(ctx.personId, {
+    sessionId: preview.id,
+    occurredAt: payload.occurredAt,
+    requestTimeZone: payload.timeZone,
+    entries: payload.items.map((item) => ({
+      draftEntryId: item.draftEntryId,
+      payload: item.journalPayload,
+    })),
+  });
+  return {
+    status: committed.alreadyCommitted ? 'already_committed' : 'committed',
+    already_committed: committed.alreadyCommitted,
+    entries: committed.entries.filter((row) => row.type === 'intake').map(presentEntry),
+  };
+}

@@ -1012,6 +1012,44 @@ async function retrieveFuzzyFoodRows(
   };
 }
 
+const MEMBER_PERSON_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Shared catalog rows (no owner, not OFF, not another member's custom or
+ * provisional food) plus rows owned by this person. Applied before ranking.
+ */
+export function memberFoodVisibilityFilter(personId: string): string {
+  if (!MEMBER_PERSON_ID.test(personId)) {
+    throw new Error('Member food visibility requires a person UUID.');
+  }
+  return `and(person_id.is.null,source_provider.neq.off,source_type.neq.user,source_type.neq.provisional),person_id.eq.${personId}`;
+}
+
+export function isFoodRowVisibleToMember(
+  row: {
+    person_id: string | null;
+    source_provider: string | null;
+    source_type: string;
+    is_deleted?: boolean;
+  },
+  personId: string,
+): boolean {
+  if (row.is_deleted) return false;
+  if (row.person_id) return row.person_id === personId;
+  if (row.source_provider === 'off') return false;
+  if (row.source_type === 'user' || row.source_type === 'provisional') return false;
+  return true;
+}
+
+function scopeMemberFoodQuery<Q extends { or: (filter: string) => Q }>(
+  query: Q,
+  personId: string | undefined,
+): Q {
+  if (!personId) return query;
+  return query.or(memberFoodVisibilityFilter(personId));
+}
+
 /**
  * Search options with pagination support
  */
@@ -1023,6 +1061,12 @@ interface SearchFoodsOptions {
   debug?: boolean;          // Include debug info in response
   sessionId?: string | null; // Client session ID for search event logging
   pageContext?: string | null; // Page context for search event logging
+  /**
+   * Member API boundary. When set, food_objects reads are constrained to the
+   * shared catalog or this person's rows before ranking and dedupe. OFF
+   * fallback and search-demand logging are skipped. Omit for existing callers.
+   */
+  memberOwnerId?: string;
   /**
    * Phase A — UI consumer hint. Echoed back in debug.consumer and in the
    * structured server log line. Lets us correlate browser-vs-API drift
@@ -1045,7 +1089,11 @@ export async function searchFoods(
     sessionId = null,
     pageContext = null,
     consumer = 'unknown',
+    memberOwnerId,
   } = options;
+  if (memberOwnerId && !MEMBER_PERSON_ID.test(memberOwnerId)) {
+    throw new Error('Member food visibility requires a person UUID.');
+  }
 
   const instr = new SearchInstrumentation();
   instr.consumer = { consumer, pageContext, sessionId };
@@ -1103,7 +1151,7 @@ export async function searchFoods(
   const { filter: brandGatedFilter, requiresBrandHit, brandGroupVariants } = buildBrandGatedFallbackFilter(tokenGroups);
   
   // Debug logger (use forced when debug=true in request)
-  const debugLog = debug ? logSearchDebugForced : logSearchDebug;
+  const debugLog = debug && !memberOwnerId ? logSearchDebugForced : logSearchDebug;
   
   debugLog('Step 1: Normalization', { 
     rawQuery: originalRaw, 
@@ -1142,16 +1190,20 @@ export async function searchFoods(
     'phaseA_food_objects',
     'food_objects',
     digestFilter(phaseAFilter),
-    () =>
-      supabaseAdmin
-        .from('food_objects')
-        .select('*')
-        .eq('is_deleted', false)
-        .or(phaseAFilter)
-        .limit(limit * 10) as unknown as Promise<{
-        data: FoodObjectRow[] | null;
-        error: { message?: string; code?: string } | null;
-      }>
+      () => {
+        const scoped = scopeMemberFoodQuery(
+          supabaseAdmin
+            .from('food_objects')
+            .select('*')
+            .eq('is_deleted', false)
+            .or(phaseAFilter),
+          memberOwnerId,
+        );
+        return scoped.limit(limit * 10) as unknown as Promise<{
+          data: FoodObjectRow[] | null;
+          error: { message?: string; code?: string } | null;
+        }>;
+      }
   );
   if (phaseAOutcome.error) {
     console.error('[searchFoods] Phase A error:', phaseAOutcome.error.message);
@@ -1186,16 +1238,20 @@ export async function searchFoods(
       'phaseB_brand_gated_or',
       'food_objects',
       digestFilter(phaseBFilter),
-      () =>
-        supabaseAdmin
-          .from('food_objects')
-          .select('*')
-          .eq('is_deleted', false)
-          .or(phaseBFilter!)
-          .limit(limit * 6) as unknown as Promise<{
+      () => {
+        const scoped = scopeMemberFoodQuery(
+          supabaseAdmin
+            .from('food_objects')
+            .select('*')
+            .eq('is_deleted', false)
+            .or(phaseBFilter!),
+          memberOwnerId,
+        );
+        return scoped.limit(limit * 6) as unknown as Promise<{
           data: FoodObjectRow[] | null;
           error: { message?: string; code?: string } | null;
-        }>
+        }>;
+      }
     );
     const orError = phaseBOutcome.error;
     const orResults = phaseBOutcome.data;
@@ -1237,16 +1293,20 @@ export async function searchFoods(
         'phaseC_prefix_fallback',
         'food_objects',
         digestFilter(phaseBFilter),
-        () =>
+        () => {
+        const scoped = scopeMemberFoodQuery(
           supabaseAdmin
             .from('food_objects')
             .select('*')
             .eq('is_deleted', false)
-            .or(phaseBFilter!)
-            .limit(limit * 2) as unknown as Promise<{
-            data: FoodObjectRow[] | null;
-            error: { message?: string; code?: string } | null;
-          }>
+            .or(phaseBFilter!),
+          memberOwnerId,
+        );
+        return scoped.limit(limit * 2) as unknown as Promise<{
+          data: FoodObjectRow[] | null;
+          error: { message?: string; code?: string } | null;
+        }>;
+      }
       );
       foodRows = (phaseCOutcome.data || []) as FoodObjectRow[];
       phaseBCount = foodRows.length;
@@ -1281,7 +1341,11 @@ export async function searchFoods(
     };
     if (fuzzy.rows.length > 0) {
       const existingIds = new Set(foodRows.map((row) => row.id));
-      const additional = fuzzy.rows.filter((row) => !existingIds.has(row.id));
+      const additional = fuzzy.rows.filter(
+        (row) =>
+          !existingIds.has(row.id) &&
+          (!memberOwnerId || isFoodRowVisibleToMember(row, memberOwnerId)),
+      );
       if (foodRows.length === 0) searchMode = 'fuzzy_fallback';
       foodRows = [...foodRows, ...additional];
     }
@@ -1298,6 +1362,12 @@ export async function searchFoods(
     sampleNames: foodRows.slice(0, 5).map(r => r.canonical_name),
   });
   
+  // Drop anything the SQL predicate or fuzzy RPC still surfaced before
+  // dedupe and ranking. Unscoped search keeps its existing row set.
+  if (memberOwnerId) {
+    foodRows = foodRows.filter((row) => isFoodRowVisibleToMember(row, memberOwnerId));
+  }
+
   // === STEP 3: Deduplicate ===
   const dedupeStart = Date.now();
   const { deduped, removedCount } = deduplicateRows(foodRows);
@@ -1794,6 +1864,7 @@ export async function searchFoods(
   const shouldPreferUsableFallbackOverThinCurated =
     !requestedSection && thinCuratedPromotionCandidates.length > 0;
   const showFallback =
+    !memberOwnerId &&
     !requestedSection &&
     (
       curatedCountForGate === 0 ||
@@ -1942,7 +2013,7 @@ export async function searchFoods(
   }
 
   // Show More on 'promoted_off' section
-  if (requestedSection === 'promoted_off') {
+  if (requestedSection === 'promoted_off' && !memberOwnerId) {
     const promotedResults = await searchPromotedOffFoods(tokenGroups, normalized, originalRaw, sectionLimit + sectionOffset, instr);
     promotedResults.sort(compareFallbackRanking);
     const paginated = promotedResults.slice(sectionOffset, sectionOffset + sectionLimit);
@@ -1962,7 +2033,7 @@ export async function searchFoods(
   }
 
   // Show More on 'off' section, return paginated OFF results
-  if (requestedSection === 'off') {
+  if (requestedSection === 'off' && !memberOwnerId) {
     const offResults = await searchOffFallback(tokenGroups, normalized, originalRaw, sectionLimit + sectionOffset, instr);
     offResults.sort(compareFallbackRanking);
     const paginated = offResults.slice(sectionOffset, sectionOffset + sectionLimit);
@@ -2074,7 +2145,7 @@ export async function searchFoods(
   };
   
   // === STEP 8: Phase 5 — Fire-and-forget search event logging ===
-  if (!requestedSection) {
+  if (!requestedSection && !memberOwnerId) {
     const offSection          = sections.find((s) => s.key === 'off');
     const promotedOffSection  = sections.find((s) => s.key === 'promoted_off');
     const offShown            = offSection?.shown ?? 0;
@@ -2121,7 +2192,7 @@ export async function searchFoods(
   }
 
   // Add debug info
-  if (debug) {
+  if (debug && !memberOwnerId) {
     // Sort debug breakdowns by score to show top 10
     debugBreakdowns.sort((a, b) => b.score - a.score);
     
@@ -2670,6 +2741,29 @@ export async function getFoodById(foodId: string): Promise<FoodObject | null> {
   }
 
   return rowToFoodObject(data as FoodObjectRow);
+}
+
+/**
+ * Read one food only when it is shared catalog or owned by this person.
+ * The owner predicate is part of the query, so another member's row is absent.
+ */
+export async function getFoodVisibleToMember(
+  foodId: string,
+  personId: string,
+): Promise<FoodObject | null> {
+  if (!foodId || !MEMBER_PERSON_ID.test(personId)) return null;
+  const { data, error } = await supabaseAdmin
+    .from('food_objects')
+    .select('*')
+    .eq('id', foodId)
+    .eq('is_deleted', false)
+    .or(memberFoodVisibilityFilter(personId))
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const row = data as FoodObjectRow;
+  if (!isFoodRowVisibleToMember(row, personId)) return null;
+  return rowToFoodObject(row);
 }
 
 // ============================================================================
