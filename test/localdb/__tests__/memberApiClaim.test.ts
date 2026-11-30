@@ -13,6 +13,7 @@ jest.setTimeout(180_000);
 const MIGRATIONS = [
   path.join(process.cwd(), 'supabase/migrations/20261129235900_member_api_v1_confirmation_idempotency.sql'),
   path.join(process.cwd(), 'supabase/migrations/20261130013000_member_api_v1_claim_and_rate.sql'),
+  path.join(process.cwd(), 'supabase/migrations/20261130020000_member_personal_food_provenance.sql'),
   path.join(process.cwd(), 'supabase/migrations/20261130021000_member_api_v1_grants.sql'),
 ];
 
@@ -33,7 +34,11 @@ describe('member API durable claim on an isolated database', () => {
   beforeAll(async () => {
     cluster = await startLocalCluster({
       onReady: async (client) => {
-        for (const file of MIGRATIONS) await applySqlFile(client, file);
+        await applySqlFile(client, MIGRATIONS[0]);
+        await applySqlFile(client, MIGRATIONS[1]);
+        await client.query('create table public.food_objects (id uuid primary key)');
+        await applySqlFile(client, MIGRATIONS[2]);
+        await applySqlFile(client, MIGRATIONS[3]);
       },
     });
   });
@@ -112,5 +117,32 @@ describe('member API durable claim on an isolated database', () => {
     expect(denied.rows[0].decision.retry_after_seconds).toBeGreaterThan(0);
     await left.end();
     await right.end();
+  });
+
+  it('stores an A2 preview action and a personal-food provenance column', async () => {
+    const client = await cluster.connect();
+    await client.query(
+      `insert into public.member_api_v1_previews
+        (id, person_id, connection_id, action, payload_digest, payload, status, expires_at)
+       values ($1,$2,'web','create_personal_food','digest','{}'::jsonb,'pending',$3)`,
+      ['33333333-3333-4333-8333-333333333333', PERSON, '2026-06-02T16:00:00Z'],
+    );
+    await client.query(
+      `insert into public.food_objects (id, member_nutrition_provenance)
+       values ($1, $2::jsonb)`,
+      ['44444444-4444-4444-8444-444444444444', JSON.stringify({
+        origin: 'llm',
+        evidence_class: 'estimated',
+        verification: 'unverified',
+        verified: false,
+      })],
+    );
+    const stored = await client.query(
+      `select member_nutrition_provenance->>'verification' as verification
+       from public.food_objects where id = $1`,
+      ['44444444-4444-4444-8444-444444444444'],
+    );
+    expect(stored.rows[0].verification).toBe('unverified');
+    await client.end();
   });
 });

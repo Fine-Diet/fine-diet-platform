@@ -3637,3 +3637,72 @@ export async function createCustomFood(
 
   return food;
 }
+
+/**
+ * Member API personal food. Never favorites, never verifies, and never
+ * promotes the row into the shared catalog. A repeated id for the same person
+ * returns the existing row so a recovered commit does not create a second food.
+ */
+export async function createMemberPersonalFood(
+  personId: string,
+  input: {
+    id: string;
+    name: string;
+    servingG: number;
+    calories: number | null;
+    proteinG: number | null;
+    carbsG: number | null;
+    fatG: number | null;
+    fiberG: number | null;
+    nutrientProvenance: 'user' | 'label' | 'estimated';
+    provenance: Record<string, unknown>;
+  },
+): Promise<{ id: string; name: string }> {
+  const row = {
+    id: input.id,
+    canonical_name: input.name,
+    brand_name: null,
+    aliases: [input.name.toLowerCase()],
+    source_type: 'user',
+    source_provider: 'fine_diet',
+    source_id: null,
+    upc: null,
+    serving_size_g: input.servingG,
+    serving_unit: 'g',
+    serving_description: `1 serving (${input.servingG}g)`,
+    household_serving_text: null,
+    calories: input.calories,
+    protein_g: input.proteinG,
+    carbs_g: input.carbsG,
+    fat_g: input.fatG,
+    fiber_g: input.fiberG,
+    sugar_g: null,
+    sodium_mg: null,
+    nutrients_extended: {},
+    nutrient_provenance: input.nutrientProvenance,
+    nutrient_confidence: 'low',
+    person_id: personId,
+    is_verified: false,
+    is_deleted: false,
+    image_url: null,
+    category: null,
+    tags: [],
+    member_nutrition_provenance: input.provenance,
+  };
+  const inserted = await supabaseAdmin.from('food_objects').insert(row).select('id, canonical_name, person_id').single();
+  if (inserted.error && inserted.error.code === '23505') {
+    const existing = await supabaseAdmin
+      .from('food_objects')
+      .select('id, canonical_name')
+      .eq('id', input.id)
+      .eq('person_id', personId)
+      .maybeSingle();
+    if (existing.data) {
+      return { id: String(existing.data.id), name: String(existing.data.canonical_name) };
+    }
+  }
+  if (inserted.error || !inserted.data) {
+    throw new Error('Failed to create personal food.');
+  }
+  return { id: String(inserted.data.id), name: String(inserted.data.canonical_name) };
+}

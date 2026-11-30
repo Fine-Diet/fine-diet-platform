@@ -2,10 +2,19 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { resolveJournalGrant, resolvePersonIdForAuthUser } from '@/lib/access/effectiveAccess';
 import {
+  createMemberPersonalFood,
   getFoodVisibleToMember,
   searchFoods,
   type FoodObject,
 } from '@/lib/food/foodServerService';
+import {
+  applyGroupedMealInstanceEditForPerson,
+} from '@/lib/meals/loggedMealGroupInstanceEditService';
+import { logMealDocumentForPerson } from '@/lib/meals/groupedMealLoggingService';
+import {
+  createMealDocumentForPerson,
+  getMealDocumentForPerson,
+} from '@/lib/meals/mealDocumentServerService';
 import {
   commitLogNutritionDraft,
   type LogNutritionDraftCommitResult,
@@ -201,7 +210,7 @@ export async function memberContextFromAuthUser(authUserId: string): Promise<Mem
     authUserId,
     personId: person.personId,
     connectionId: WEB_CONNECTION,
-    scopes: ['food.read', 'journal.read', 'journal.write'],
+    scopes: ['food.read', 'food.write', 'journal.read', 'journal.write'],
     grantSource,
   };
 }
@@ -266,6 +275,28 @@ export function memberApiForRequest() {
       return entry ? toRow(entry) : null;
     },
     deleteEntry: async (personId, entryId, expectedUpdatedAt) => deleteEntry(personId, entryId, expectedUpdatedAt),
+    createPersonalFood: (personId, input) => createMemberPersonalFood(personId, input),
+    createMealDocument: async (personId, document) => {
+      const saved = await createMealDocumentForPerson(personId, document, { id: document.id ?? undefined });
+      return { id: saved.id ?? '', title: saved.title, servings: saved.recipe_yield_servings };
+    },
+    getMealDocument: async (personId, mealId) => {
+      const meal = await getMealDocumentForPerson(personId, mealId);
+      if (!meal || !meal.id) return null;
+      return { id: meal.id, title: meal.title, servings: meal.recipe_yield_servings };
+    },
+    logMealDocument: async (personId, mealId, input) => {
+      const entry = await logMealDocumentForPerson(personId, mealId, {
+        occurred_at: input.occurredAt,
+        consumed_servings: input.consumedServings,
+      }, input.timeZone, { id: input.entryId });
+      return toRow(entry);
+    },
+    editGroupedInstance: async (personId, entryId, patch, expectedUpdatedAt) => {
+      const edited = await applyGroupedMealInstanceEditForPerson(personId, entryId, patch, expectedUpdatedAt);
+      if (edited.status !== 'ok') return edited;
+      return { status: 'ok', entry: toRow(edited.entry) };
+    },
     takeRate: (personId, bucket, nowMs) => store.takeRate(personId, bucket, nowMs),
     store,
   });
