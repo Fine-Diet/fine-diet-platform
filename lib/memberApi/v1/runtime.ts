@@ -30,6 +30,7 @@ import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import {
   type ClaimCommitInput,
   type CommitClaim,
+  type ConfirmationStore,
   type StoredPreview,
 } from './confirmationStore';
 import type { RateBucket, RateDecision } from './rateLimit';

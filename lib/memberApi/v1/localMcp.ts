@@ -33,7 +33,7 @@ const TOOL_SCHEMAS = {
 } as const;
 
 function toolResult(run: () => Promise<unknown>) {
-  return async (args: Record<string, unknown>) => {
+  return async () => {
     try {
       const result = await run();
       return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
@@ -175,5 +175,3 @@ export async function connectLocalMemberMcp(url: string): Promise<Client> {
   await client.connect(transport);
   return client;
 }
-
-export type { ServerResponse };

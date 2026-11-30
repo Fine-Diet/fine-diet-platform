@@ -61,6 +61,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (result.status === 'not_grouped') {
         return res.status(400).json({ error: 'Journal entry is not a grouped meal.' });
       }
+      if (result.status === 'stale') {
+        return res.status(409).json({ error: 'The entry changed.' });
+      }
 
       return res.status(200).json({
         entry: result.entry,
