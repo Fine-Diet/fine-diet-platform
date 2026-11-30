@@ -18,6 +18,10 @@ import * as resourceServerMod from '../../lib/memberApi/oauth/resourceServer.ts'
 
 function unwrap<T extends object>(mod: T): T {
   const record = mod as T & { default?: T };
+  if (record.default && typeof record.default === 'object') {
+    const keys = Object.keys(record.default);
+    if (keys.some((key) => key !== 'default' && key !== 'module.exports')) return record.default;
+  }
   if (record.default && typeof record.default === 'object' && Object.keys(mod).every((key) => key === 'default')) {
     return record.default;
   }

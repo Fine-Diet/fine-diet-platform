@@ -1,3 +1,7 @@
+process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:9';
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'local-test';
+process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'local-test';
+
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import searchHandler from '@/pages/api/member/v1/foods/search';
@@ -7,6 +11,7 @@ import attachMealHandler from '@/pages/api/member/v1/plans/meals/attach';
 import pantryHandler from '@/pages/api/member/v1/pantry';
 import acquireHandler from '@/pages/api/member/v1/groceries/acquire';
 import mcpHandler from '@/pages/api/mcp';
+import { memberMcpTransportMode } from '../gatedMcpTransport';
 import { mcpExternalExposureAllowed } from '../oauthContainment';
 
 function response() {
@@ -47,14 +52,32 @@ describe('member API routes stay gated', () => {
 
   it('does not expose MCP even with a bearer token', () => {
     expect(mcpExternalExposureAllowed()).toBe(false);
+    process.env.MEMBER_OAUTH_ENABLED = 'true';
+    process.env.MEMBER_MCP_GATED_TRANSPORT = 'true';
+    expect(memberMcpTransportMode()).toBe('gated');
     const res = response();
     mcpHandler(
       { method: 'POST', headers: { authorization: 'Bearer supabase-user-token' } } as unknown as NextApiRequest,
       res as unknown as NextApiResponse,
     );
+    delete process.env.MEMBER_OAUTH_ENABLED;
+    delete process.env.MEMBER_MCP_GATED_TRANSPORT;
     expect(res.statusCode).toBe(401);
     expect(res.body).toEqual({ error: 'member_mcp_unavailable' });
     expect(res.headers['WWW-Authenticate']).toContain('invalid_token');
+    expect(res.headers['WWW-Authenticate']).not.toContain('resource_metadata');
+  });
+
+  it('refuses a bearer on a first-party plan read', async () => {
+    process.env.MEMBER_API_V1_READS_ENABLED = 'true';
+    const res = response();
+    await planDayHandler(
+      { method: 'GET', query: {}, headers: { authorization: 'Bearer opaque-token' } } as unknown as NextApiRequest,
+      res as unknown as NextApiResponse,
+    );
+    delete process.env.MEMBER_API_V1_READS_ENABLED;
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ error: 'not_authorized', message: 'Not authorized.' });
   });
 
   it('rejects a confirmation that has the session shape but no review token', async () => {

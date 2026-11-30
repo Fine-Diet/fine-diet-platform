@@ -107,4 +107,32 @@ describe('grocery to pantry transfer', () => {
     expect(recovered.quantityAdded).toBe(1);
     expect(grounded.pantry.get(`${FOOD}::cup`)?.quantity).toBe(1);
   });
+
+  it('keeps both concurrent additions when they share one pantry row', async () => {
+    const second = '33333333-3333-4333-8333-333333333333';
+    const store = memoryPort([
+      { id: ITEM, name: 'Oats', foodObjectId: FOOD, quantity: 2, unit: 'cup', status: 'pending' },
+      { id: second, name: 'Oats', foodObjectId: FOOD, quantity: 3, unit: 'cup', status: 'pending' },
+    ]);
+    const tails = new Map<string, Promise<unknown>>();
+    store.port.exclusive = (personId, key, task) => {
+      const id = `${personId}\n${key}`;
+      const previous = tails.get(id) ?? Promise.resolve();
+      const run = previous.catch(() => undefined).then(task);
+      tails.set(id, run.then(() => undefined, () => undefined));
+      return run;
+    };
+    const save = store.port.savePantry;
+    store.port.savePantry = async (personId, item) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await save(personId, item);
+    };
+    const [first, other] = await Promise.all([
+      commitGroceryPantryTransfer(store.port, PERSON, ITEM),
+      commitGroceryPantryTransfer(store.port, PERSON, second),
+    ]);
+    expect(first.quantityAdded + other.quantityAdded).toBe(5);
+    expect(store.pantry.get(`${FOOD}::cup`)?.quantity).toBe(5);
+    expect(store.transfers.size).toBe(2);
+  });
 });

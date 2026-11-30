@@ -44,6 +44,24 @@ export interface GroceryTransferPort {
   savePantry(personId: string, item: PantryOnHandItem): Promise<void>;
   deletePantry(personId: string, key: string): Promise<void>;
   markBought(personId: string, itemId: string): Promise<void>;
+  /** Serializes acquisitions that land on one pantry row. */
+  exclusive?(personId: string, key: string, task: () => Promise<GroceryAcquisitionResult>): Promise<GroceryAcquisitionResult>;
+  /**
+   * One database transaction. When this is present it is the only writer:
+   * the ledger insert, pantry addition, and bought status commit or roll back together.
+   */
+  acquireAtomic?(input: {
+    personId: string;
+    itemId: string;
+    key: string;
+    unit: string;
+    name: string;
+  }): Promise<{
+    outcome: 'acquired' | 'duplicate';
+    quantity: number | null;
+    status: GroceryItemStatus;
+    name: string;
+  }>;
 }
 
 export interface GroceryTransferDecision {
@@ -171,38 +189,72 @@ export async function inspectGroceryPantryTransfer(
   return present(item, decision, item.status);
 }
 
-export async function commitGroceryPantryTransfer(
+async function commitGroceryPantryTransferBody(
   port: GroceryTransferPort,
   personId: string,
   itemId: string,
-  identity: UnitIdentity = literalUnitIdentity,
+  identity: UnitIdentity,
 ): Promise<GroceryAcquisitionResult> {
   const { item, decision } = await loadDecision(port, personId, itemId, identity);
   if (decision.alreadyTransferred || !decision.key || !decision.foodObjectId || decision.nextQuantity == null || !decision.unit) {
     return present(item, decision, item.status);
   }
-  const previous = await port.loadPantry(personId, decision.key);
+  if (port.acquireAtomic) {
+    const atomic = await port.acquireAtomic({
+      personId,
+      itemId,
+      key: decision.key,
+      unit: decision.unit,
+      name: decision.name,
+    });
+    const quantityAdded = atomic.outcome === 'acquired' ? decision.quantityAdded : 0;
+    return {
+      groceryItemId: item.id,
+      name: atomic.name,
+      alreadyTransferred: atomic.outcome === 'duplicate',
+      quantityAdded,
+      groceryStatus: atomic.status,
+      pantry: {
+        key: decision.key,
+        foodObjectId: decision.foodObjectId,
+        name: atomic.name,
+        quantity: atomic.quantity,
+        unit: decision.unit,
+      },
+    };
+  }
+  const lockedPantry = await port.loadPantry(personId, decision.key);
+  const locked = decideGroceryPantryTransfer(
+    { item, pantry: lockedPantry, alreadyTransferred: false },
+    identity,
+  );
+  if (!locked.key || !locked.foodObjectId || locked.nextQuantity == null || !locked.unit) {
+    return present(item, locked, item.status);
+  }
+  const previous = lockedPantry;
   const inserted = await port.insertTransfer({
     personId,
     itemId,
-    key: decision.key,
-    quantityAdded: decision.quantityAdded,
-    unit: decision.unit,
+    key: locked.key,
+    quantityAdded: locked.quantityAdded,
+    unit: locked.unit,
   });
   if (inserted === 'duplicate') {
-    const current = await port.loadPantry(personId, decision.key);
+    const current = await port.loadPantry(personId, locked.key);
     const raced = decideGroceryPantryTransfer(
       { item, pantry: current, alreadyTransferred: true },
       identity,
     );
     return present(item, raced, item.status);
   }
+  const current = await port.loadPantry(personId, locked.key);
+  const nextQuantity = Math.round(((current?.quantity ?? 0) + locked.quantityAdded) * 1000) / 1000;
   const next: PantryOnHandItem = {
-    key: decision.key,
-    food_object_id: decision.foodObjectId,
-    name: decision.name,
-    quantity: decision.nextQuantity,
-    unit: decision.unit,
+    key: locked.key,
+    food_object_id: locked.foodObjectId,
+    name: locked.name,
+    quantity: nextQuantity,
+    unit: locked.unit,
     updated_at: new Date().toISOString(),
   };
   try {
@@ -212,11 +264,26 @@ export async function commitGroceryPantryTransfer(
     try {
       await port.deleteTransfer(personId, itemId);
       if (previous) await port.savePantry(personId, previous);
-      else await port.deletePantry(personId, decision.key);
+      else await port.deletePantry(personId, locked.key);
     } catch {
       throw new MemberApiError('unavailable', 'Grocery acquisition could not be reversed.', 500);
     }
     throw error;
   }
-  return present(item, decision, 'bought');
+  return present(item, { ...locked, nextQuantity }, 'bought');
+}
+
+export async function commitGroceryPantryTransfer(
+  port: GroceryTransferPort,
+  personId: string,
+  itemId: string,
+  identity: UnitIdentity = literalUnitIdentity,
+): Promise<GroceryAcquisitionResult> {
+  const item = await port.loadItem(personId, itemId);
+  if (!item) throw notFound();
+  const unit = identity.normalize(item.unit);
+  const key = item.foodObjectId && unit ? identity.key(item.foodObjectId, unit) : `unresolved:${itemId}`;
+  const run = () => commitGroceryPantryTransferBody(port, personId, itemId, identity);
+  if (port.exclusive) return port.exclusive(personId, key, run);
+  return run();
 }

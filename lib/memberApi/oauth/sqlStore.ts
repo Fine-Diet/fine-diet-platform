@@ -30,41 +30,41 @@ function toParams(record: OauthRecord): unknown[] {
   ];
 }
 
-const UPSERT = `
-insert into public.member_oauth_records
-  (kind, hashed_id, payload, grant_id, uid, user_code, sealed_id, expires_at)
-values ($1, $2, $3::jsonb, $4, $5, $6, $7, $8)
-on conflict (kind, hashed_id) do update set
-  payload = excluded.payload,
-  grant_id = excluded.grant_id,
-  uid = excluded.uid,
-  user_code = excluded.user_code,
-  sealed_id = excluded.sealed_id,
-  expires_at = excluded.expires_at
+const VISIBLE = `
+  and not exists (
+    select 1 from public.member_oauth_records revocation
+     where revocation.kind = 'Revocation'
+       and revocation.grant_id = member_oauth_records.grant_id
+       and member_oauth_records.kind is distinct from 'Revocation'
+  )
 `;
 
 export function createSqlOauthStore(db: SqlQuery): OauthStore {
   return {
     async upsert(record) {
-      await db.query(UPSERT, toParams(record));
+      const result = await db.query(
+        `select public.member_oauth_upsert($1, $2, $3::jsonb, $4, $5, $6, $7, $8) as ok`,
+        toParams(record),
+      );
+      if (result.rows[0]?.ok !== true) throw new Error('Member OAuth grant is revoked.');
     },
     async find(kind, hashedId) {
       const result = await db.query(
-        'select * from public.member_oauth_records where kind = $1 and hashed_id = $2',
+        'select * from public.member_oauth_find($1, $2)',
         [kind, hashedId],
       );
       return result.rows[0] ? fromRow(result.rows[0]) : undefined;
     },
     async findByUid(kind, uid) {
       const result = await db.query(
-        'select * from public.member_oauth_records where kind = $1 and uid = $2 limit 1',
+        `select * from public.member_oauth_records where kind = $1 and uid = $2 ${VISIBLE} limit 1`,
         [kind, uid],
       );
       return result.rows[0] ? fromRow(result.rows[0]) : undefined;
     },
     async findByUserCode(kind, userCode) {
       const result = await db.query(
-        'select * from public.member_oauth_records where kind = $1 and user_code = $2 limit 1',
+        `select * from public.member_oauth_records where kind = $1 and user_code = $2 ${VISIBLE} limit 1`,
         [kind, userCode],
       );
       return result.rows[0] ? fromRow(result.rows[0]) : undefined;
@@ -75,8 +75,15 @@ export function createSqlOauthStore(db: SqlQuery): OauthStore {
         [kind, hashedId],
       );
     },
+    async consume(kind, hashedId) {
+      const result = await db.query(
+        'select public.member_oauth_consume($1, $2) as ok',
+        [kind, hashedId],
+      );
+      return result.rows[0]?.ok === true;
+    },
     async revokeByGrantId(grantId) {
-      await db.query('delete from public.member_oauth_records where grant_id = $1', [grantId]);
+      await db.query('select public.member_oauth_revoke_grant($1)', [grantId]);
     },
     async listGrantIds(accountId, clientId) {
       const result = await db.query(

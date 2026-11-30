@@ -20,6 +20,7 @@ describe('member oauth records stay hashed and closed to member roles', () => {
     cluster = await startLocalCluster({
       onReady: async (client) => {
         await applySqlFile(client, MIGRATION);
+        await applySqlFile(client, path.join(process.cwd(), 'supabase/migrations/20261130051000_member_api_release_integrity.sql'));
       },
     });
   });

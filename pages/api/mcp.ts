@@ -3,9 +3,11 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { mcpExternalExposureAllowed } from '@/lib/memberApi/v1/oauthContainment';
 
 /**
- * Streamable HTTP entry for Member MCP. Tool execution stays unwired:
- * Supabase OAuth tokens are not resource-contained, and this route does not
- * accept a browser session or a Supabase user token.
+ * Public Member MCP stays closed. It does not dispatch tools, read a session,
+ * or accept a bearer. The OAuth verifier is connected only from
+ * `startGatedMemberMcp`, which binds 127.0.0.1 for an isolated synthetic proof.
+ * `mcpExternalExposureAllowed()` stays false, and this response does not
+ * publish resource metadata.
  */
 export default function handler(req: NextApiRequest, res: NextApiResponse): void {
   res.setHeader('Cache-Control', 'no-store');

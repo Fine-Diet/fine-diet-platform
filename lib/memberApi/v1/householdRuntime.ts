@@ -162,6 +162,34 @@ function groceryPort(): GroceryTransferPort {
     async markBought(personId, itemId) {
       await updateGroceryItemStatus(personId, itemId, 'bought');
     },
+    async acquireAtomic(input) {
+      const { data, error } = await supabaseAdmin.rpc('member_api_v1_acquire_grocery_into_pantry', {
+        p_person_id: input.personId,
+        p_item_id: input.itemId,
+        p_key: input.key,
+        p_unit: input.unit,
+        p_name: input.name,
+      });
+      if (error) throw new MemberApiError('unavailable', 'Grocery acquisition is not available.', 500);
+      const row = (data ?? {}) as {
+        outcome?: string;
+        quantity?: number | string | null;
+        status?: string;
+        name?: string;
+      };
+      if (row.outcome === 'not_found') throw notFound();
+      if (row.outcome !== 'acquired' && row.outcome !== 'duplicate') {
+        throw invalid('This grocery item cannot move into pantry.');
+      }
+      const allowed: GroceryItemStatus[] = ['pending', 'have', 'bought', 'skipped'];
+      const status = allowed.includes(row.status as GroceryItemStatus) ? row.status as GroceryItemStatus : 'bought';
+      return {
+        outcome: row.outcome,
+        quantity: row.quantity == null ? null : Number(row.quantity),
+        status,
+        name: row.name || input.name,
+      };
+    },
   };
 }
 

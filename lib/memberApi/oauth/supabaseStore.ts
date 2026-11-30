@@ -15,19 +15,6 @@ function fromRow(row: Record<string, unknown>): OauthRecord {
   };
 }
 
-function toRow(record: OauthRecord) {
-  return {
-    kind: record.kind,
-    hashed_id: record.hashedId,
-    payload: record.payload,
-    grant_id: record.grantId ?? null,
-    uid: record.uid ?? null,
-    user_code: record.userCode ?? null,
-    sealed_id: record.sealedId ?? null,
-    expires_at: record.expiresAt == null ? null : new Date(record.expiresAt).toISOString(),
-  };
-}
-
 function fail(error: { message?: string } | null): void {
   if (error) throw new Error('Member OAuth store rejected the request.');
 }
@@ -37,13 +24,27 @@ export function createSupabaseOauthStore(): OauthStore {
   const table = () => supabaseAdmin.from('member_oauth_records');
   return {
     async upsert(record) {
-      const { error } = await table().upsert(toRow(record), { onConflict: 'kind,hashed_id' });
+      const { data, error } = await supabaseAdmin.rpc('member_oauth_upsert', {
+        p_kind: record.kind,
+        p_hashed_id: record.hashedId,
+        p_payload: record.payload,
+        p_grant_id: record.grantId ?? null,
+        p_uid: record.uid ?? null,
+        p_user_code: record.userCode ?? null,
+        p_sealed_id: record.sealedId ?? null,
+        p_expires_at: record.expiresAt == null ? null : new Date(record.expiresAt).toISOString(),
+      });
       fail(error);
+      if (data !== true) throw new Error('Member OAuth grant is revoked.');
     },
     async find(kind, hashedId) {
-      const { data, error } = await table().select('*').eq('kind', kind).eq('hashed_id', hashedId).maybeSingle();
+      const { data, error } = await supabaseAdmin.rpc('member_oauth_find', {
+        p_kind: kind,
+        p_hashed_id: hashedId,
+      });
       fail(error);
-      return data ? fromRow(data as Record<string, unknown>) : undefined;
+      const row = Array.isArray(data) ? data[0] : data;
+      return row ? fromRow(row as Record<string, unknown>) : undefined;
     },
     async findByUid(kind, uid) {
       const { data, error } = await table().select('*').eq('kind', kind).eq('uid', uid).limit(1).maybeSingle();
@@ -59,8 +60,16 @@ export function createSupabaseOauthStore(): OauthStore {
       const { error } = await table().delete().eq('kind', kind).eq('hashed_id', hashedId);
       fail(error);
     },
+    async consume(kind, hashedId) {
+      const { data, error } = await supabaseAdmin.rpc('member_oauth_consume', {
+        p_kind: kind,
+        p_hashed_id: hashedId,
+      });
+      fail(error);
+      return data === true;
+    },
     async revokeByGrantId(grantId) {
-      const { error } = await table().delete().eq('grant_id', grantId);
+      const { error } = await supabaseAdmin.rpc('member_oauth_revoke_grant', { p_grant_id: grantId });
       fail(error);
     },
     async listGrantIds(accountId, clientId) {

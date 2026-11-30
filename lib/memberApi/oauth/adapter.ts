@@ -22,6 +22,8 @@ export interface OauthStore {
   findByUid(kind: string, uid: string): Promise<OauthRecord | undefined>;
   findByUserCode(kind: string, userCode: string): Promise<OauthRecord | undefined>;
   destroy(kind: string, hashedId: string): Promise<void>;
+  /** Compare-and-swap. Exactly one caller receives true. */
+  consume(kind: string, hashedId: string): Promise<boolean>;
   revokeByGrantId(grantId: string): Promise<void>;
   listGrantIds(accountId: string, clientId: string): Promise<string[]>;
   dump(): Promise<string>;
@@ -57,13 +59,20 @@ const SEALED_KINDS = new Set(['Session', 'Interaction']);
 
 export function createMemoryOauthStore(): OauthStore {
   const rows = new Map<string, OauthRecord>();
+  const revoked = new Set<string>();
   const keyOf = (kind: string, hashedId: string) => `${kind}:${hashedId}`;
+  const grantRevoked = (grantId: string | undefined) => Boolean(grantId && revoked.has(grantId));
   return {
     async upsert(record) {
+      if (record.kind !== 'Revocation' && grantRevoked(record.grantId)) {
+        throw new Error('Member OAuth grant is revoked.');
+      }
       rows.set(keyOf(record.kind, record.hashedId), record);
     },
     async find(kind, hashedId) {
-      return rows.get(keyOf(kind, hashedId));
+      const row = rows.get(keyOf(kind, hashedId));
+      if (!row || (row.kind !== 'Revocation' && grantRevoked(row.grantId))) return undefined;
+      return row;
     },
     async findByUid(kind, uid) {
       for (const row of rows.values()) {
@@ -80,10 +89,26 @@ export function createMemoryOauthStore(): OauthStore {
     async destroy(kind, hashedId) {
       rows.delete(keyOf(kind, hashedId));
     },
+    async consume(kind, hashedId) {
+      const row = rows.get(keyOf(kind, hashedId));
+      if (!row || row.payload.consumed != null || grantRevoked(row.grantId)) return false;
+      rows.set(keyOf(kind, hashedId), {
+        ...row,
+        payload: { ...row.payload, consumed: Math.floor(Date.now() / 1000) },
+      });
+      return true;
+    },
     async revokeByGrantId(grantId) {
+      revoked.add(grantId);
       for (const [key, row] of rows) {
-        if (row.grantId === grantId) rows.delete(key);
+        if (row.grantId === grantId && row.kind !== 'Revocation') rows.delete(key);
       }
+      rows.set(keyOf('Revocation', grantId), {
+        kind: 'Revocation',
+        hashedId: grantId,
+        payload: { revoked: true },
+        grantId,
+      });
     },
     async listGrantIds(accountId, clientId) {
       const ids: string[] = [];
@@ -156,10 +181,7 @@ export function hashingAdapter(store: OauthStore, sealSecret: string) {
     }
 
     async consume(id: string): Promise<void> {
-      const row = await store.find(this.name, hashCredential(id));
-      if (!row) return;
-      row.payload = { ...row.payload, consumed: Math.floor(Date.now() / 1000) };
-      await store.upsert(row);
+      await store.consume(this.name, hashCredential(id));
     }
 
     async destroy(id: string): Promise<void> {
