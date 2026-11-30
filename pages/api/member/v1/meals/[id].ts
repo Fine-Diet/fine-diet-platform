@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
+import { rejectBearerCredential } from '@/lib/memberApi/v1/bearerRefusal';
 import { memberApiReadsEnabled } from '@/lib/memberApi/v1/flags';
 import { sendMemberError } from '@/pages/api/member/v1/foods/search';
 
@@ -8,6 +9,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.status(404).json({ error: 'not_found' });
     return;
   }
+  if (rejectBearerCredential(req, res)) return;
   try {
     const { getCurrentUserWithRoleFromApi } = await import('@/lib/authServer');
     const { memberApiForRequest, memberContextFromAuthUser } = await import('@/lib/memberApi/v1/runtime');

@@ -10,11 +10,11 @@
  *
  * External Member MCP stays closed. The authorization review (2026-11-29)
  * keeps Supabase Auth as the only login and keeps these first-party routes
- * cookie-authenticated. A later external client needs a first-party
- * authorization server that mints opaque resource-bound tokens after the
- * existing session. Supabase OAuth tokens are full user-session credentials
- * and are not handed to clients. This file does not select or implement that
- * server. `mcpExternalExposureAllowed` stays false.
+ * cookie-authenticated. The first-party authorization server in
+ * lib/memberApi/oauth mints opaque resource-bound tokens after that session.
+ * It is not mounted on /api/mcp. Supabase OAuth tokens are full user-session
+ * credentials and are not handed to clients. `mcpExternalExposureAllowed`
+ * stays false, and this route does not publish resource_metadata.
  */
 export interface McpExposureDecision {
   exposed: false;
