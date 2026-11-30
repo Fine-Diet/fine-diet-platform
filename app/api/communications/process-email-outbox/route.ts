@@ -7,6 +7,7 @@ import {
   processPendingEmailConfirmationNotifications,
 } from '@/lib/communications/communicationService';
 import { readBoundedJson } from '@/lib/security/publicAcquisition';
+import { dispatchReadyAssessmentResults } from '@/lib/assessmentResultsRunner';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 
 export const dynamic = 'force-dynamic';
@@ -53,7 +54,19 @@ export async function GET(request: NextRequest) {
     const doi = counts(await processPendingEmailConsentMessages(1));
     if ((await readControl()).mode !== 'live') return reply({ status: 'paused', doi });
     const welcome = counts(await processPendingEmailConfirmationNotifications(1));
-    return reply({ doi, welcome }, doi.errors || welcome.errors ? 503 : 200);
+    let assessment;
+    try {
+      assessment = await dispatchReadyAssessmentResults();
+    } catch {
+      return reply({ doi, welcome, error: 'Assessment dispatch unavailable' }, 503);
+    }
+    if (assessment.inactive || assessment.wrongEnv) {
+      return reply({ doi, welcome }, doi.errors || welcome.errors ? 503 : 200);
+    }
+    return reply(
+      { doi, welcome, assessment: counts(assessment) },
+      doi.errors || welcome.errors || assessment.errors ? 503 : 200,
+    );
   } catch {
     return reply({ error: 'Email dispatch unavailable' }, 503);
   }

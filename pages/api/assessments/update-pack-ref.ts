@@ -9,6 +9,11 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import { getCurrentUserWithRoleFromApi } from '@/lib/authServer';
+import {
+  assessmentSubmissionViewer,
+  presentedAssessmentSession,
+} from '@/lib/assessments/submissionAccess';
 import type { ResultsPackRef } from '@/lib/assessments/results/resolveResultsPack';
 
 interface UpdatePackRefRequest {
@@ -42,11 +47,19 @@ export default async function handler(
     // Get existing submission to merge metadata
     const { data: existingSubmission, error: fetchError } = await supabaseAdmin
       .from('assessment_submissions')
-      .select('metadata')
+      .select('metadata, session_id, user_id')
       .eq('id', submissionId)
       .single();
 
     if (fetchError || !existingSubmission) {
+      return res.status(404).json({
+        success: false,
+        error: 'Submission not found',
+      });
+    }
+
+    const user = await getCurrentUserWithRoleFromApi(req, res);
+    if (!assessmentSubmissionViewer(existingSubmission, user?.id ?? null, presentedAssessmentSession(req))) {
       return res.status(404).json({
         success: false,
         error: 'Submission not found',

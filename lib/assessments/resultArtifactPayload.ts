@@ -48,8 +48,11 @@ export interface ResultArtifactPayload {
   assessmentVersion: number;
   /** Submission row id — the shared key across screen / email / PDF / webhook. */
   submissionId: string;
-  /** Session id (for analytics joins). */
-  sessionId: string;
+  /**
+   * Session id when the authorized response includes one. Guest responses omit
+   * it, and this builder does not substitute a browser-stored id.
+   */
+  sessionId: string | null;
   /** Computed result level id (primary_avatar on the submission row). */
   levelId: string;
   /** Human-readable level label from the results pack. */
@@ -147,6 +150,10 @@ export interface ResultArtifactPayloadInput {
  * results content. Pure and defensive: missing content degrades to null/empty
  * rather than throwing.
  */
+function includedSessionId(sessionId: string | undefined): string | null {
+  return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null;
+}
+
 export function buildResultArtifactPayload(
   input: ResultArtifactPayloadInput
 ): ResultArtifactPayload {
@@ -173,7 +180,7 @@ export function buildResultArtifactPayload(
     assessmentType: submission.assessment_type as AssessmentType,
     assessmentVersion: submission.assessment_version,
     submissionId: submission.id,
-    sessionId: submission.session_id,
+    sessionId: includedSessionId(submission.session_id),
     levelId: submission.primary_avatar,
     levelLabel: input.levelLabel ?? null,
     secondaryModifier: input.secondaryModifier ?? null,

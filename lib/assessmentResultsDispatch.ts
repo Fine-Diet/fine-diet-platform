@@ -6,6 +6,7 @@ import { getEmailSender } from '@/lib/emailSenderConfig';
 
 export interface AssessmentResultsRow {
   id: string;
+  submission_id?: string;
   target: string;
   webhook_url: string;
   payload: Record<string, unknown> | null;
@@ -44,20 +45,25 @@ export async function dispatchAssessmentResultsRow(
     await adapter.markFailed(row, 'dispatch_denied');
     return 'rejected';
   }
-  if (!process.env.RESEND_API_KEY) return 'rejected';
-  if (!await adapter.markSending(row)) return 'not_claimed';
+  if (!process.env.RESEND_API_KEY) {
+    await adapter.markFailed(row, 'provider_not_configured');
+    return 'rejected';
+  }
 
   let decision: AssessmentSendDecision;
   try {
     decision = await adapter.suppressionFor(message.email);
   } catch {
     await adapter.markFailed(row, 'suppression_check_failed');
-    return 'reconcile_required';
+    return 'rejected';
   }
   if (decision === 'suppressed') {
     const persisted = await adapter.markSuppressed(row);
     return persisted ? 'suppressed' : 'reconcile_required';
   }
+  // Durable outbound start rechecks live mode, the activation boundary,
+  // submission binding, and suppression. A false result means no provider call.
+  if (!await adapter.markSending(row)) return 'not_claimed';
 
   const sender = getEmailSender('transactional');
   const controller = new AbortController();
@@ -81,8 +87,12 @@ export async function dispatchAssessmentResultsRow(
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Resend returned ${response.status}`);
-    const body = await response.json() as { id?: string };
-    const persisted = await adapter.markSent(row, body.id || null);
+    const body = await response.json() as { id?: unknown };
+    if (typeof body.id !== 'string' || body.id.length < 1 || body.id.length > 255) {
+      await adapter.markFailed(row, 'transport_unknown');
+      return 'reconcile_required';
+    }
+    const persisted = await adapter.markSent(row, body.id);
     return persisted ? 'sent' : 'reconcile_required';
   } catch {
     await adapter.markFailed(row, 'transport_unknown');

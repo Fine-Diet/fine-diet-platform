@@ -19,6 +19,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { assessmentSessionHeaders } from '@/lib/assessmentSession';
 import { createClient } from '@/lib/supabaseBrowser';
 import { clearPersistedAuthContext } from '@/lib/auth/authContext';
 import type { SubmissionData } from '@/lib/assessments/results/types';
@@ -112,7 +113,8 @@ export function useAssessmentClaimFlow(
           // Re-fetch the submission so saved/account-connected UI updates.
           try {
             const refetch = await fetch(
-              `/api/assessments/submission?submission_id=${submissionId}`
+              `/api/assessments/submission?submission_id=${submissionId}`,
+              { headers: assessmentSessionHeaders() },
             );
             const result = await refetch.json();
             if (result.success && result.data) {
