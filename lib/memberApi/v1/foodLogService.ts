@@ -13,7 +13,17 @@ import {
   type StoredPreview,
 } from './confirmationStore';
 import type { RateBucket, RateDecision } from './rateLimit';
+import type { MealDocument } from '@/lib/meals/types';
+import {
+  executeLibraryPreview,
+  planPersonalFood,
+  planSavedMeal,
+  planSavedMealCorrection,
+  planSavedMealLog,
+  type LibraryPreviewBody,
+} from './libraryActions';
 import { resolveOccurredInstant } from './occurredAt';
+import type { PersonalFoodInsert } from './personalFood';
 
 export type MemberScope = 'food.read' | 'food.write' | 'journal.read' | 'journal.write';
 
@@ -87,13 +97,37 @@ export interface MemberApiDependencies {
   ) => Promise<MemberJournalRow | null>;
   deleteEntry: (personId: string, entryId: string, expectedUpdatedAt: string) => Promise<boolean>;
   takeRate?: (personId: string, bucket: RateBucket, nowMs: number) => Promise<RateDecision>;
+  createPersonalFood?: (personId: string, input: PersonalFoodInsert) => Promise<{ id: string; name: string }>;
+  createMealDocument?: (
+    personId: string,
+    document: MealDocument,
+  ) => Promise<{ id: string; title: string; servings: number | null }>;
+  getMealDocument?: (
+    personId: string,
+    mealId: string,
+  ) => Promise<{ id: string; title: string; servings: number | null } | null>;
+  logMealDocument?: (
+    personId: string,
+    mealId: string,
+    input: { entryId: string; consumedServings: number; occurredAt: string; timeZone: string },
+  ) => Promise<MemberJournalRow>;
+  editGroupedInstance?: (
+    personId: string,
+    entryId: string,
+    patch: { consumed_servings: number },
+    expectedUpdatedAt: string,
+  ) => Promise<
+    | { status: 'ok'; entry: MemberJournalRow }
+    | { status: 'not_found' }
+    | { status: 'stale' }
+    | { status: 'not_grouped' }
+  >;
   store: ConfirmationStore;
 }
 
 const SEARCH_CAP = 20;
 const ITEM_CAP = 10;
 const PREVIEW_MS = 5 * 60 * 1000;
-const COMMIT_OPERATION = 'commit_food_log';
 
 interface ConsumedSnapshot {
   calories: number | null;
@@ -483,7 +517,7 @@ export function createMemberApi(deps: MemberApiDependencies) {
       const claimInput: ClaimCommitInput = {
         personId: ctx.personId,
         connectionId: ctx.connectionId,
-        operation: COMMIT_OPERATION,
+        operation: preview.action,
         idempotencyKey,
         requestHash: requestHash({ previewId: preview.id, digest: preview.payloadDigest, action: preview.action }),
         previewId: preview.id,
@@ -518,6 +552,53 @@ export function createMemberApi(deps: MemberApiDependencies) {
         }
       }
       throw new MemberApiError('unavailable', 'Commit is still in progress.', 503);
+    },
+
+    async previewPersonalFood(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'food.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const plan = await planPersonalFood(deps, ctx.personId, input);
+      return stageLibrary(deps, ctx, 'create_personal_food', plan);
+    },
+
+    async previewSavedMeal(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const plan = await planSavedMeal(deps, ctx.personId, input);
+      return stageLibrary(deps, ctx, 'save_saved_meal', plan);
+    },
+
+    async getSavedMeal(ctx: MemberContext, mealId: unknown) {
+      requireScope(ctx, 'journal.read');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'read');
+      if (!deps.getMealDocument) throw new MemberApiError('unavailable', 'Saved meals are not available.', 500);
+      const meal = await deps.getMealDocument(ctx.personId, cleanId(mealId, 'meal_id'));
+      if (!meal) throw notFound();
+      return {
+        meal_id: meal.id,
+        title: meal.title,
+        servings: meal.servings,
+        link: `/app/food/meals?document=${encodeURIComponent(meal.id)}`,
+      };
+    },
+
+    async previewSavedMealLog(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const plan = await planSavedMealLog(deps, ctx.personId, input);
+      return stageLibrary(deps, ctx, 'log_saved_meal', plan);
+    },
+
+    async previewCorrectSavedMeal(ctx: MemberContext, input: unknown) {
+      requireScope(ctx, 'journal.write');
+      await requireGrant(ctx, deps);
+      await takeRate(deps, ctx, 'write');
+      const plan = await planSavedMealCorrection(deps, ctx.personId, input);
+      return stageLibrary(deps, ctx, 'correct_saved_meal_log', plan);
     },
   };
 }
@@ -614,11 +695,37 @@ async function persistPreview(
 
 function publicPreview(preview: StoredPreview, now: Date) {
   const payload = preview.payload as {
-    dateLocal: string;
-    items: NormalizedItem[];
+    kind?: string;
+    summary?: string;
+    warning?: string | null;
+    dateLocal?: string;
+    items?: NormalizedItem[];
     committable: boolean;
-    entryId: string | null;
+    entryId?: string | null;
   };
+  if (payload.kind === 'library') {
+    return {
+      preview_id: preview.id,
+      action: preview.action,
+      status: preview.status,
+      expires_at: preview.expiresAt,
+      date_local: null,
+      committable: payload.committable,
+      entry_id: null,
+      items: [],
+      summary: payload.summary ?? '',
+      warning: payload.warning ?? null,
+      target: payload.summary ?? 'Saved item',
+      occurred_at: null,
+      time_zone: null,
+      confirmation: {
+        method: 'first_party_page',
+        path: `/app/log/confirm/${preview.id}`,
+        preview_id: preview.id,
+      },
+      server_now: now.toISOString(),
+    };
+  }
   return {
     preview_id: preview.id,
     action: preview.action,
@@ -629,8 +736,8 @@ function publicPreview(preview: StoredPreview, now: Date) {
     time_zone: (preview.payload as { timeZone?: string }).timeZone ?? null,
     target: preview.action === 'undo_food_log' ? 'Remove this food log entry' : 'Food log',
     committable: payload.committable,
-    entry_id: payload.entryId,
-    items: payload.items.map((item) => ({
+    entry_id: payload.entryId ?? null,
+    items: (payload.items ?? []).map((item) => ({
       food_id: item.foodId,
       name: itemName(item),
       quantity: item.quantity,
@@ -638,6 +745,8 @@ function publicPreview(preview: StoredPreview, now: Date) {
       consumed: item.consumed,
       warning: item.warning,
     })),
+    summary: null,
+    warning: null,
     confirmation: {
       method: 'first_party_page',
       path: `/app/log/confirm/${preview.id}`,
@@ -647,12 +756,35 @@ function publicPreview(preview: StoredPreview, now: Date) {
   };
 }
 
+async function stageLibrary(
+  deps: MemberApiDependencies,
+  ctx: MemberContext,
+  action: StoredPreview['action'],
+  plan: LibraryPreviewBody,
+) {
+  const now = deps.now();
+  const preview: StoredPreview = {
+    id: randomUUID(),
+    personId: ctx.personId,
+    connectionId: ctx.connectionId,
+    action,
+    payloadDigest: requestHash(plan),
+    payload: plan as unknown as Record<string, unknown>,
+    status: 'pending',
+    expiresAt: new Date(now.getTime() + PREVIEW_MS).toISOString(),
+    confirmedAt: null,
+  };
+  await deps.store.savePreview(preview);
+  return publicPreview(preview, now);
+}
+
 async function executePreview(
   deps: MemberApiDependencies,
   ctx: MemberContext,
   preview: StoredPreview,
 ): Promise<Record<string, unknown>> {
   const payload = preview.payload as {
+    kind?: string;
     occurredAt: string;
     timeZone: string;
     items: NormalizedItem[];
@@ -660,6 +792,15 @@ async function executePreview(
     expectedVersion: string | null;
     committable: boolean;
   };
+  if (payload.kind === 'library') {
+    return executeLibraryPreview(
+      deps,
+      ctx,
+      preview.action,
+      preview.id,
+      preview.payload as unknown as LibraryPreviewBody,
+    );
+  }
   if (!payload.committable) throw invalid('Preview has an unresolved measure.');
   if (preview.action === 'undo_food_log') {
     const entryId = payload.entryId;

@@ -128,6 +128,7 @@ export class MealDocumentValidationError extends Error {
 export async function createMealDocumentForPerson(
   personId: string,
   document: MealDocument,
+  options?: { id?: string },
 ): Promise<MealDocument> {
   const source = document.source ?? { source_type: 'manual' as const };
   const normalizedUrl = normalizeSourceUrl(source.source_url ?? null);
@@ -148,11 +149,17 @@ export async function createMealDocumentForPerson(
   const validated = validateMealDocumentForStorage(stamped, { personId });
   if (!validated.ok) throw new MealDocumentValidationError(validated.errors);
 
+  const columns = storageRowToColumns(validated.value);
+  if (options?.id) columns.id = options.id;
   const { data, error } = await supabaseAdmin
     .from('meal_documents')
-    .insert(storageRowToColumns(validated.value))
+    .insert(columns)
     .select('*')
     .single();
+  if (error && error.code === '23505' && options?.id) {
+    const existing = await getMealDocumentForPerson(personId, options.id);
+    if (existing) return existing;
+  }
   if (error) throw new Error(`Failed to insert meal_document: ${error.message}`);
   return rowToMealDocument(data as MealDocumentRow);
 }

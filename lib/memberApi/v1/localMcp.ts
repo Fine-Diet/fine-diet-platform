@@ -32,6 +32,63 @@ const TOOL_SCHEMAS = {
   undo_food_log_entry: { entry_id: z.string(), expected_version: z.string() },
 } as const;
 
+function toolResult(run: () => Promise<unknown>) {
+  return async (args: Record<string, unknown>) => {
+    try {
+      const result = await run();
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Request failed.';
+      return { content: [{ type: 'text' as const, text: JSON.stringify({ error: message }) }], isError: true };
+    }
+  };
+}
+
+function registerLibraryTools(server: McpServer, api: Api, ctx: MemberContext): void {
+  const nutrients = z.object({
+    calories: z.number().nullable().optional(),
+    protein_g: z.number().nullable().optional(),
+    carbs_g: z.number().nullable().optional(),
+    fat_g: z.number().nullable().optional(),
+    fiber_g: z.number().nullable().optional(),
+  }).optional();
+  server.registerTool('create_personal_food', {
+    description: 'create_personal_food',
+    inputSchema: {
+      name: z.string(),
+      serving_g: z.number(),
+      origin: z.string(),
+      evidence_class: z.string(),
+      nutrients,
+    },
+  }, async (args) => toolResult(() => api.previewPersonalFood(ctx, args))());
+  server.registerTool('save_saved_meal', {
+    description: 'save_saved_meal',
+    inputSchema: {
+      title: z.string(),
+      servings: z.number(),
+      components: z.array(z.object({ food_id: z.string(), quantity_g: z.number() })),
+    },
+  }, async (args) => toolResult(() => api.previewSavedMeal(ctx, args))());
+  server.registerTool('log_saved_meal', {
+    description: 'log_saved_meal',
+    inputSchema: {
+      meal_id: z.string(),
+      consumed_servings: z.number(),
+      occurred_at: z.string(),
+      time_zone: z.string(),
+    },
+  }, async (args) => toolResult(() => api.previewSavedMealLog(ctx, args))());
+  server.registerTool('correct_saved_meal_log', {
+    description: 'correct_saved_meal_log',
+    inputSchema: {
+      entry_id: z.string(),
+      expected_version: z.string(),
+      consumed_servings: z.number(),
+    },
+  }, async (args) => toolResult(() => api.previewCorrectSavedMeal(ctx, args))());
+}
+
 function readBody(req: IncomingMessage): Promise<unknown> {
   if (req.method !== 'POST') return Promise.resolve(undefined);
   return new Promise((resolve, reject) => {
@@ -58,7 +115,11 @@ function readBody(req: IncomingMessage): Promise<unknown> {
  * SDK server and transport, which is the stateless mode. The public
  * pages/api/mcp route does not import this module and stays closed.
  */
-export async function startLocalMemberMcp(api: Api, ctx: MemberContext): Promise<{
+export async function startLocalMemberMcp(
+  api: Api,
+  ctx: MemberContext,
+  options?: { library?: boolean },
+): Promise<{
   url: string;
   close: () => Promise<void>;
 }> {
@@ -78,6 +139,7 @@ export async function startLocalMemberMcp(api: Api, ctx: MemberContext): Promise
         }
       });
     }
+    if (options?.library) registerLibraryTools(server, api, ctx);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     try {
       await server.connect(transport);

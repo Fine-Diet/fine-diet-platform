@@ -30,11 +30,22 @@ interface ConfirmPageProps {
   occurredAt: string | null;
   timeZone: string | null;
   items: ConfirmItem[];
+  summary: string | null;
   unavailable: boolean;
 }
 
 function nutrient(value: number | null, suffix: string): string {
   return value == null ? `unknown ${suffix}` : `${value} ${suffix}`;
+}
+
+function outcomeFor(action: string): string {
+  if (action === 'undo_food_log') return 'Submitting removes this entry from your log. Nothing changes until you submit.';
+  if (action === 'create_personal_food') return 'Submitting saves this personal food. Nothing is written until you submit.';
+  if (action === 'save_saved_meal') return 'Submitting saves this meal. Nothing is written until you submit.';
+  if (action === 'log_saved_meal' || action === 'correct_saved_meal_log') {
+    return 'Submitting updates your log. Nothing is written until you submit.';
+  }
+  return 'Submitting saves this food to your log. Nothing is written until you submit.';
 }
 
 export default function ConfirmFoodLogPage({
@@ -45,12 +56,10 @@ export default function ConfirmFoodLogPage({
   occurredAt,
   timeZone,
   items,
+  summary,
   unavailable,
 }: ConfirmPageProps) {
   const heading = action === 'undo_food_log' ? 'Remove this food log' : 'Confirm food log';
-  const outcome = action === 'undo_food_log'
-    ? 'Submitting removes this entry from your log. Nothing changes until you submit.'
-    : 'Submitting saves this food to your log. Nothing is written until you submit.';
   if (unavailable) {
     return (
       <main>
@@ -62,7 +71,7 @@ export default function ConfirmFoodLogPage({
   return (
     <main>
       <h1>{heading}</h1>
-      <p>{target}</p>
+      <p>{summary || target}</p>
       {occurredAt ? <p>When: {occurredAt}{timeZone ? ` (${timeZone})` : ''}</p> : null}
       <ul>
         {items.map((item) => (
@@ -71,7 +80,7 @@ export default function ConfirmFoodLogPage({
           </li>
         ))}
       </ul>
-      <p>{outcome}</p>
+      <p>{outcomeFor(action)}</p>
       <form method="post" action="/api/member/v1/food-log/confirm">
         <input type="hidden" name="preview_id" value={previewId} />
         <input type="hidden" name="csrf_token" value={csrfToken} />
@@ -92,7 +101,7 @@ export async function getServerSideProps(
   }
   const csrfToken = issueConfirmToken();
   context.res.setHeader('Set-Cookie', confirmCookieHeader(previewId, csrfToken));
-  const empty = {
+  const empty: ConfirmPageProps = {
     previewId,
     csrfToken,
     action: '',
@@ -100,26 +109,29 @@ export async function getServerSideProps(
     occurredAt: null,
     timeZone: null,
     items: [],
+    summary: null,
     unavailable: true,
   };
   try {
     const ctx = await memberContextFromAuthUser(user.id);
     const preview = await memberApiForRequest().reviewPreview(ctx, previewId) as {
       action: string;
-      target: string;
-      occurred_at: string | null;
-      time_zone: string | null;
+      target?: string;
+      occurred_at?: string | null;
+      time_zone?: string | null;
       items: ConfirmItem[];
+      summary?: string | null;
     };
     return {
       props: {
         previewId,
         csrfToken,
         action: preview.action,
-        target: preview.target,
-        occurredAt: preview.occurred_at,
-        timeZone: preview.time_zone,
+        target: preview.target ?? '',
+        occurredAt: preview.occurred_at ?? null,
+        timeZone: preview.time_zone ?? null,
         items: preview.items,
+        summary: preview.summary ?? null,
         unavailable: false,
       },
     };
