@@ -18,6 +18,7 @@
  */
 
 import { supabaseAdmin } from '../supabaseServerClient';
+import { updatedAtMillisecondWindow } from './updatedAtLock';
 import type { ConsumedDayMetadata, MealScheduleContext, TimeBlock } from './types';
 import { toDateKey } from './types';
 import {
@@ -619,6 +620,16 @@ async function resolveUpdatedConsumedDay(args: {
   return buildConsumedDayMetadata(args.nextOccurredAt, timeZone) ?? undefined;
 }
 
+function lockUpdatedAt<T extends {
+  gte(column: string, value: string): T;
+  lt(column: string, value: string): T;
+  eq(column: string, value: string): T;
+}>(query: T, expected: string): T {
+  const window = updatedAtMillisecondWindow(expected);
+  if (!window) return query.eq('updated_at', expected);
+  return query.gte('updated_at', window.start).lt('updated_at', window.end);
+}
+
 export async function updateEntry(args: UpdateEntryArgs): Promise<JournalEntry | null> {
   const {
     personId,
@@ -746,7 +757,7 @@ export async function updateEntry(args: UpdateEntryArgs): Promise<JournalEntry |
     .eq('id', entryId)
     .eq('person_id', personId);
   if (expectedUpdatedAt) {
-    updateQuery = updateQuery.eq('updated_at', expectedUpdatedAt);
+    updateQuery = lockUpdatedAt(updateQuery, expectedUpdatedAt);
   }
   const { data, error } = expectedUpdatedAt
     ? await updateQuery.select().maybeSingle()
@@ -775,7 +786,7 @@ export async function deleteEntry(
     .eq('id', entryId)
     .eq('person_id', personId);
   if (expectedUpdatedAt) {
-    const { data, error } = await query.eq('updated_at', expectedUpdatedAt).select('id');
+    const { data, error } = await lockUpdatedAt(query, expectedUpdatedAt).select('id');
     if (error) throw new Error(`Failed to delete journal entry: ${error.message}`);
     return Array.isArray(data) && data.length > 0;
   }
