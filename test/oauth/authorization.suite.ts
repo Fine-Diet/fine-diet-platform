@@ -538,3 +538,41 @@ test('simultaneous code and refresh exchanges issue once', async () => {
     await app.close();
   }
 });
+
+test('interaction cookie path covers the consent page and the Allow submission', async () => {
+  const app = await boot();
+  try {
+    const { challenge } = verifierPair();
+    const params = new URLSearchParams({
+      client_id: CLIENT,
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      scope: 'food.read journal.read',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: RESOURCE,
+      state: 'xyz',
+    });
+    const response = await fetch(`${app.origin}${constants.OAUTH_MOUNT_PATH}/auth?${params}`, { redirect: 'manual' });
+    const interaction = response.headers.getSetCookie().find((line) => line.startsWith('_interaction='));
+    assert.ok(interaction);
+    assert.match(interaction, /;\s*path=\/(?:;|$)/i);
+    assert.doesNotMatch(interaction, /path=\/member\/oauth\/consent/i);
+    assert.match(interaction, /httponly/i);
+    assert.match(interaction, /samesite=lax/i);
+    const expires = interaction.match(/expires=([^;]+)/i)?.[1];
+    assert.ok(expires);
+    const remainingMs = new Date(expires).getTime() - Date.now();
+    assert.ok(remainingMs > 8 * 60 * 1000 && remainingMs < 12 * 60 * 1000, String(remainingMs));
+    function matches(cookiePath: string, requestPath: string): boolean {
+      if (cookiePath === '/') return true;
+      return requestPath === cookiePath || requestPath.startsWith(`${cookiePath}/`);
+    }
+    assert.equal(matches('/', '/_next/data/build/member/oauth/consent.json'), true);
+    assert.equal(matches('/', '/api/member/oauth/consent'), true);
+    assert.equal(matches('/member/oauth/consent', '/_next/data/build/member/oauth/consent.json'), false);
+    assert.equal(matches('/member/oauth/consent', '/api/member/oauth/consent'), false);
+  } finally {
+    await app.close();
+  }
+});

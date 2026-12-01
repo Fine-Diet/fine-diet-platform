@@ -104,7 +104,11 @@ export async function createMemberOauthProvider(options: MemberOauthProviderOpti
   const provider = new oidc.Provider(options.issuer, {
     adapter: hashingAdapter(options.store, options.cookieKeys[0]),
     clients: options.clients,
-    cookies: { keys: options.cookieKeys },
+    cookies: {
+      keys: options.cookieKeys,
+      // Spread after oidc-provider's consent-page path, so the browser stores '/'.
+      short: { path: '/' },
+    },
     jwks: options.jwks,
     scopes: [],
     responseTypes: ['code'],
