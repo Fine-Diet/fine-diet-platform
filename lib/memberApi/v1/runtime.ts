@@ -28,12 +28,13 @@ import {
 } from '@/lib/journal/journalServerService';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import {
+  claimFromDatabase,
   type ClaimCommitInput,
   type CommitClaim,
   type ConfirmationStore,
   type StoredPreview,
 } from './confirmationStore';
-import type { RateBucket, RateDecision } from './rateLimit';
+import { rateDecisionFromDatabase, type RateBucket, type RateDecision } from './rateLimit';
 import { notAuthorized } from './errors';
 import {
   createMemberApi,
@@ -137,7 +138,7 @@ class TableConfirmationStore implements ConfirmationStore {
       p_now: input.nowIso,
       p_lease_seconds: Math.ceil(input.leaseMs / 1000),
     });
-    return data as CommitClaim;
+    return claimFromDatabase(data);
   }
 
   async completeCommit(input: ClaimCommitInput, claimToken: string, receipt: Record<string, unknown>): Promise<boolean> {
@@ -169,11 +170,7 @@ class TableConfirmationStore implements ConfirmationStore {
       p_limit: bucket === 'read' ? 60 : 10,
       p_now: new Date(nowMs).toISOString(),
     });
-    const row = data as { allowed?: boolean; retry_after_seconds?: number };
-    return {
-      allowed: row.allowed === true,
-      retryAfterSeconds: Number(row.retry_after_seconds ?? 1),
-    };
+    return rateDecisionFromDatabase(data);
   }
 
   private async rpc(name: string, args: Record<string, unknown>): Promise<unknown> {

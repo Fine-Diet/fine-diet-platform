@@ -77,6 +77,40 @@ export interface ConfirmationStore {
 
 export const COMMIT_LEASE_MS = 30_000;
 
+/**
+ * `member_api_v1_claim_commit` returns the token as `claim_token`.
+ * Execute and recover are the only kinds that carry it. The other kinds
+ * already use the names this store expects.
+ */
+export function claimFromDatabase(data: unknown): CommitClaim {
+  const row = data && typeof data === 'object' ? data as Record<string, unknown> : {};
+  const kind = row.kind;
+  if (kind === 'execute' || kind === 'recover') {
+    const token = row.claim_token;
+    if (typeof token !== 'string' || token.length === 0) {
+      throw new Error('Confirmation store returned a claim without a token.');
+    }
+    return { kind, claimToken: token };
+  }
+  if (kind === 'completed') {
+    const receipt = row.receipt;
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+      return { kind, receipt: {} };
+    }
+    return { kind, receipt: receipt as Record<string, unknown> };
+  }
+  if (kind === 'conflict') {
+    return {
+      kind,
+      message: typeof row.message === 'string' ? row.message : 'Idempotency key was used for a different request.',
+    };
+  }
+  if (kind === 'in_progress' || kind === 'unconfirmed' || kind === 'expired' || kind === 'not_found') {
+    return { kind };
+  }
+  throw new Error('Confirmation store returned an unknown claim.');
+}
+
 export function requestHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }

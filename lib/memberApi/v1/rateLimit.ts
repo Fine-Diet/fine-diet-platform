@@ -5,6 +5,15 @@ export interface RateDecision {
   retryAfterSeconds: number;
 }
 
+/** `member_api_v1_take_rate` returns `retry_after_seconds`, not a camelCase field. */
+export function rateDecisionFromDatabase(data: unknown): RateDecision {
+  const row = data && typeof data === 'object' ? data as { allowed?: boolean; retry_after_seconds?: number } : {};
+  return {
+    allowed: row.allowed === true,
+    retryAfterSeconds: Number(row.retry_after_seconds ?? 1),
+  };
+}
+
 export interface RateLimiter {
   take(personId: string, bucket: RateBucket, nowMs: number): Promise<RateDecision>;
 }
