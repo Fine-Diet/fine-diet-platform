@@ -1,13 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { looksLikeSupabaseCredential } from '@/lib/memberApi/oauth/containment';
+import { productionMemberMcpDecision } from '@/lib/memberApi/v1/productionMcpGate';
 import { closedMcpHeader, qaChallengeHeader, qaMemberMcpDecision } from '@/lib/memberApi/v1/qaMcpGate';
 
 /**
- * Production and every non-preview deployment stay closed: 401, no
- * resource_metadata, no tool dispatch. A private QA preview that passes
- * `qaMemberMcpDecision` advertises its authorization server and accepts only
- * an opaque Member API access token.
+ * Closed unless the QA preview gate or the production gate is open. Those
+ * gates are mutually exclusive. A closed route returns 401 with no
+ * resource_metadata and does not dispatch tools.
  */
 export const config = {
   api: {
@@ -34,8 +34,14 @@ function writeClosed(req: NextApiRequest, res: NextApiResponse): void {
 }
 
 export default function handler(req: NextApiRequest, res: NextApiResponse): void | Promise<void> {
-  const decision = qaMemberMcpDecision(process.env);
-  if (!decision.open) {
+  const qa = qaMemberMcpDecision(process.env);
+  const production = productionMemberMcpDecision(process.env);
+  if (qa.open && production.open) {
+    writeClosed(req, res);
+    return;
+  }
+  const decision = qa.open ? qa : production.open ? production : null;
+  if (!decision) {
     writeClosed(req, res);
     return;
   }

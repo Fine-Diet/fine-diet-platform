@@ -4,8 +4,8 @@ import { getMemberOauthRuntime } from '@/lib/memberApi/oauth/runtime';
 import type { GatedMcpDependencies } from './gatedMcpTransport';
 import { memberApiForRequest } from './runtime';
 
-/** Real verifier and member service for a private QA preview. Production does not call this. */
-export async function qaMcpDependencies(): Promise<GatedMcpDependencies> {
+/** Real verifier and member service. A gate must already be open before this is called. */
+export async function memberMcpDependencies(): Promise<GatedMcpDependencies> {
   const runtime = await getMemberOauthRuntime();
   return {
     api: memberApiForRequest(),
@@ -29,4 +29,8 @@ export async function qaMcpDependencies(): Promise<GatedMcpDependencies> {
       }
     },
   };
+}
+
+export function qaMcpDependencies(): Promise<GatedMcpDependencies> {
+  return memberMcpDependencies();
 }
