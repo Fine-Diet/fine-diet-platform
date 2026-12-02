@@ -437,6 +437,7 @@ function applyTopLevelNutrition(
 export type ApplyGroupedMealInstanceEditResult =
   | { status: 'not_found' }
   | { status: 'not_grouped' }
+  | { status: 'stale' }
   | {
       status: 'ok';
       entry: JournalEntry;
@@ -461,6 +462,7 @@ export async function applyGroupedMealInstanceEditForPerson(
   personId: string,
   entryId: string,
   rawPatch: unknown,
+  expectedUpdatedAt?: string,
 ): Promise<ApplyGroupedMealInstanceEditResult> {
   const entry = await getEntry(personId, entryId);
   if (!entry) return { status: 'not_found' };
@@ -521,11 +523,12 @@ export async function applyGroupedMealInstanceEditForPerson(
     entryId,
     payload,
     replacePayload: true,
+    ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
     ...(parsed.patch.occurred_at
       ? { occurredAt: new Date(parsed.patch.occurred_at) }
       : {}),
   });
-  if (!updated) return { status: 'not_found' };
+  if (!updated) return expectedUpdatedAt ? { status: 'stale' } : { status: 'not_found' };
 
   return {
     status: 'ok',

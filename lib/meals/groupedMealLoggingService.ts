@@ -41,6 +41,7 @@
 
 import {
   createEntry,
+  getEntry,
   type JournalEntry,
   type JournalEntryPayload,
 } from '@/lib/journal/journalServerService';
@@ -114,6 +115,7 @@ export async function logMealDocumentForPerson(
    * subject's stored preference is used instead.
    */
   requestTimeZone?: string | null,
+  options?: { id?: string },
 ): Promise<JournalEntry> {
   const validated = validateGroupedMealLogInput(input);
   if (!validated.ok) throw new GroupedMealLogValidationError(validated.errors);
@@ -127,12 +129,21 @@ export async function logMealDocumentForPerson(
     instance_note: note,
   });
 
-  return createEntry({
-    personId,
-    entryType: 'intake',
-    occurredAt,
-    payload: payload as JournalEntryPayload,
-    requestTimeZone,
-    requestIsSubjectThemselves: true,
-  });
+  try {
+    return await createEntry({
+      id: options?.id,
+      personId,
+      entryType: 'intake',
+      occurredAt,
+      payload: payload as JournalEntryPayload,
+      requestTimeZone,
+      requestIsSubjectThemselves: true,
+    });
+  } catch (error) {
+    if (options?.id) {
+      const existing = await getEntry(personId, options.id);
+      if (existing) return existing;
+    }
+    throw error;
+  }
 }
