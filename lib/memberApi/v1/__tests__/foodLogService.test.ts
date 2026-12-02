@@ -152,6 +152,17 @@ function harness(options?: {
 }
 
 describe('member API v1 food log', () => {
+  const previousSite = process.env.NEXT_PUBLIC_SITE_URL;
+
+  beforeAll(() => {
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://fine-diet-member-qa.vercel.app';
+  });
+
+  afterAll(() => {
+    if (previousSite == null) delete process.env.NEXT_PUBLIC_SITE_URL;
+    else process.env.NEXT_PUBLIC_SITE_URL = previousSite;
+  });
+
   it('logs 150g as 300 kcal and 15g protein, then corrects and undoes only that entry', async () => {
     const { api, rows } = harness();
     const member = ctx(A);
@@ -166,6 +177,10 @@ describe('member API v1 food log', () => {
       calories: 300, protein_g: 15, carbs_g: 0, fat_g: 7.5, fiber_g: 0, quantity_g: 150,
     });
     expect(preview.confirmation.path).toBe(`/app/log/confirm/${preview.preview_id}`);
+    expect(preview.expires_at).toBe('2026-06-02T15:15:00.000Z');
+    expect(preview.confirmation.url).toBe(
+      `https://fine-diet-member-qa.vercel.app/app/log/confirm/${preview.preview_id}`,
+    );
 
     await expect(api.commitFoodLog(member, {
       preview_id: preview.preview_id,

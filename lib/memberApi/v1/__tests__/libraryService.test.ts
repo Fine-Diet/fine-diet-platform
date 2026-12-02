@@ -160,6 +160,7 @@ describe('member library A2', () => {
       uncertainty: 'about 15%',
     });
     expect(preview.summary).toContain('unverified');
+    expect(preview.expires_at).toBe('2026-06-02T15:05:00.000Z');
     const saved = await commit(api, A, preview.preview_id, 'food-key-0001') as {
       food_id: string;
       verified: boolean;

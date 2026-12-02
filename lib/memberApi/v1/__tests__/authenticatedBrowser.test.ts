@@ -10,6 +10,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { APP_ROUTE_BUILDERS } from '@/lib/routes/appRoutes';
+import { formatJournalWhen } from '@/lib/memberApi/v1/confirmPresentation';
 
 const PREVIEW = '11111111-1111-4111-8111-111111111111';
 const ENTRY = '22222222-2222-4222-8222-222222222222';
@@ -30,15 +31,15 @@ describe('authenticated synthetic member pages', () => {
   beforeAll(async () => {
     const confirmPage = require('@/pages/app/log/confirm/[previewId]').default;
     const consentPage = require('@/pages/member/oauth/consent').default;
-    const confirm = renderToStaticMarkup(createElement(confirmPage, {
+    const confirmProps = {
       previewId: PREVIEW,
       csrfToken: 'csrf-synthetic',
       action: 'commit_food_log',
-      target: 'Food log',
+      email: 'synthetic-a@example.test',
       occurredAt: '2026-06-02T15:00:00.000Z',
       timeZone: 'America/Chicago',
-      summary: 'Synthetic member A',
-      unavailable: false,
+      expiresAt: '2026-06-02T15:15:00.000Z',
+      committable: true,
       items: [{
         food_id: '66666666-6666-4666-8666-666666666666',
         name: 'Roasted chicken',
@@ -46,7 +47,10 @@ describe('authenticated synthetic member pages', () => {
         unit: 'g',
         consumed: { calories: 300, protein_g: 15, carbs_g: 0, fat_g: 7.5, fiber_g: 0 },
       }],
-    }));
+    };
+    const confirm = renderToStaticMarkup(createElement(confirmPage, { ...confirmProps, state: 'review' }));
+    const cancelled = renderToStaticMarkup(createElement(confirmPage, { ...confirmProps, state: 'cancelled' }));
+    const approved = renderToStaticMarkup(createElement(confirmPage, { ...confirmProps, state: 'approved' }));
     const consent = renderToStaticMarkup(createElement(consentPage, {
       uid: 'interaction-synthetic',
       clientId: 'synthetic-public',
@@ -68,6 +72,8 @@ describe('authenticated synthetic member pages', () => {
     const pages = new Map<string, string>([
       ['/app', hub],
       [`/app/log/confirm/${PREVIEW}`, confirm],
+      [`/app/log/confirm/${PREVIEW}?result=cancelled`, cancelled],
+      [`/app/log/confirm/${PREVIEW}?result=approved`, approved],
       ['/member/oauth/consent?uid=interaction-synthetic', consent],
       [journal, pageHtml('Journal', '<h1>Journal entry</h1><p>Synthetic member A</p><p>Roasted chicken</p>')],
       [meal, pageHtml('Meal', `<h1>Saved meal</h1><p>Synthetic member A</p><p>document ${MEAL}</p>`)],
@@ -134,11 +140,26 @@ describe('authenticated synthetic member pages', () => {
     const page = await signedInPage();
     await page.goto(`${origin}/app`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('link', { name: 'Confirm' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const approve = page.getByRole('button', { name: 'Approve this entry' });
+    await approve.scrollIntoViewIfNeeded();
+    expect(await approve.isVisible()).toBe(true);
     const confirmed = await page.locator('body').innerText();
+    expect(confirmed).toContain('Add this to your journal?');
     expect(confirmed).toContain('Roasted chicken');
     expect(confirmed).toContain('300 kcal');
-    expect(confirmed).toContain('Nothing is written until you submit.');
-    expect(confirmed).toContain('Synthetic member A');
+    expect(confirmed).toContain('7.5 g fat');
+    expect(confirmed).toContain(formatJournalWhen('2026-06-02T15:00:00.000Z', 'America/Chicago'));
+    expect(confirmed).not.toContain('2026-06-02T15:00:00.000Z');
+    expect(confirmed).toContain('synthetic-a@example.test is signed in.');
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    expect(page.url()).toContain('result=cancelled');
+    expect(await page.locator('body').innerText()).toContain('Nothing was approved and the journal was not changed.');
+    await page.goto(`${origin}/app/log/confirm/${PREVIEW}?result=approved`, { waitUntil: 'domcontentloaded' });
+    const approvedText = await page.locator('body').innerText();
+    expect(approvedText).toContain('ChatGPT can add this');
+    expect(approvedText).toContain('Return to ChatGPT');
+    expect(approvedText).not.toContain('saved to your journal');
 
     await page.goto(`${origin}/member/oauth/consent?uid=interaction-synthetic`, { waitUntil: 'domcontentloaded' });
     const consent = await page.locator('body').innerText();

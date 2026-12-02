@@ -84,7 +84,8 @@ describe('local MCP SDK harness for A2', () => {
           nutrients: { calories: 180, protein_g: 6, carbs_g: 30, fat_g: 4 },
         },
       });
-      const body = JSON.parse(textOf(preview as { content: Array<{ type: string; text?: string }> })) as {
+      const previewText = textOf(preview as { content: Array<{ type: string; text?: string }> });
+      const body = JSON.parse(previewText.slice(previewText.indexOf('{'))) as {
         confirmation?: { path?: string };
         preview_id?: string;
       };

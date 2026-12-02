@@ -246,7 +246,8 @@ function toolJson(result: { content?: unknown }): {
   entry_id: string;
 } {
   const content = result.content as Array<{ text: string }>;
-  return JSON.parse(content[0].text);
+  const text = content[0].text;
+  return JSON.parse(text.slice(text.indexOf('{')));
 }
 
 function journalFood(): MemberFood {

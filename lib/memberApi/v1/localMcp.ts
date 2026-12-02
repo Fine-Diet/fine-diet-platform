@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
+import { formatMemberToolText } from './confirmPresentation';
 import { MEMBER_API_V1_TOOLS, dispatchMemberTool } from './dispatch';
 import type { createMemberApi, MemberContext } from './foodLogService';
 
@@ -36,7 +37,7 @@ function toolResult(run: () => Promise<unknown>) {
   return async () => {
     try {
       const result = await run();
-      return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+      return { content: [{ type: 'text' as const, text: formatMemberToolText(result) }] };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Request failed.';
       return { content: [{ type: 'text' as const, text: JSON.stringify({ error: message }) }], isError: true };
@@ -132,7 +133,7 @@ export async function startLocalMemberMcp(
       }, async (args: Record<string, unknown>) => {
         try {
           const result = await dispatchMemberTool(api, ctx, name, args ?? {});
-          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+          return { content: [{ type: 'text' as const, text: formatMemberToolText(result) }] };
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Request failed.';
           return { content: [{ type: 'text' as const, text: JSON.stringify({ error: message }) }], isError: true };

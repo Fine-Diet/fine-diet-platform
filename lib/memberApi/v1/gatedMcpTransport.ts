@@ -12,6 +12,7 @@ import {
 } from '@/lib/memberApi/oauth/resourceServer';
 import type { OauthProvider } from '@/lib/memberApi/oauth/provider';
 
+import { formatMemberToolText } from './confirmPresentation';
 import { dispatchMemberTool } from './dispatch';
 import { externalToolNames } from './externalTools';
 import type { createMemberApi, MemberContext } from './foodLogService';
@@ -130,7 +131,7 @@ export async function serveGatedMemberMcp(
       delete safe.person_id;
       try {
         const result = await dispatchMemberTool(deps.api, ctx, name, safe);
-        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+        return { content: [{ type: 'text' as const, text: formatMemberToolText(result) }] };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Request failed.';
         return { content: [{ type: 'text' as const, text: JSON.stringify({ error: message }) }], isError: true };

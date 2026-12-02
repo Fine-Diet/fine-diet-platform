@@ -98,7 +98,8 @@ describe('local MCP SDK harness', () => {
           time_zone: 'America/Chicago',
         },
       });
-      const previewBody = JSON.parse((preview.content as Array<{ text: string }>)[0].text);
+      const previewText = (preview.content as Array<{ text: string }>)[0].text;
+      const previewBody = JSON.parse(previewText.slice(previewText.indexOf('{')));
       expect(previewBody.confirmation.path).toContain('/app/log/confirm/');
       const commit = await client.callTool({
         name: 'commit_food_log',

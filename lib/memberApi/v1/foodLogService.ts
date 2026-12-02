@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
 
+import { confirmationUrlFor } from './confirmPresentation';
+
 import { logDraftJournalId } from '@/lib/logDraft/logDraftIds';
 import { APP_ROUTE_BUILDERS } from '@/lib/routes/appRoutes';
 import { calculateDailyTotals, type JournalEntry } from '@/lib/journal/types';
@@ -202,6 +204,8 @@ export interface MemberApiDependencies {
 const SEARCH_CAP = 20;
 const ITEM_CAP = 10;
 const PREVIEW_MS = 5 * 60 * 1000;
+const JOURNAL_PREVIEW_MS = 15 * 60 * 1000;
+const JOURNAL_PREVIEW_ACTIONS = new Set(['commit_food_log', 'correct_food_log', 'undo_food_log']);
 
 interface ConsumedSnapshot {
   calories: number | null;
@@ -862,11 +866,26 @@ async function persistPreview(
     payloadDigest: requestHash(payload),
     payload,
     status: 'pending',
-    expiresAt: new Date(now.getTime() + PREVIEW_MS).toISOString(),
+    expiresAt: new Date(now.getTime() + previewLifetimeMs(body.action)).toISOString(),
     confirmedAt: null,
   };
   await deps.store.savePreview(preview);
   return preview;
+}
+
+function previewLifetimeMs(action: StoredPreview['action']): number {
+  return JOURNAL_PREVIEW_ACTIONS.has(action) ? JOURNAL_PREVIEW_MS : PREVIEW_MS;
+}
+
+function confirmationFields(previewId: string) {
+  const path = `/app/log/confirm/${previewId}`;
+  const url = confirmationUrlFor(previewId);
+  return {
+    method: 'first_party_page' as const,
+    path,
+    ...(url ? { url } : {}),
+    preview_id: previewId,
+  };
 }
 
 function publicPreview(preview: StoredPreview, now: Date) {
@@ -894,11 +913,7 @@ function publicPreview(preview: StoredPreview, now: Date) {
       target: payload.summary ?? 'Saved item',
       occurred_at: null,
       time_zone: null,
-      confirmation: {
-        method: 'first_party_page',
-        path: `/app/log/confirm/${preview.id}`,
-        preview_id: preview.id,
-      },
+      confirmation: confirmationFields(preview.id),
       server_now: now.toISOString(),
     };
   }
@@ -923,11 +938,7 @@ function publicPreview(preview: StoredPreview, now: Date) {
     })),
     summary: null,
     warning: null,
-    confirmation: {
-      method: 'first_party_page',
-      path: `/app/log/confirm/${preview.id}`,
-      preview_id: preview.id,
-    },
+    confirmation: confirmationFields(preview.id),
     server_now: now.toISOString(),
   };
 }

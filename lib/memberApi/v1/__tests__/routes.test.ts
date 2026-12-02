@@ -11,6 +11,7 @@ import attachMealHandler from '@/pages/api/member/v1/plans/meals/attach';
 import pantryHandler from '@/pages/api/member/v1/pantry';
 import acquireHandler from '@/pages/api/member/v1/groceries/acquire';
 import mcpHandler from '@/pages/api/mcp';
+import { confirmCookieValue, issueConfirmToken } from '../confirmCsrf';
 import { memberMcpTransportMode } from '../gatedMcpTransport';
 import { mcpExternalExposureAllowed } from '../oauthContainment';
 
@@ -29,6 +30,11 @@ function response() {
     },
     setHeader(name: string, value: string) {
       this.headers[name] = value;
+      return this;
+    },
+    redirect(code: number, location: string) {
+      this.statusCode = code;
+      this.headers.Location = location;
       return this;
     },
   };
@@ -93,6 +99,99 @@ describe('member API routes stay gated', () => {
       error: 'not_authorized',
       message: 'Confirmation must come from the review page.',
     });
+  });
+
+  it('redirects a browser confirmation and keeps a JSON confirmation as JSON', async () => {
+    process.env.MEMBER_API_V1_WRITES_ENABLED = 'true';
+    const previewId = '11111111-1111-4111-8111-111111111111';
+    const token = issueConfirmToken();
+    const cookies = { fd_member_confirm: confirmCookieValue(previewId, token) };
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@/lib/authServer', () => ({
+        getCurrentUserWithRoleFromApi: async () => ({ id: 'user-1', email: 'synthetic-chatgpt-qa@example.com' }),
+      }));
+      jest.doMock('@/lib/memberApi/v1/runtime', () => ({
+        memberContextFromAuthUser: async () => ({
+          authUserId: 'user-1',
+          personId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          connectionId: 'connection-1',
+          scopes: ['food.read', 'journal.read', 'journal.write'],
+          grantSource: 'entitlement',
+        }),
+        memberApiForRequest: () => ({
+          confirmSignedInPreview: async () => ({
+            preview_id: previewId,
+            status: 'confirmed',
+            connection_id: 'connection-1',
+          }),
+        }),
+      }));
+      const { default: handler } = await import('@/pages/api/member/v1/food-log/confirm');
+      const browser = response();
+      await handler({
+        method: 'POST',
+        body: { preview_id: previewId, csrf_token: token, response: 'page' },
+        cookies,
+        headers: { accept: 'application/json' },
+      } as unknown as NextApiRequest, browser as unknown as NextApiResponse);
+      expect(browser.statusCode).toBe(303);
+      expect(browser.headers.Location).toBe(`/app/log/confirm/${previewId}?result=approved`);
+      expect(browser.headers.Location).not.toContain('csrf');
+
+      const json = response();
+      await handler({
+        method: 'POST',
+        body: { preview_id: previewId, csrf_token: token },
+        cookies,
+        headers: { accept: 'application/json' },
+      } as unknown as NextApiRequest, json as unknown as NextApiResponse);
+      expect(json.statusCode).toBe(200);
+      expect(json.body).toEqual({
+        preview_id: previewId,
+        status: 'confirmed',
+        connection_id: 'connection-1',
+      });
+    });
+    delete process.env.MEMBER_API_V1_WRITES_ENABLED;
+  });
+
+  it('sends an expired browser confirmation back to the page without a token', async () => {
+    process.env.MEMBER_API_V1_WRITES_ENABLED = 'true';
+    const previewId = '11111111-1111-4111-8111-111111111111';
+    const token = issueConfirmToken();
+    await jest.isolateModulesAsync(async () => {
+      const { MemberApiError: IsolatedError } = await import('../errors');
+      const expired = new IsolatedError('expired', 'Preview expired.', 409);
+      jest.doMock('@/lib/authServer', () => ({
+        getCurrentUserWithRoleFromApi: async () => ({ id: 'user-1', email: 'synthetic-chatgpt-qa@example.com' }),
+      }));
+      jest.doMock('@/lib/memberApi/v1/runtime', () => ({
+        memberContextFromAuthUser: async () => ({
+          authUserId: 'user-1',
+          personId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          connectionId: 'connection-1',
+          scopes: ['food.read', 'journal.read', 'journal.write'],
+          grantSource: 'entitlement',
+        }),
+        memberApiForRequest: () => ({
+          confirmSignedInPreview: async () => {
+            throw expired;
+          },
+        }),
+      }));
+      const { default: handler } = await import('@/pages/api/member/v1/food-log/confirm');
+      const res = response();
+      await handler({
+        method: 'POST',
+        body: { preview_id: previewId, csrf_token: token, response: 'page' },
+        cookies: { fd_member_confirm: confirmCookieValue(previewId, token) },
+        headers: { accept: 'text/html' },
+      } as unknown as NextApiRequest, res as unknown as NextApiResponse);
+      expect(res.statusCode).toBe(303);
+      expect(res.headers.Location).toBe(`/app/log/confirm/${previewId}?result=expired`);
+      expect(JSON.stringify(res.headers)).not.toContain(token);
+    });
+    delete process.env.MEMBER_API_V1_WRITES_ENABLED;
   });
 
   it('hides plan, pantry, and grocery routes until their gates are on', async () => {
