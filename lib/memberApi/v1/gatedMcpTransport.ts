@@ -31,6 +31,11 @@ const SCHEMAS: Record<string, Record<string, z.ZodTypeAny>> = {
   correct_food_log_entry: {
     entry_id: z.string(),
     expected_version: z.string(),
+    food_id: z.string(),
+    quantity: z.number(),
+    unit: z.string(),
+    occurred_at: z.string(),
+    time_zone: z.string(),
     person_id: z.string().optional(),
   },
   undo_food_log_entry: { entry_id: z.string(), expected_version: z.string(), person_id: z.string().optional() },
