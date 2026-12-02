@@ -5,14 +5,19 @@ import protectedResource from '@/pages/api/member/mcp/protected-resource';
 import { EXTERNAL_SCOPES } from '@/lib/memberApi/oauth/constants';
 import { mcpExternalExposureAllowed } from '../oauthContainment';
 import { externalToolNames } from '../externalTools';
-import { productionMemberMcpDecision } from '../productionMcpGate';
+import {
+  PAYMENTS_QA_PROJECT_ID,
+  PAYMENTS_QA_SUPABASE_HOST,
+  PRODUCTION_PROJECT_ID,
+  productionMemberMcpDecision,
+} from '../productionMcpGate';
 import { qaMemberMcpDecision } from '../qaMcpGate';
 
 const PRODUCTION_ENV = {
   MEMBER_MCP_PRODUCTION_TRANSPORT: 'true',
   MEMBER_OAUTH_ENABLED: 'true',
   VERCEL_ENV: 'production',
-  VERCEL_PROJECT_ID: 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I',
+  VERCEL_PROJECT_ID: PRODUCTION_PROJECT_ID,
   NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co',
   NEXT_PUBLIC_SITE_URL: 'https://myfinediet.com',
   MEMBER_OAUTH_ISSUER: 'https://myfinediet.com/api/member/oauth',
@@ -60,6 +65,7 @@ describe('production MCP gate', () => {
   });
 
   it('stays closed by default, on QA identity, and on the payments project', () => {
+    expect(PAYMENTS_QA_PROJECT_ID).not.toBe(PRODUCTION_PROJECT_ID);
     expect(productionMemberMcpDecision(process.env).open).toBe(false);
     expect(mcpExternalExposureAllowed()).toBe(false);
     Object.assign(process.env, PRODUCTION_ENV, {
@@ -76,8 +82,8 @@ describe('production MCP gate', () => {
     expect(mcpExternalExposureAllowed()).toBe(false);
 
     Object.assign(process.env, PRODUCTION_ENV);
-    process.env.VERCEL_PROJECT_ID = 'prj_dhm3g8xGGRQaPbpcgQmQwnSe7qU2';
-    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://ikvkqpbwlpevqlshdkdz.supabase.co';
+    process.env.VERCEL_PROJECT_ID = PAYMENTS_QA_PROJECT_ID;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = `https://${PAYMENTS_QA_SUPABASE_HOST}`;
     expect(productionMemberMcpDecision(process.env).open).toBe(false);
     expect(qaMemberMcpDecision(process.env).open).toBe(false);
   });

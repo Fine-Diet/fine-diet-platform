@@ -58,13 +58,9 @@ export function productionMemberMcpDecision(env: NodeJS.ProcessEnv): ProductionM
   if (env.MEMBER_OAUTH_ENABLED !== 'true') return closed;
   if (env.VERCEL_ENV !== 'production') return closed;
   const projectId = (env.VERCEL_PROJECT_ID || '').trim();
-  if (projectId !== PRODUCTION_PROJECT_ID || projectId === PAYMENTS_QA_PROJECT_ID) return closed;
+  if (projectId !== PRODUCTION_PROJECT_ID) return closed;
   const supabase = originOnly(env.NEXT_PUBLIC_SUPABASE_URL);
-  if (
-    !supabase
-    || supabase.hostname !== PRODUCTION_SUPABASE_HOST
-    || supabase.hostname === PAYMENTS_QA_SUPABASE_HOST
-  ) return closed;
+  if (!supabase || supabase.hostname !== PRODUCTION_SUPABASE_HOST) return closed;
   const site = originOnly(env.NEXT_PUBLIC_SITE_URL);
   if (!site || site.origin !== PRODUCTION_SITE_ORIGIN) return closed;
   const issuer = httpsUrl(env.MEMBER_OAUTH_ISSUER);
