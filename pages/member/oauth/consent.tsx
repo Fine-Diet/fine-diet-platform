@@ -1,6 +1,7 @@
 import type { GetServerSideProps } from 'next';
 import Head from 'next/head';
 
+import { canaryAccountAllowed } from '@/lib/memberApi/oauth/canaryAccount';
 import { loginRedirectForConsent } from '@/lib/memberApi/oauth/consent';
 import { isExternalScope } from '@/lib/memberApi/oauth/constants';
 import { memberOauthEnabled } from '@/lib/memberApi/oauth/flags';
@@ -56,6 +57,7 @@ export const getServerSideProps: GetServerSideProps<ConsentPageProps> = async (c
   if (!user) {
     return { redirect: { destination: loginRedirectForConsent(uid), permanent: false } };
   }
+  if (!canaryAccountAllowed(user.id)) return { notFound: true };
   try {
     const { getMemberOauthRuntime } = await import('@/lib/memberApi/oauth/runtime');
     const runtime = await getMemberOauthRuntime();

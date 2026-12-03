@@ -6,7 +6,7 @@ import { buttonClassNames } from '@/components/ui/Button';
 import { confirmCookieHeader, issueConfirmToken } from '@/lib/memberApi/v1/confirmCsrf';
 import { formatApproveBy, formatJournalWhen, formatNutrientLine } from '@/lib/memberApi/v1/confirmPresentation';
 import { confirmLoginRedirect } from '@/lib/memberApi/v1/confirmReturn';
-import { memberApiWritesEnabled } from '@/lib/memberApi/v1/flags';
+import { canaryConfirmAccess } from '@/lib/memberApi/oauth/canaryAccount';
 import { memberApiForRequest, memberContextFromAuthUser } from '@/lib/memberApi/v1/runtime';
 
 interface ConfirmNutrients {
@@ -200,10 +200,11 @@ export default function ConfirmFoodLogPage({
 export async function getServerSideProps(
   context: GetServerSidePropsContext,
 ): Promise<GetServerSidePropsResult<ConfirmPageProps>> {
-  if (!memberApiWritesEnabled()) return { notFound: true };
   const previewId = typeof context.params?.previewId === 'string' ? context.params.previewId : '';
   const user = await getCurrentUserWithRoleFromSSR(context);
-  if (!user) {
+  const access = canaryConfirmAccess(user?.id);
+  if (access === 'closed') return { notFound: true };
+  if (access === 'login' || !user) {
     return { redirect: { destination: confirmLoginRedirect(previewId), permanent: false } };
   }
   const csrfToken = issueConfirmToken();
