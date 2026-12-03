@@ -8,3 +8,21 @@ export function canaryAccountAllowed(accountId: string | undefined, env: NodeJS.
   if (!accountId || accountId !== designated) return false;
   return true;
 }
+
+/**
+ * Journal confirmation stays on the writes flag for the website. With writes
+ * unset, only the designated canary can open it. Anyone else, including a
+ * signed-out visitor while OAuth is off, gets a closed route.
+ */
+export function canaryConfirmAccess(
+  accountId: string | undefined | null,
+  env: NodeJS.ProcessEnv = process.env,
+): 'open' | 'login' | 'closed' {
+  const writes = env.MEMBER_API_V1_WRITES_ENABLED === 'true';
+  if (!accountId) {
+    if (writes || env.MEMBER_OAUTH_ENABLED === 'true') return 'login';
+    return 'closed';
+  }
+  if (writes || canaryAccountAllowed(accountId, env)) return 'open';
+  return 'closed';
+}

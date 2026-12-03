@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { revokeClientGrants } from '@/lib/memberApi/oauth/adapter';
+import { canaryAccountAllowed } from '@/lib/memberApi/oauth/canaryAccount';
 import { memberOauthEnabled } from '@/lib/memberApi/oauth/flags';
 import { rejectBearerCredential } from '@/lib/memberApi/v1/bearerRefusal';
 
@@ -19,8 +20,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const { getCurrentUserWithRoleFromApi } = await import('@/lib/authServer');
     const { getMemberOauthRuntime } = await import('@/lib/memberApi/oauth/runtime');
     const user = await getCurrentUserWithRoleFromApi(req, res);
-    if (!user) {
-      res.status(401).json({ error: 'not_authorized', message: 'Not authorized.' });
+    if (!user || !canaryAccountAllowed(user.id)) {
+      res.status(user ? 404 : 401).json({ error: user ? 'not_found' : 'not_authorized', message: user ? undefined : 'Not authorized.' });
       return;
     }
     const clientId = (req.body ?? {}).client_id;

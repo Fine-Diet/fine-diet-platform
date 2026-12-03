@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { rejectBearerCredential } from '@/lib/memberApi/v1/bearerRefusal';
 import { confirmTokenMatches } from '@/lib/memberApi/v1/confirmCsrf';
 import { MemberApiError } from '@/lib/memberApi/v1/errors';
+import { canaryAccountAllowed } from '@/lib/memberApi/oauth/canaryAccount';
 import { memberApiWritesEnabled } from '@/lib/memberApi/v1/flags';
 import { sendMemberError } from '@/pages/api/member/v1/foods/search';
 
@@ -14,9 +15,17 @@ const PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
  * to the review page. JSON clients keep the status codes and bodies.
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse): Promise<void> {
-  if (req.method !== 'POST' || !memberApiWritesEnabled()) {
+  if (req.method !== 'POST') {
     res.status(404).json({ error: 'not_found' });
     return;
+  }
+  if (!memberApiWritesEnabled()) {
+    const { getCurrentUserWithRoleFromApi } = await import('@/lib/authServer');
+    const signedIn = await getCurrentUserWithRoleFromApi(req, res);
+    if (!canaryAccountAllowed(signedIn?.id)) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
   }
   if (rejectBearerCredential(req, res)) return;
   const body = (req.body ?? {}) as { preview_id?: unknown; csrf_token?: unknown; response?: unknown };
