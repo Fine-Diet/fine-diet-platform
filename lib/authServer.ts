@@ -31,6 +31,32 @@ export interface AuthenticatedUser {
  * Create a server-side Supabase client for API routes
  * Uses @supabase/ssr for proper cookie handling
  */
+function setCookieHeaderName(header: string): string {
+  return header.split(';', 1)[0]?.split('=', 1)[0] ?? '';
+}
+
+/**
+ * Node's setHeader replaces every Set-Cookie already on the response.
+ * A refreshed Supabase session is several cookies; each write has to keep the others.
+ */
+function appendSetCookieHeader(
+  res: {
+    getHeader(name: string): number | string | string[] | undefined;
+    setHeader(name: string, value: string | readonly string[]): void;
+  },
+  cookie: string,
+): void {
+  const current = res.getHeader('Set-Cookie');
+  const existing = Array.isArray(current)
+    ? current.map(String)
+    : typeof current === 'string'
+      ? [current]
+      : [];
+  const name = setCookieHeaderName(cookie);
+  const kept = existing.filter((header) => setCookieHeaderName(header) !== name);
+  res.setHeader('Set-Cookie', [...kept, cookie]);
+}
+
 export function createApiRouteCookieMethods(req: NextApiRequest, res: NextApiResponse) {
   return {
     getAll() {
@@ -306,13 +332,12 @@ function createServerClientForSSR(context: GetServerSidePropsContext) {
         return context.req.cookies[name] ?? undefined;
       },
       set(name: string, value: string, options: CookieOptions) {
-        // For SSR, we need to set cookies via response headers
         const cookieString = `${name}=${value}; Path=/; ${options.httpOnly ? 'HttpOnly;' : ''} ${options.secure ? 'Secure;' : ''} ${options.sameSite ? `SameSite=${options.sameSite};` : ''} ${options.maxAge ? `Max-Age=${options.maxAge};` : ''}`;
-        context.res.setHeader('Set-Cookie', cookieString);
+        appendSetCookieHeader(context.res, cookieString);
       },
       remove(name: string, options: CookieOptions) {
         const cookieString = `${name}=; Path=/; Max-Age=0; ${options.httpOnly ? 'HttpOnly;' : ''} ${options.secure ? 'Secure;' : ''}`;
-        context.res.setHeader('Set-Cookie', cookieString);
+        appendSetCookieHeader(context.res, cookieString);
       },
     },
   });
