@@ -62,6 +62,7 @@ interface OauthInteraction {
 interface OauthGrant {
   addResourceScope(resource: string, scope: string): void;
   rejectResourceScope(resource: string, scope: string): void;
+  rejectOIDCScope(scope: string): void;
   save(): Promise<string>;
 }
 
@@ -218,6 +219,9 @@ export async function applyMemberConsent(
   if (decision.rejected.length > 0) {
     grant.rejectResourceScope(input.resource, decision.rejected.join(' '));
   }
+  // Record a decision for the advertised openid scope so this interaction can
+  // finish. The grant keeps only the approved resource scopes.
+  if (requested.includes('openid')) grant.rejectOIDCScope('openid');
   const grantId = await grant.save();
   await provider.interactionFinished(
     req,
