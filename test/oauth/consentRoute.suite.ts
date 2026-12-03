@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -80,10 +82,6 @@ class Jar {
 
   header(): string {
     return [...this.values.entries()].map(([name, value]) => `${name}=${value}`).join('; ');
-  }
-
-  names(): string[] {
-    return [...this.values.keys()];
   }
 }
 
@@ -428,6 +426,90 @@ test('the consent page and Allow form complete through the consent route after a
   assert.equal(typeof token.refresh_token, 'string');
   assert.equal('id_token' in token, false);
   assert.ok(pageCookies.some((line) => line.startsWith(`${SESSION_COOKIE}.0=`)));
+});
+
+const chromeExecutable = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+test('Chrome submits the consent form through the route after a session refresh', { skip: !existsSync(chromeExecutable) }, async () => {
+  const account = { id: CANARY, email: 'synthetic@example.com' };
+  const seed: SessionSeed = {
+    accessToken: 'browser-access',
+    refreshToken: 'browser-refresh',
+    account,
+    expiresAt: Math.floor(Date.now() / 1000) - 120,
+  };
+  app.plant(seed);
+  const { verifier, challenge } = verifierPair();
+  const params = new URLSearchParams({
+    client_id: CLIENT,
+    redirect_uri: REDIRECT,
+    response_type: 'code',
+    scope: 'openid food.read journal.read journal.write',
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    resource: RESOURCE,
+    state: 'xyz',
+  });
+  const browser = await chromium.launch({
+    executablePath: chromeExecutable,
+    headless: true,
+  });
+  try {
+    const context = await browser.newContext();
+    const session = sessionCookie(seed);
+    const splitAt = session.indexOf('=');
+    await context.addCookies([{
+      name: session.slice(0, splitAt),
+      value: session.slice(splitAt + 1),
+      url: app.origin,
+    }]);
+    const page = await context.newPage();
+    const posted = page.waitForResponse((response) => (
+      response.url().startsWith(`${app.origin}/api/member/oauth/consent`)
+      && response.request().method() === 'POST'
+    ));
+    const loaded = await page.goto(`${app.origin}${constants.OAUTH_MOUNT_PATH}/auth?${params}`, { waitUntil: 'domcontentloaded' });
+    assert.equal(loaded?.status(), 200);
+    assert.equal(page.url().startsWith(`${app.origin}/member/oauth/consent?uid=`), true);
+    assert.equal(await page.locator('input[name="scopes"]').count(), 3);
+    await page.getByRole('button', { name: 'Allow' }).click();
+    const response = await posted;
+    const location = response.headers().location ?? '';
+    let error: string | null = null;
+    if (response.status() !== 303) {
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      error = body.error ?? null;
+    }
+    const locationUrl = location ? new URL(location, app.origin) : null;
+    assert.equal(response.status(), 303, error ?? '');
+    assert.equal(locationUrl?.pathname.startsWith('/api/member/oauth/auth/') ?? false, true);
+    await page.waitForURL((url) => url.origin === 'https://chatgpt.com', { timeout: 5000 }).catch(() => undefined);
+    const callback = new URL(page.url());
+    assert.equal(`${callback.origin}${callback.pathname}`, REDIRECT);
+    assert.equal(callback.searchParams.get('error'), null);
+    assert.equal(callback.searchParams.get('state'), 'xyz');
+    assert.equal(callback.searchParams.has('code'), true);
+    const exchanged = await fetch(`${app.origin}${constants.OAUTH_MOUNT_PATH}/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: callback.searchParams.get('code') ?? '',
+        redirect_uri: REDIRECT,
+        client_id: CLIENT,
+        code_verifier: verifier,
+        resource: RESOURCE,
+      }),
+    });
+    const token = await exchanged.json() as { scope?: string; access_token?: string; refresh_token?: string; error?: string };
+    assert.equal(exchanged.status, 200, token.error ?? '');
+    assert.equal(token.scope, 'food.read journal.read journal.write');
+    assert.equal(token.access_token?.includes('.') ?? true, false);
+    assert.equal(typeof token.refresh_token, 'string');
+    assert.equal('id_token' in token, false);
+  } finally {
+    await browser.close();
+  }
 });
 
 test('the consent route rejects an interaction id that does not match the session', async () => {
