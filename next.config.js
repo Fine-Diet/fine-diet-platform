@@ -43,7 +43,7 @@ const nextConfig = {
     return [
       {
         source: '/.well-known/oauth-authorization-server/api/member/oauth',
-        destination: '/api/member/oauth/.well-known/oauth-authorization-server',
+        destination: '/api/member/oauth/authorization-server-metadata',
       },
       {
         source: '/.well-known/oauth-protected-resource/api/mcp',
