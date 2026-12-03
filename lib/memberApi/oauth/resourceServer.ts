@@ -1,5 +1,6 @@
 import type { MemberContext } from '@/lib/memberApi/v1/foodLogService';
 
+import { canaryAccountAllowed } from './canaryAccount';
 import type { OauthAccessToken, OauthProvider } from './provider';
 import { isExternalScope, type ExternalScope } from './constants';
 import { looksLikeSupabaseCredential } from './containment';
@@ -51,6 +52,7 @@ export async function memberContextFromAccessToken(
   if (scopes.length === 0 || scopes.some((scope) => !isExternalScope(scope))) {
     throw new MemberResourceError('invalid_token');
   }
+  if (!canaryAccountAllowed(token.accountId)) throw new MemberResourceError('invalid_token');
   const connectionId = externalConnectionId(token.grantId);
   let person: PersonResolution;
   try {

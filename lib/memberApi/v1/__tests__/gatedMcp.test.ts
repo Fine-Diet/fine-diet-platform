@@ -54,6 +54,17 @@ function provider(): OauthProvider {
 }
 
 describe('gated member MCP transport', () => {
+  const previousCanary = process.env.MEMBER_CANARY_AUTH_USER_ID;
+
+  beforeAll(() => {
+    process.env.MEMBER_CANARY_AUTH_USER_ID = 'auth-a';
+  });
+
+  afterAll(() => {
+    if (previousCanary === undefined) delete process.env.MEMBER_CANARY_AUTH_USER_ID;
+    else process.env.MEMBER_CANARY_AUTH_USER_ID = previousCanary;
+  });
+
   it('keeps external tools inside the token scopes and the token person', () => {
     expect(externalToolNames(['food.read'])).toEqual(['search_foods']);
     expect(externalToolNames(['journal.write'])).toEqual([
@@ -115,14 +126,10 @@ describe('gated member MCP transport', () => {
       });
       expect(seen).toEqual([PERSON_A]);
 
-      const journal = await connect('opaque-journal-b');
-      const journalTools = await journal.listTools();
-      expect(journalTools.tools.map((tool) => tool.name)).not.toContain('search_foods');
-      expect(journalTools.tools.map((tool) => tool.name)).not.toContain('create_personal_food');
+      await expect(connect('opaque-journal-b')).rejects.toThrow();
       await expect(connect('opaque-food-write')).rejects.toThrow();
       await expect(connect('opaque-other')).rejects.toThrow();
       await food.close();
-      await journal.close();
     } finally {
       await gated.close();
     }

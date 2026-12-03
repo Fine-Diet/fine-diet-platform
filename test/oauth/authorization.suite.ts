@@ -38,6 +38,7 @@ const resourceServer = unwrap(resourceServerMod);
 const RESOURCE = 'https://member.example.test/api/mcp';
 const REDIRECT = 'http://127.0.0.1:8765/callback';
 const ACCOUNT = 'auth-user-synthetic-1';
+process.env.MEMBER_CANARY_AUTH_USER_ID = ACCOUNT;
 const PERSON = 'person-synthetic-1';
 const CLIENT = 'synthetic-public';
 
@@ -90,6 +91,7 @@ async function call(origin: string, jar: Jar, url: string, opts: { method?: stri
 async function boot(options?: {
   accessToken?: number;
   approved?: string[];
+  accountId?: string;
   store?: ReturnType<typeof adapter.createMemoryOauthStore>;
 }) {
   const store = options?.store ?? adapter.createMemoryOauthStore();
@@ -122,7 +124,7 @@ async function boot(options?: {
     const url = req.url ?? '';
     if (url.startsWith('/member/oauth/consent/finish')) {
       oauthProvider.applyMemberConsent(provider, req, res, {
-        accountId: ACCOUNT,
+        accountId: options?.accountId ?? ACCOUNT,
         approvedScopes: options?.approved ?? ['food.read'],
         resource: RESOURCE,
       }).catch((error: unknown) => {
@@ -305,6 +307,80 @@ test('consent issues a resource-bound opaque token for the approved scope only',
     assert.match(afterReuse.text, /invalid_grant/);
   } finally {
     await app.close();
+  }
+});
+
+test('another account cannot consent, refresh, or execute a tool', async () => {
+  const app = await boot({ accountId: 'auth-user-other' });
+  try {
+    const { challenge } = verifierPair();
+    const params = new URLSearchParams({
+      client_id: CLIENT,
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      scope: 'food.read journal.read',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: RESOURCE,
+      state: 'xyz',
+    });
+    const started = await app.request(`${constants.OAUTH_MOUNT_PATH}/auth?${params}`);
+    assert.ok(started.location?.includes('/member/oauth/consent'));
+    const finish = new URL(started.location ?? '', app.origin);
+    finish.pathname = '/member/oauth/consent/finish';
+    const denied = await app.request(finish.href, { method: 'POST' });
+    assert.equal(denied.status, 303, denied.text);
+    let location = new URL(denied.location ?? '', app.origin);
+    let hops = 0;
+    while (location.origin === new URL(app.origin).origin && hops < 4) {
+      const followed = await app.request(location.href);
+      if (!followed.location) {
+        assert.equal(followed.status >= 400, true, followed.text);
+        location = new URL('http://127.0.0.1/closed');
+        break;
+      }
+      location = new URL(followed.location, app.origin);
+      hops += 1;
+    }
+    if (location.hostname !== '127.0.0.1' || location.pathname !== '/closed') {
+      assert.equal(location.searchParams.get('code'), null);
+      assert.equal(location.searchParams.get('error'), 'access_denied');
+    }
+    assert.equal((await app.store.dump()).includes('auth-user-other'), false);
+  } finally {
+    await app.close();
+  }
+
+  const allowed = await boot();
+  try {
+    const issued = await authorize(allowed);
+    const token = await exchange(allowed, issued.redirected.searchParams.get('code') ?? '', issued.verifier);
+    const previous = process.env.MEMBER_CANARY_AUTH_USER_ID;
+    process.env.MEMBER_CANARY_AUTH_USER_ID = 'auth-user-other';
+    try {
+      const refreshed = await allowed.request(`${constants.OAUTH_MOUNT_PATH}/token`, form({
+        grant_type: 'refresh_token',
+        refresh_token: token.refresh_token,
+        client_id: CLIENT,
+        resource: RESOURCE,
+      }));
+      assert.equal(refreshed.status, 400);
+      assert.match(refreshed.text, /invalid_grant/);
+      await assert.rejects(
+        resourceServer.authenticateOpaqueAccessToken(
+          allowed.provider,
+          token.access_token,
+          RESOURCE,
+          async () => ({ personId: PERSON }),
+          async () => ({ allowed: true, grantSource: 'entitlement' }),
+        ),
+        (error: unknown) => resourceCode(error, 'invalid_token'),
+      );
+    } finally {
+      process.env.MEMBER_CANARY_AUTH_USER_ID = previous;
+    }
+  } finally {
+    await allowed.close();
   }
 });
 

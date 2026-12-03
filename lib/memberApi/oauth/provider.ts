@@ -8,6 +8,7 @@ import {
   REFRESH_TOKEN_TTL_SECONDS,
 } from './constants';
 import { hashingAdapter, type OauthStore } from './adapter';
+import { canaryAccountAllowed } from './canaryAccount';
 import { type PublicOauthClient } from './clients';
 import { consentSubmission, partitionConsentScopes } from './consent';
 
@@ -150,6 +151,7 @@ export async function createMemberOauthProvider(options: MemberOauthProviderOpti
       },
     },
     async findAccount(_ctx: unknown, sub: string) {
+      if (!canaryAccountAllowed(sub)) return undefined;
       return {
         accountId: sub,
         async claims() {
@@ -190,6 +192,13 @@ export async function applyMemberConsent(
   input: { accountId: string; approvedScopes: string[]; resource: string },
 ): Promise<void> {
   const details = await provider.interactionDetails(req, res);
+  if (!canaryAccountAllowed(input.accountId)) {
+    await provider.interactionFinished(req, res, {
+      error: 'access_denied',
+      error_description: 'This account cannot connect an app.',
+    }, { mergeWithLastSubmission: false });
+    return;
+  }
   const requested = String(details.params.scope ?? '').split(' ').filter(Boolean);
   let decision: { approved: string[]; rejected: string[] };
   try {

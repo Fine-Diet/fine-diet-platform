@@ -7,6 +7,7 @@ import { parseClientAllowlist, type PublicOauthClient } from './clients';
  * registers it later. This module does not register a client and does not
  * read or write MEMBER_OAUTH_CLIENTS.
  */
+export const PRODUCTION_CHATGPT_CLIENT_ID = 'chatgpt-production';
 export const PRODUCTION_CHATGPT_REDIRECT_URI = 'https://chatgpt.com/connector_platform_oauth_redirect';
 
 export const PRODUCTION_CHATGPT_OAUTH_CLIENT_REQUIREMENTS = {

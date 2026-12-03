@@ -1,5 +1,6 @@
 import { parseClientAllowlist } from '../clients';
 import {
+  PRODUCTION_CHATGPT_CLIENT_ID,
   PRODUCTION_CHATGPT_OAUTH_CLIENT_REQUIREMENTS,
   PRODUCTION_CHATGPT_REDIRECT_URI,
   productionChatGptAllowlistEntry,
@@ -19,9 +20,9 @@ describe('production ChatGPT client requirements', () => {
     expect(JSON.stringify(PRODUCTION_CHATGPT_OAUTH_CLIENT_REQUIREMENTS)).not.toContain('food.write');
     expect(process.env.MEMBER_OAUTH_CLIENTS ?? '').not.toContain(PRODUCTION_CHATGPT_REDIRECT_URI);
 
-    const client = productionChatGptAllowlistEntry('operator-chosen-id');
+    const client = productionChatGptAllowlistEntry(PRODUCTION_CHATGPT_CLIENT_ID);
     expect(client).toEqual({
-      client_id: 'operator-chosen-id',
+      client_id: 'chatgpt-production',
       redirect_uris: [PRODUCTION_CHATGPT_REDIRECT_URI],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
