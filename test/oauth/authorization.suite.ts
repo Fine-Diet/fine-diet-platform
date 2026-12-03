@@ -615,6 +615,57 @@ test('simultaneous code and refresh exchanges issue once', async () => {
   }
 });
 
+test('allowing the three external scopes completes when openid is also requested', async () => {
+  const app = await boot({ approved: ['food.read', 'journal.read', 'journal.write'] });
+  try {
+    const { verifier, challenge } = verifierPair();
+    const params = new URLSearchParams({
+      client_id: CLIENT,
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      scope: 'openid food.read journal.read journal.write',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: RESOURCE,
+      state: 'xyz',
+    });
+    const started = await app.request(`${constants.OAUTH_MOUNT_PATH}/auth?${params}`);
+    assert.equal(started.status, 303, started.text);
+    const consent = new URL(started.location ?? '', app.origin);
+    const firstUid = consent.searchParams.get('uid');
+    assert.equal(consent.pathname, '/member/oauth/consent');
+    assert.ok(firstUid);
+    consent.pathname = '/member/oauth/consent/finish';
+    const allowed = await app.request(consent.href, { method: 'POST' });
+    assert.equal(allowed.status, 303, allowed.text);
+    const resumed = await app.request(allowed.location ?? '');
+    assert.equal(resumed.status, 303, resumed.text);
+    const redirected = new URL(resumed.location ?? '', app.origin);
+    assert.equal(redirected.origin + redirected.pathname, REDIRECT);
+    assert.equal(redirected.searchParams.get('uid'), null);
+    assert.equal(redirected.searchParams.get('error'), null);
+    assert.equal(redirected.searchParams.get('state'), 'xyz');
+    const code = redirected.searchParams.get('code');
+    assert.ok(code);
+    const response = await app.request(`${constants.OAUTH_MOUNT_PATH}/token`, form({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      client_id: CLIENT,
+      code_verifier: verifier,
+      resource: RESOURCE,
+    }));
+    assert.equal(response.status, 200, response.text);
+    const token = JSON.parse(response.text) as { access_token: string; refresh_token: string; scope: string; id_token?: string };
+    assert.equal(token.scope, 'food.read journal.read journal.write');
+    assert.equal(token.id_token, undefined);
+    assert.equal(token.access_token.includes('.'), false);
+    assert.ok(token.refresh_token);
+  } finally {
+    await app.close();
+  }
+});
+
 test('interaction cookie path covers the consent page and the Allow submission', async () => {
   const app = await boot();
   try {
