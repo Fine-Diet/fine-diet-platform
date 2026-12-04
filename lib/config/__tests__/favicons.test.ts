@@ -192,8 +192,12 @@ describe('adaptive favicon assets', () => {
       expect(points).toBeTruthy();
       expect(adaptive).toContain(points);
     }
-    expect(adaptive).toContain('x=".6" y=".75" width="511.55" height="511.55" fill="#f3f3ea"');
-    expect(adaptive).toContain('x="1.94" y=".75" width="511.55" height="511.55" fill="#302a21"');
+    expect(light).toContain('class="cls-2" x="1.94"');
+    expect(light).toContain('M254.19,230.5');
+    expect(dark).toContain('class="cls-1" x=".6"');
+    expect(dark).toContain('M252.86,230.5');
+    expect(adaptive).toContain('<g class="light-mode"><rect x="1.94" y=".75" width="511.55" height="511.55" fill="#302a21"/>');
+    expect(adaptive).toContain('<g class="dark-mode"><rect x=".6" y=".75" width="511.55" height="511.55" fill="#f3f3ea"/>');
   });
 
   it('ships 96px PNG fallbacks and a multi-size ico', () => {
@@ -213,7 +217,7 @@ describe('adaptive favicon assets', () => {
 });
 
 describe('adaptive favicon selection', () => {
-  it('uses the cream PNG for dark appearance and the espresso PNG for light appearance', () => {
+  it('uses the espresso PNG for light appearance and the cream PNG for dark appearance', () => {
     expect(explicitFaviconHref(false)).toBe(BROWSER_FAVICON.lightPng);
     expect(explicitFaviconHref(true)).toBe(BROWSER_FAVICON.darkPng);
   });

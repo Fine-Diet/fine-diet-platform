@@ -179,9 +179,9 @@ for (const [name, launch] of launches) {
       const fallback = await sampleImage(page, '/favicon.png');
       const cream = [243, 243, 234];
       const espresso = [48, 42, 33];
-      assert(near(light.background, cream), `light background ${light.background}`);
-      assert(near(dark.background, espresso), `dark background ${dark.background}`);
-      assert(near(fallback.background, cream), `fallback background ${fallback.background}`);
+      assert(near(light.background, espresso), `light background ${light.background}`);
+      assert(near(dark.background, cream), `dark background ${dark.background}`);
+      assert(near(fallback.background, espresso), `fallback background ${fallback.background}`);
       assert(light.background[3] === 255 && dark.background[3] === 255, 'background rectangles are opaque');
       return { light: light.bar, dark: dark.bar, fallback: fallback.bar };
     });
