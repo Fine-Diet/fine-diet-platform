@@ -3,7 +3,7 @@
  *
  * The adaptive SVG carries the founder-approved geometries:
  * espresso (#302A21) when the browser appearance is light, and cream
- * (#F4F3EA) when it is dark. Chrome, Firefox, and Edge honor the SVG
+ * (#F3F3EA) when it is dark. Chrome, Firefox, and Edge honor the SVG
  * `prefers-color-scheme` rule. Safari and other WebKit browsers do not
  * (WebKit bug 309949), so the boot script swaps in the explicit PNG for
  * the active appearance and follows later appearance changes.

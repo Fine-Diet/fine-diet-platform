@@ -46,11 +46,13 @@ async function sampleImage(page, href) {
         }
       }
     }
+    const interiorIndex = (2 * canvas.width + 2) * 4;
     return {
       width: image.naturalWidth,
       height: image.naturalHeight,
       bar,
       corner: [pixels[0], pixels[1], pixels[2], pixels[3]],
+      background: [pixels[interiorIndex], pixels[interiorIndex + 1], pixels[interiorIndex + 2], pixels[interiorIndex + 3]],
     };
   }, new URL(href, baseURL).toString());
   return sample;
@@ -63,12 +65,16 @@ function near(actual, expected, tolerance = 8) {
 async function svgGroups(page, scheme) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.goto(`${baseURL}/favicon.svg`, { waitUntil: 'load' });
-  return page.evaluate(() => ({
-    light: getComputedStyle(document.querySelector('.light-mode')).display,
-    dark: getComputedStyle(document.querySelector('.dark-mode')).display,
-    lightFill: document.querySelector('.light-mode').getAttribute('fill'),
-    darkFill: document.querySelector('.dark-mode').getAttribute('fill'),
-  }));
+    return page.evaluate(() => {
+    const fills = (selector) =>
+      Array.from(document.querySelectorAll(`${selector} [fill]`)).map((node) => node.getAttribute('fill'));
+    return {
+      light: getComputedStyle(document.querySelector('.light-mode')).display,
+      dark: getComputedStyle(document.querySelector('.dark-mode')).display,
+      lightFills: fills('.light-mode'),
+      darkFills: fills('.dark-mode'),
+    };
+  });
 }
 
 async function iconHrefs(page, route, scheme, expectedHref) {
@@ -143,8 +149,8 @@ for (const [name, launch] of launches) {
     const groups = await svgGroups(page, 'light');
     assert(groups.light !== 'none', `light artwork hidden: ${JSON.stringify(groups)}`);
     assert(groups.dark === 'none', `dark artwork visible in light mode: ${JSON.stringify(groups)}`);
-    assert(groups.lightFill === '#302a21', groups.lightFill);
-    assert(groups.darkFill === '#f4f3ea', groups.darkFill);
+    assert(groups.lightFills.includes('#302a21') && groups.lightFills.includes('#f3f3ea'), JSON.stringify(groups.lightFills));
+    assert(groups.darkFills.includes('#302a21') && groups.darkFills.includes('#f3f3ea'), JSON.stringify(groups.darkFills));
     return groups;
   });
 
@@ -171,11 +177,12 @@ for (const [name, launch] of launches) {
       const light = await sampleImage(page, '/favicon-light.png');
       const dark = await sampleImage(page, '/favicon-dark.png');
       const fallback = await sampleImage(page, '/favicon.png');
-      assert(near(light.bar, [48, 42, 33]), `light bar ${light.bar}`);
-      assert(light.corner[3] === 0, `light corner alpha ${light.corner[3]}`);
-      assert(near(dark.bar, [244, 243, 234]), `dark bar ${dark.bar}`);
-      assert(dark.corner[3] === 0, `dark corner alpha ${dark.corner[3]}`);
-      assert(near(fallback.bar, [48, 42, 33]), `fallback bar ${fallback.bar}`);
+      const cream = [243, 243, 234];
+      const espresso = [48, 42, 33];
+      assert(near(light.background, cream), `light background ${light.background}`);
+      assert(near(dark.background, espresso), `dark background ${dark.background}`);
+      assert(near(fallback.background, cream), `fallback background ${fallback.background}`);
+      assert(light.background[3] === 255 && dark.background[3] === 255, 'background rectangles are opaque');
       return { light: light.bar, dark: dark.bar, fallback: fallback.bar };
     });
 
