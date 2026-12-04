@@ -174,9 +174,11 @@ describe('adaptive favicon assets', () => {
     const adaptive = readPublic('favicon.svg');
 
     expect(light).toContain('fill: #302a21');
-    expect(dark).toContain('fill: #f4f3ea');
+    expect(light).toContain('fill: #f3f3ea');
+    expect(dark).toContain('fill: #f3f3ea');
+    expect(dark).toContain('fill: #302a21');
     expect(adaptive).toContain('fill="#302a21"');
-    expect(adaptive).toContain('fill="#f4f3ea"');
+    expect(adaptive).toContain('fill="#f3f3ea"');
     expect(adaptive).toContain('@media (prefers-color-scheme: dark)');
 
     const pathData = (svg: string) => svg.match(/<path[^>]*\sd="([^"]+)"/)?.[1];
@@ -190,8 +192,8 @@ describe('adaptive favicon assets', () => {
       expect(points).toBeTruthy();
       expect(adaptive).toContain(points);
     }
-    expect(adaptive).toContain('x="21" y="355.25" width="473.15" height="30.99"');
-    expect(adaptive).toContain('x="19.22" y="355.25" width="473.15" height="30.99"');
+    expect(adaptive).toContain('x=".6" y=".75" width="511.55" height="511.55" fill="#f3f3ea"');
+    expect(adaptive).toContain('x="1.94" y=".75" width="511.55" height="511.55" fill="#302a21"');
   });
 
   it('ships 96px PNG fallbacks and a multi-size ico', () => {
