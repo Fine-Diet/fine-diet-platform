@@ -354,6 +354,15 @@ if (prices.some((price) => price.stripePriceId !== null)) process.exit(2);`,
       },
     );
     expect(child.status).toBe(0);
+
+    const savedFile = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      state: { offers: Array<{ name: string }> };
+    };
+    const renamed = savedFile.state.offers.find((offer) => offer.name === 'Restart check');
+    if (!renamed) throw new Error('missing restart offer');
+    renamed.name = 'Seen from disk';
+    fs.writeFileSync(file, JSON.stringify(savedFile));
+    expect(getCommercialState().offers.some((offer) => offer.name === 'Seen from disk')).toBe(true);
   });
 
   test('an unreadable file is left unchanged and blocks the write', () => {

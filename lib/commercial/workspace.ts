@@ -52,6 +52,23 @@ function hydrate(): void {
 
 hydrate();
 
+/**
+ * Next compiles the page and the API separately, so each bundle has its own memory.
+ * Readers pull the local file on every call. That is how a write in one bundle
+ * shows up on the next page render. Memory-only tests do not have a file, so they stay put.
+ */
+function refreshFromDisk(): void {
+  const file = commercialWorkspaceFilePath();
+  if (!file || !commercialWorkspaceFileExists(file)) return;
+  try {
+    state = readCommercialWorkspaceFile(file);
+    persistenceBlockedReason = null;
+  } catch (error) {
+    persistenceBlockedReason =
+      error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
+  }
+}
+
 export function resetCommercialWorkspace(): void {
   const file = commercialWorkspaceFilePath();
   state = createFixtureState();
@@ -84,6 +101,7 @@ export function commercialPersistence(): {
   durable: boolean;
   blocked: string | null;
 } {
+  refreshFromDisk();
   const file = commercialWorkspaceFilePath();
   return {
     medium: file ? 'local_file' : 'memory',
@@ -93,10 +111,12 @@ export function commercialPersistence(): {
 }
 
 export function getCommercialState(): CommercialState {
+  refreshFromDisk();
   return structuredClone(state);
 }
 
 export function listOffers(nowIso: string): OfferView[] {
+  refreshFromDisk();
   return state.offers
     .map((offer) => decorateOffer(offer, nowIso))
     .sort((a, b) => {
@@ -221,6 +241,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
   }
 
+  refreshFromDisk();
   if (persistenceBlockedReason) {
     return { ok: false, code: 'LOCAL_FILE_UNREADABLE', message: persistenceBlockedReason };
   }
@@ -411,6 +432,7 @@ export function agreementSha256(body: string): string {
 }
 
 export function partnerDesk(viewer: PartnerViewer): PartnerDeskSlice {
+  refreshFromDisk();
   const visible = visiblePartnerIds(state.partners, viewer);
   const partner = state.partners.find((item) => visible.ids.includes(item.id)) ?? null;
   if (!partner) {
