@@ -11,6 +11,10 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import {
+  assessmentEventFailure,
+  buildAssessmentEventRows,
+} from '@/lib/commercial/assessmentEvents';
 
 interface EventPayload {
   assessmentType: string;
@@ -28,6 +32,7 @@ interface EventsPayload {
 interface EventsResponse {
   success: boolean;
   inserted?: number;
+  counted?: boolean;
   error?: string;
 }
 
@@ -60,18 +65,10 @@ export default async function handler(
       }
     }
 
-    // Prepare insert data
-    // Map to schema: event_name (NOT event_type), properties (NOT metadata)
-    const insertData = payload.events.map((event) => ({
-      assessment_type: event.assessmentType,
-      assessment_version: event.assessmentVersion || 1,
-      session_id: event.sessionId,
-      event_name: event.eventType,
-      primary_avatar: event.primaryAvatar || null,
-      properties: event.metadata || {},
-    }));
+    // Canonical columns from scripts/createAssessmentTables.sql.
+    // A failed insert is not a successful zero. Hosted schema was not confirmed.
+    const insertData = buildAssessmentEventRows(payload.events);
 
-    // Batch insert (best-effort)
     const { data, error: insertError } = await supabaseAdmin
       .from('assessment_events')
       .insert(insertData)
@@ -79,26 +76,19 @@ export default async function handler(
 
     if (insertError) {
       console.error('Error inserting assessment_events:', insertError);
-      // Return success anyway (best-effort)
-      return res.status(200).json({
-        success: true,
-        inserted: 0,
-        error: insertError.message,
-      });
+      return res.status(500).json(assessmentEventFailure(insertError.message));
     }
 
     return res.status(200).json({
       success: true,
       inserted: data?.length || 0,
+      counted: true,
     });
   } catch (error) {
     console.error('Events insert error:', error);
-    // Return success anyway (best-effort)
-    return res.status(200).json({
-      success: true,
-      inserted: 0,
-      error: error instanceof Error ? error.message : 'Unknown error occurred',
-    });
+    return res.status(500).json(
+      assessmentEventFailure(error instanceof Error ? error.message : 'Unknown error occurred'),
+    );
   }
 }
 

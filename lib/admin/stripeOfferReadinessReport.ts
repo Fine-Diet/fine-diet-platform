@@ -42,10 +42,25 @@ export interface StripeReadinessFinding {
   message: string;
 }
 
+export interface PriceOptionReadinessInput {
+  price_option_key: string;
+  offer_key: string;
+  is_active: boolean;
+  billing_model: string | null;
+  stripe_price_id?: string | null;
+}
+
+export interface ReadinessCoverage {
+  priceOptions?: PriceOptionReadinessInput[];
+  priceOptionsUnreadable?: boolean;
+}
+
 export interface StripeOfferReadinessReport {
   generated_at: string;
   offer_count: number;
   active_offer_count: number;
+  /** Whether active price options were included in this audit. */
+  price_option_coverage: 'not_provided' | 'checked' | 'unreadable';
   summary: {
     blocking_count: number;
     warning_count: number;
@@ -65,6 +80,54 @@ export interface StripeOfferReadinessReport {
 /** A canonical Stripe price ID looks like `price_XXXXXXXX`. */
 export function isStripePriceId(value: string | null | undefined): boolean {
   return /^price_[A-Za-z0-9]+$/.test(value?.trim() ?? '');
+}
+
+function auditPriceOptions(coverage: ReadinessCoverage): {
+  findings: StripeReadinessFinding[];
+  coverage: StripeOfferReadinessReport['price_option_coverage'];
+} {
+  if (coverage.priceOptionsUnreadable) {
+    return {
+      coverage: 'unreadable',
+      findings: [
+        {
+          severity: 'warning',
+          code: 'price_options_unreadable',
+          offer_key: null,
+          message: 'Price options could not be read, so this audit does not cover them.',
+        },
+      ],
+    };
+  }
+  if (!coverage.priceOptions) {
+    return { coverage: 'not_provided', findings: [] };
+  }
+  const findings: StripeReadinessFinding[] = [];
+  for (const option of coverage.priceOptions) {
+    if (!option.is_active) continue;
+    const model = option.billing_model;
+    if (model === 'installment' || model === 'intro_then_subscription') {
+      findings.push({
+        severity: 'blocking',
+        code: 'price_option_blocked_billing_model',
+        offer_key: option.offer_key,
+        message: `Active price option "${option.price_option_key}" uses ${model}, which checkout rejects. Quarterly, when sold, is a prepaid subscription interval, not an installment.`,
+      });
+      continue;
+    }
+    if (model === 'one_time' || model === 'subscription') {
+      const price = option.stripe_price_id?.trim() ?? '';
+      if (!price || !isStripePriceId(price)) {
+        findings.push({
+          severity: 'blocking',
+          code: 'price_option_missing_price_id',
+          offer_key: option.offer_key,
+          message: `Active price option "${option.price_option_key}" on "${option.offer_key}" has no usable Stripe price id. The parent offer row is not enough.`,
+        });
+      }
+    }
+  }
+  return { coverage: 'checked', findings };
 }
 
 function severityRank(severity: ReadinessSeverity): number {
@@ -181,6 +244,7 @@ export function buildStripeOfferReadinessReport(
   offers: StripeReadinessOfferInput[],
   mappings: OfferReadinessEntitlementMapping[],
   generatedAt: string = new Date().toISOString(),
+  coverage: ReadinessCoverage = {},
 ): StripeOfferReadinessReport {
   const auditOffers: OfferReadinessOffer[] = offers.map((o) => ({
     offer_key: o.offer_key,
@@ -235,6 +299,9 @@ export function buildStripeOfferReadinessReport(
     });
   }
 
+  const priceOptionFindings = auditPriceOptions(coverage);
+  findings.push(...priceOptionFindings.findings);
+
   for (const finding of typoOffers) {
     findings.push({
       severity: 'info',
@@ -258,6 +325,7 @@ export function buildStripeOfferReadinessReport(
     generated_at: generatedAt,
     offer_count: offers.length,
     active_offer_count: offers.filter((o) => o.is_active).length,
+    price_option_coverage: priceOptionFindings.coverage,
     summary: {
       blocking_count,
       warning_count,

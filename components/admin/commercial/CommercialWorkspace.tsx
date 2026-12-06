@@ -1,0 +1,679 @@
+import Link from 'next/link';
+import { useRouter } from 'next/router';
+import { FormEvent, useState } from 'react';
+
+import type { OperationalView } from '@/lib/commercial/operationalView';
+
+function formatRatio(value: number | null): string {
+  if (value == null) return '—';
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+function formatCents(cents: number | null): string {
+  if (cents == null) return '—';
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+export type CommercialSection =
+  | 'overview'
+  | 'pricing'
+  | 'traffic'
+  | 'landings'
+  | 'assessments'
+  | 'sales'
+  | 'financial'
+  | 'affiliates'
+  | 'agreements'
+  | 'targets';
+
+const NAV: Array<{ href: string; label: string; section: CommercialSection }> = [
+  { href: '/admin/commercial', label: 'Overview', section: 'overview' },
+  { href: '/admin/commercial/pricing', label: 'Pricing & offers', section: 'pricing' },
+  { href: '/admin/commercial/traffic', label: 'Traffic & conversion', section: 'traffic' },
+  { href: '/admin/commercial/landing-pages', label: 'Landing pages', section: 'landings' },
+  { href: '/admin/commercial/assessments', label: 'Assessments', section: 'assessments' },
+  { href: '/admin/commercial/sales', label: 'Sales & customers', section: 'sales' },
+  { href: '/admin/commercial/financial', label: 'Financial performance', section: 'financial' },
+  { href: '/admin/commercial/affiliates', label: 'Affiliates & partnerships', section: 'affiliates' },
+  { href: '/admin/commercial/agreements', label: 'Agreements', section: 'agreements' },
+  { href: '/admin/commercial/targets', label: 'Targets & planning', section: 'targets' },
+];
+
+export function AccessDenied() {
+  return (
+    <main className="min-h-screen bg-brand-50 px-6 py-16 text-brand-900">
+      <h1 className="text-3xl font-semibold">Commercial workspace</h1>
+      <p className="mt-3 max-w-xl text-brand-700">
+        This workspace is limited to admins. Editors keep the rest of the CMS and do not see commercial finance or partner records.
+      </p>
+      <Link href="/admin" className="mt-6 inline-block text-sm font-medium underline">
+        Back to admin
+      </Link>
+    </main>
+  );
+}
+
+export function CommercialWorkspace({
+  section,
+  view,
+  email,
+}: {
+  section: CommercialSection;
+  view: OperationalView;
+  email: string;
+}) {
+  return (
+    <div className="min-h-screen bg-brand-50 text-brand-900 lg:grid lg:grid-cols-[240px_1fr]">
+      <aside className="bg-brand-900 text-brand-50 px-4 py-6">
+        <p className="font-serif text-xl">Fine Diet</p>
+        <p className="mt-1 text-xs uppercase tracking-wide text-accent-300">Commercial</p>
+        <nav className="mt-6 space-y-1">
+          {NAV.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`block rounded-md px-3 py-2 text-sm ${
+                item.section === section ? 'bg-brand-700 text-white' : 'text-brand-100 hover:bg-brand-800'
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <Link href="/admin" className="mt-8 block text-xs text-accent-300 underline">
+          CMS hub
+        </Link>
+      </aside>
+      <div className="px-4 py-6 sm:px-8">
+        <div className="mb-4 rounded-md bg-neutral-900 px-4 py-3 text-sm text-brand-50">{view.banner}</div>
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <p className="text-xs uppercase tracking-wide text-accent-700">Admin · {view.reportingZone}</p>
+            <h1 className="text-3xl font-semibold">{NAV.find((item) => item.section === section)?.label}</h1>
+          </div>
+          <p className="text-sm text-brand-700">{email}</p>
+        </div>
+        <PeriodFilter />
+        {section === 'overview' && <Overview view={view} />}
+        {section === 'pricing' && <Pricing view={view} />}
+        {section === 'traffic' && <Traffic view={view} />}
+        {section === 'landings' && <Landings view={view} />}
+        {section === 'assessments' && <Assessments view={view} />}
+        {section === 'sales' && <Sales view={view} />}
+        {section === 'financial' && <Financial view={view} />}
+        {section === 'affiliates' && <Affiliates view={view} />}
+        {section === 'agreements' && <Agreements view={view} />}
+        {section === 'targets' && <Targets view={view} />}
+      </div>
+    </div>
+  );
+}
+
+function PeriodFilter() {
+  const router = useRouter();
+  return (
+    <form method="get" className="mb-6 flex flex-wrap items-end gap-3 text-sm">
+      <label>
+        From
+        <input name="from" type="date" defaultValue={typeof router.query.from === 'string' ? router.query.from : ''} className="mt-1 block rounded-md border border-brand-100 bg-white px-2 py-1" />
+      </label>
+      <label>
+        To
+        <input name="to" type="date" defaultValue={typeof router.query.to === 'string' ? router.query.to : ''} className="mt-1 block rounded-md border border-brand-100 bg-white px-2 py-1" />
+      </label>
+      <label>
+        Source
+        <select name="source" defaultValue={typeof router.query.source === 'string' ? router.query.source : ''} className="mt-1 block rounded-md border border-brand-100 bg-white px-2 py-1">
+          <option value="">All sources</option>
+          {['organic', 'direct', 'email', 'social', 'affiliate', 'unknown'].map((source) => (
+            <option key={source} value={source}>{source}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Channel
+        <select name="channel" defaultValue={typeof router.query.channel === 'string' ? router.query.channel : ''} className="mt-1 block rounded-md border border-brand-100 bg-white px-2 py-1">
+          <option value="">All channels</option>
+          {['web', 'native', 'ai_agent', 'unknown'].map((channel) => (
+            <option key={channel} value={channel}>{channel}</option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Apply period</button>
+    </form>
+  );
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-[14px] border border-[#d8d3c6] bg-[#fffcf6] p-4">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function MetricGrid({ items }: { items: OperationalView['overview'] }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {items.map((item) => (
+        <div key={item.label} className="rounded-[14px] border border-[#d8d3c6] bg-[#fffcf6] p-4">
+          <p className="text-xs uppercase tracking-wide text-accent-700">{item.label}</p>
+          <p className="mt-2 text-2xl font-semibold">{item.meaning === 'blank' ? 'Blank' : item.display}</p>
+          <p className="mt-2 text-xs text-brand-700">{item.source}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Overview({ view }: { view: OperationalView }) {
+  const live = view.offers.filter((offer) => offer.live === 'live').length;
+  return (
+    <div className="space-y-4">
+      <MetricGrid items={view.overview} />
+      <Card title="Offer availability">
+        <p className="text-sm">{live} live · {view.offers.length - live} not live. Accepted strategy is not the same thing as a live price.</p>
+        <p className="mt-2 text-sm">Nutrition OS is $79.99 annual prepaid and $29.99 quarterly prepaid, with a 14-day trial. The full 21-Day Baseline is included after the trial starts being paid and is excluded from the free trial. Quarterly renews every three months. It is not an installment.</p>
+      </Card>
+    </div>
+  );
+}
+
+function Pricing({ view }: { view: OperationalView }) {
+  return (
+    <div className="space-y-4">
+      {view.offers.map((offer) => (
+        <Card key={offer.id} title={offer.name}>
+          <p className="text-sm">
+            <Status label={offer.live === 'live' ? 'Live' : 'Not live'} tone={offer.live === 'live' ? 'good' : 'warn'} />
+            <span className="mx-2">Acceptance: {offer.acceptance}</span>
+            <span>Deployment: {offer.deployment}</span>
+          </p>
+          <ul className="mt-2 list-disc pl-5 text-sm text-brand-700">
+            {offer.liveReasons.map((reason) => <li key={reason}>{reason}</li>)}
+          </ul>
+          <div className="mt-4 overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-accent-700">
+                  <th className="py-1 pr-3">Version</th>
+                  <th className="py-1 pr-3">Term</th>
+                  <th className="py-1 pr-3">Price</th>
+                  <th className="py-1 pr-3">Trial</th>
+                  <th className="py-1">Baseline</th>
+                </tr>
+              </thead>
+              <tbody>
+                {offer.prices.map((price) => (
+                  <tr key={price.id} className="border-t border-[#d8d3c6]">
+                    <td className="py-2 pr-3">{price.name} v{price.version}</td>
+                    <td className="py-2 pr-3">{price.interval === 'quarterly' ? '3-month prepaid renewal' : price.interval === 'annual' ? '12-month prepaid' : 'Held, not for launch'}</td>
+                    <td className="py-2 pr-3">${(price.amountCents / 100).toFixed(2)}</td>
+                    <td className="py-2 pr-3">{price.trialDays} days</td>
+                    <td className="py-2">{price.baselineDuringTrial ? 'In trial' : 'Paid term only'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-xs text-brand-700">
+            Traffic in this period: {view.traffic.started} started, {view.traffic.completed} completed ({formatRatio(view.traffic.completionRatio)}). Collected cash {formatCents(view.reconciliation.collectedCashCents)}. Trial to paid is not measured.
+          </p>
+          <div className="mt-3">
+            <p className="text-sm font-medium">KPI targets</p>
+            <ul className="mt-1 text-sm">
+              {offer.targets.map((target) => (
+                <li key={target.id}>{target.label}: target {target.low ?? '—'}{target.high != null ? ` to ${target.high}` : ''} · actual not measured</li>
+              ))}
+            </ul>
+          </div>
+          <AcceptanceForm offerId={offer.id} />
+          <DeploymentForm offerId={offer.id} />
+        </Card>
+      ))}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Create an offer">
+          <CreateOfferForm />
+        </Card>
+        <Card title="Add a price version">
+          <PriceVersionForm offers={view.offers.map((offer) => ({ id: offer.id, name: offer.name }))} />
+          <p className="mt-3 text-xs text-brand-700">A new version is appended. The previous version stays as it was. Stripe activation stays off.</p>
+          <button type="button" disabled className="mt-3 rounded-md bg-brand-100 px-3 py-2 text-sm text-brand-700">
+            Activate in Stripe — not authorized
+          </button>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function Traffic({ view }: { view: OperationalView }) {
+  return (
+    <div className="space-y-4">
+      <MetricGrid items={[
+        { label: 'Started', display: String(view.traffic.started), source: 'Unique checkout sessions. America/Chicago dates.', meaning: 'value' },
+        { label: 'Completed', display: String(view.traffic.completed), source: 'Deduped completed sessions. Retries are not extra sales.', meaning: 'value' },
+        { label: 'Failed', display: String(view.traffic.failed), source: 'Unique failed sessions.', meaning: 'value' },
+        { label: 'Completion ratio', display: formatRatio(view.traffic.completionRatio), source: 'Completed divided by started. Not a landing conversion rate.', meaning: view.traffic.completionRatio == null ? 'unknown' : 'value' },
+      ]} />
+      <Card title="Acquisition source">
+        <SimpleTable headers={['Source', 'Started', 'Completed']} rows={view.traffic.bySource.map((row) => [row.source, row.started, row.completed])} />
+      </Card>
+      <Card title="Access channel">
+        <p className="mb-2 text-sm text-brand-700">Channel is separate from source. Native and AI agent stay at zero only when the fixture recorded that channel.</p>
+        <SimpleTable headers={['Channel', 'Started', 'Completed']} rows={view.traffic.byChannel.map((row) => [row.channel, row.started, row.completed])} />
+      </Card>
+      <Card title="Journeys">
+        <SimpleTable headers={['Journey', 'Completed']} rows={view.traffic.byJourney.map((row) => [row.journey, row.completed])} />
+        <p className="mt-2 text-xs text-brand-700">Assisted and direct are recorded on the event. They are not inferred from UTM. Unknown stays unknown.</p>
+      </Card>
+    </div>
+  );
+}
+
+function Landings({ view }: { view: OperationalView }) {
+  return (
+    <Card title="Landing pages">
+      <SimpleTable
+        headers={['Route', 'Role', 'State', 'Views', 'Checkouts', 'Conversion']}
+        rows={view.traffic.landings.map((page) => [
+          page.route,
+          page.classification,
+          page.publication,
+          page.views == null ? '—' : page.views,
+          page.checkoutsCompleted,
+          formatRatio(page.conversion),
+        ])}
+      />
+      <p className="mt-3 text-xs text-brand-700">A dash means views were not measured. A published waitlist is not a live offer. Open a route with ?route= to drill in.</p>
+    </Card>
+  );
+}
+
+function Assessments({ view }: { view: OperationalView }) {
+  const assessment = view.traffic.assessment;
+  return (
+    <div className="space-y-4">
+      <MetricGrid items={[
+        { label: 'Completed', display: String(assessment.completed), source: 'Synthetic assessment observations. No answers are stored in this report.', meaning: 'value' },
+        { label: 'Abandoned', display: String(assessment.abandoned), source: 'Abandoned observations in the selected period.', meaning: 'value' },
+        { label: 'Completion rate', display: formatRatio(assessment.completionRate), source: 'Completed divided by completed plus abandoned in the period.', meaning: assessment.completionRate == null ? 'unknown' : 'value' },
+        { label: 'Event rates', display: '—', source: assessment.eventRateReason, meaning: 'unknown' },
+      ]} />
+      <Card title="Abandonment by question position">
+        {assessment.abandonmentByQuestion.length === 0 ? (
+          <p className="text-sm">No abandoned observations in this period.</p>
+        ) : (
+          <SimpleTable headers={['Question position', 'Count']} rows={assessment.abandonmentByQuestion.map((row) => [row.questionIndex, row.count])} />
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Sales({ view }: { view: OperationalView }) {
+  return (
+    <div className="space-y-4">
+      <Card title="Customers">
+        <SimpleTable
+          headers={['Member', 'Status', 'Entitlements', 'Purchase', 'Source']}
+          rows={view.customers.map((person) => [
+            person.displayName,
+            person.personStatus,
+            person.entitlementKeys.join(', '),
+            person.offerInstanceStatus ?? '—',
+            person.acquisitionSource,
+          ])}
+        />
+        <p className="mt-2 text-xs text-brand-700">Sample names are synthetic. Trial rows include membership only. The 21-Day Baseline is not part of the free trial.</p>
+      </Card>
+      <Card title="Subscription records">
+        <SimpleTable headers={['Status', 'Count', 'Source']} rows={view.subscriptions.map((row) => [row.status, row.count, row.source])} />
+        <p className="mt-2 text-xs text-brand-700">A zero is a real zero in this fixture. Renewal rate is not measured.</p>
+      </Card>
+    </div>
+  );
+}
+
+function Financial({ view }: { view: OperationalView }) {
+  const recon = view.reconciliation;
+  return (
+    <div className="space-y-4">
+      <MetricGrid items={[
+        { label: 'Collected cash', display: formatCents(recon.collectedCashCents), source: `${recon.unreconciledCompletedSessions.length} completed session(s) have no stored amount, so total cash stays blank.`, meaning: 'unknown' },
+        { label: 'Confirmed charges only', display: formatCents(recon.confirmedChargeCents), source: 'Sum of stored charge facts. This is not total cash.', meaning: 'value' },
+        { label: 'Refunds stored', display: formatCents(recon.confirmedRefundCents), source: 'Stored refund facts. Zero means no refund row, not a proven refund rate.', meaning: 'value' },
+        { label: 'Commission liability', display: 'Blank', source: 'Affiliate Payout owns the ledger. This workspace does not estimate an amount owed.', meaning: 'blank' },
+      ]} />
+      <Card title="Reconciliation">
+        <p className="text-sm">Duplicate completed events ignored: {recon.duplicateCompletedEventsIgnored}. List prices used as cash: no.</p>
+        <p className="mt-2 text-sm">Unreconciled sessions: {recon.unreconciledCompletedSessions.join(', ') || 'None'}</p>
+      </Card>
+      <Card title="Costs">
+        <SimpleTable headers={['Kind', 'Amount', 'Note']} rows={view.costs.map((cost) => [cost.kind, 'Blank', cost.note])} />
+      </Card>
+    </div>
+  );
+}
+
+function Affiliates({ view }: { view: OperationalView }) {
+  return (
+    <div className="space-y-4">
+      <Card title="Relationships">
+        <SimpleTable
+          headers={['Partner', 'Kind', 'Relationship', 'Onboarding', 'Owed']}
+          rows={view.partners.map((partner) => [partner.displayName, partner.kind, partner.partnership, partner.onboarding, 'Blank'])}
+        />
+        <OnboardingForm partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))} />
+      </Card>
+      <Card title="Resources">
+        <ul className="text-sm">
+          {view.resources.map((resource) => <li key={resource.id}>{resource.title}</li>)}
+        </ul>
+      </Card>
+      <Card title="Standard automations">
+        <SimpleTable headers={['Notice', 'Status']} rows={view.automations.map((item) => [item.label, 'Not sent'])} />
+        <button type="button" disabled className="mt-3 rounded-md bg-brand-100 px-3 py-2 text-sm text-brand-700">
+          Send partner message — not authorized
+        </button>
+      </Card>
+    </div>
+  );
+}
+
+function Agreements({ view }: { view: OperationalView }) {
+  return (
+    <div className="space-y-4">
+      <Card title="Versioned agreements">
+        {view.agreements.map((agreement) => {
+          const signatures = view.signoffs.filter((item) => item.agreementVersionId === agreement.id);
+          return (
+            <article key={agreement.id} className="mb-4 border-t border-[#d8d3c6] pt-3 text-sm">
+              <p className="font-medium">{agreement.title} · version {agreement.version} · {agreement.status}</p>
+              <p className="mt-1 whitespace-pre-wrap text-brand-700">{agreement.body}</p>
+              <p className="mt-1 text-xs">Copy fingerprint {agreement.documentSha256}</p>
+              {signatures.length === 0 ? <p className="mt-1">No sign-off recorded.</p> : signatures.map((item) => (
+                <p key={item.id} className="mt-1">Signed by {item.actorId} at {item.signedAt}. Method: recorded acknowledgement. {item.note}</p>
+              ))}
+            </article>
+          );
+        })}
+        <AgreementForm partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))} />
+        <SignoffForm agreements={view.agreements.map((agreement) => ({ id: agreement.id, label: `${agreement.title} v${agreement.version}`, hash: agreement.documentSha256 }))} />
+      </Card>
+    </div>
+  );
+}
+
+function Targets({ view }: { view: OperationalView }) {
+  return (
+    <Card title="Target versus actual">
+      <SimpleTable
+        headers={['Target', 'Plan', 'Actual', 'Source']}
+        rows={view.companyTargets.map((target) => [target.label, target.display, 'Not measured', target.source])}
+      />
+      <p className="mt-3 text-sm">
+        The planning workbook is a separate Google Sheets file in this release. It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.
+      </p>
+    </Card>
+  );
+}
+
+function SimpleTable({ headers, rows }: { headers: string[]; rows: Array<Array<string | number>> }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full text-sm">
+        <thead>
+          <tr className="text-left text-accent-700">
+            {headers.map((header) => <th key={header} className="py-1 pr-3 font-medium">{header}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index} className="border-t border-[#d8d3c6]">
+              {row.map((cell, cellIndex) => <td key={cellIndex} className="py-2 pr-3">{cell}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Status({ label, tone }: { label: string; tone: 'good' | 'warn' }) {
+  const className = tone === 'good' ? 'bg-[#e5f0d8] text-[#2f4a1c]' : 'bg-[#ffe7c2] text-[#5c3b08]';
+  return <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${className}`}>{label}</span>;
+}
+
+function useAction() {
+  const router = useRouter();
+  const [message, setMessage] = useState('');
+  async function submit(body: Record<string, unknown>) {
+    const response = await fetch('/api/admin/commercial', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    setMessage(payload.message || payload.code || (response.ok ? 'Saved in this session only.' : 'Not saved.'));
+    if (response.ok) router.replace(router.asPath);
+  }
+  return { message, submit };
+}
+
+function CreateOfferForm() {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'create_offer',
+          name: String(data.get('name') || ''),
+          category: String(data.get('category') || ''),
+          actor: 'admin',
+        });
+      }}
+    >
+      <input name="name" required placeholder="Offer name" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <select name="category" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        {['Nutrition OS', 'Integrative Care', 'Innovative Care', 'Media & Sponsorships', 'Affiliate, Commerce & Partnerships'].map((category) => (
+          <option key={category}>{category}</option>
+        ))}
+      </select>
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save draft offer</button>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
+
+function PriceVersionForm({ offers }: { offers: Array<{ id: string; name: string }> }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'add_price_version',
+          offerId: String(data.get('offerId') || ''),
+          name: String(data.get('name') || ''),
+          interval: String(data.get('interval') || ''),
+          amountCents: Math.round(Number(data.get('dollars') || 0) * 100),
+          trialDays: 14,
+          actor: 'admin',
+        });
+      }}
+    >
+      <select name="offerId" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        {offers.map((offer) => <option key={offer.id} value={offer.id}>{offer.name}</option>)}
+      </select>
+      <input name="name" placeholder="Version name" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <select name="interval" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        <option value="annual">Annual prepaid</option>
+        <option value="quarterly">Quarterly prepaid renewal</option>
+      </select>
+      <input name="dollars" type="number" min="0" step="0.01" placeholder="Dollars" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Append price version</button>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
+
+function AcceptanceForm({ offerId }: { offerId: string }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 flex flex-wrap gap-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'set_acceptance',
+          offerId,
+          acceptance: String(data.get('acceptance') || 'draft'),
+          actor: 'admin',
+        });
+      }}
+    >
+      <select name="acceptance" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="draft">Draft</option>
+        <option value="under_review">Under review</option>
+        <option value="accepted">Accepted</option>
+        <option value="rejected">Rejected</option>
+      </select>
+      <button type="submit" className="rounded-md border border-brand-900 px-3 py-1">Record acceptance</button>
+      {message && <p className="w-full">{message}</p>}
+    </form>
+  );
+}
+
+function DeploymentForm({ offerId }: { offerId: string }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 flex flex-wrap gap-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'record_deployment',
+          offerId,
+          deployment: String(data.get('deployment') || 'not_deployed'),
+          channelAvailable: data.get('channel') === 'yes',
+          waitlistOnly: data.get('waitlist') === 'yes',
+          actor: 'admin',
+          note: 'Recorded from the commercial workspace. Activation remains off.',
+        });
+      }}
+    >
+      <select name="deployment" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="not_deployed">Not deployed</option>
+        <option value="submitted">Submitted</option>
+        <option value="verified_available">Verified available</option>
+        <option value="withdrawn">Withdrawn</option>
+      </select>
+      <select name="channel" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="no">Channel not available</option>
+        <option value="yes">Channel available</option>
+      </select>
+      <select name="waitlist" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="no">Not a waitlist</option>
+        <option value="yes">Waitlist only</option>
+      </select>
+      <button type="submit" className="rounded-md border border-brand-900 px-3 py-1">Record deployment</button>
+      {message && <p className="w-full">{message}</p>}
+    </form>
+  );
+}
+
+function OnboardingForm({ partners }: { partners: Array<{ id: string; name: string }> }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 flex flex-wrap gap-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'set_onboarding',
+          partnerId: String(data.get('partnerId') || ''),
+          onboarding: String(data.get('onboarding') || ''),
+          actor: 'admin',
+        });
+      }}
+    >
+      <select name="partnerId" className="rounded-md border border-brand-100 px-2 py-1">
+        {partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+      </select>
+      <select name="onboarding" className="rounded-md border border-brand-100 px-2 py-1">
+        {['invited', 'applied', 'in_review', 'approved', 'onboarding', 'active', 'paused', 'terminated'].map((status) => (
+          <option key={status}>{status}</option>
+        ))}
+      </select>
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-1 text-brand-50">Update onboarding</button>
+      {message && <p className="w-full">{message}</p>}
+    </form>
+  );
+}
+
+function AgreementForm({ partners }: { partners: Array<{ id: string; name: string }> }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'add_agreement_version',
+          partnerId: String(data.get('partnerId') || ''),
+          title: String(data.get('title') || ''),
+          body: String(data.get('body') || ''),
+          actor: 'admin',
+        });
+      }}
+    >
+      <select name="partnerId" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        {partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+      </select>
+      <input name="title" placeholder="Agreement title" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <textarea name="body" required placeholder="Version text the partner can read" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save new version</button>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
+
+function SignoffForm({ agreements }: { agreements: Array<{ id: string; label: string; hash: string }> }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-4 space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const id = String(data.get('agreementVersionId') || '');
+        const match = agreements.find((item) => item.id === id);
+        void submit({
+          type: 'record_signoff',
+          agreementVersionId: id,
+          actorId: String(data.get('actorId') || ''),
+          documentSha256: match?.hash || '',
+        });
+      }}
+    >
+      <select name="agreementVersionId" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        {agreements.map((agreement) => <option key={agreement.id} value={agreement.id}>{agreement.label}</option>)}
+      </select>
+      <input name="actorId" required placeholder="Actor id for the audit record" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <button type="submit" className="rounded-md border border-brand-900 px-3 py-2">Record sign-off</button>
+      <p className="text-xs text-brand-700">This stores an acknowledgement of the version text. It does not call an e-sign vendor and it does not email the partner.</p>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
