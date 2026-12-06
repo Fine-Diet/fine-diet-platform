@@ -62,16 +62,31 @@ export const postgresStore = {
     const client = await getPool().connect();
     try {
       await assertSchema(client);
-      const count = await client.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM public.commercial_offers');
-      if ((count.rows[0]?.n ?? 0) === 0) {
-        const fixture = createFixtureState();
-        fixture.persistence = 'local_postgres';
-        assertSafeCommercialState(fixture);
-        return fixture;
+      return await readDraft(client);
+    } finally {
+      client.release();
+    }
+  },
+  async update<T extends { ok: boolean }>(change: (draft: CommercialState) => T): Promise<T> {
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await assertSchema(client);
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
+      const draft = await readDraft(client);
+      const result = change(draft);
+      if (result.ok) {
+        draft.persistence = 'local_postgres';
+        draft.productionWrite = false;
+        draft.liveActivationAuthorized = false;
+        assertSafeCommercialState(draft);
+        await replaceState(client, draft);
       }
-      const state = await readState(client);
-      assertSafeCommercialState(state);
-      return state;
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
     } finally {
       client.release();
     }
@@ -97,6 +112,19 @@ export const postgresStore = {
     }
   },
 };
+
+async function readDraft(client: PoolClient): Promise<CommercialState> {
+  const count = await client.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM public.commercial_offers');
+  if ((count.rows[0]?.n ?? 0) === 0) {
+    const fixture = createFixtureState();
+    fixture.persistence = 'local_postgres';
+    assertSafeCommercialState(fixture);
+    return fixture;
+  }
+  const state = await readState(client);
+  assertSafeCommercialState(state);
+  return state;
+}
 
 async function assertSchema(client: PoolClient): Promise<void> {
   const found = await client.query<{ name: string | null }>(

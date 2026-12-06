@@ -9,7 +9,14 @@ import { defaultPlanningAssumptions, evaluatePlanning } from '@/lib/commercial/p
 import { commissionVisibility, reconcileCheckout } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport } from '@/lib/commercial/traffic';
 import { canManageCommercial, visiblePartnerIds } from '@/lib/commercial/permissions';
-import { buildAssessmentEventRows, assessmentEventFailure } from '@/lib/commercial/assessmentEvents';
+import {
+  assessmentEventFailure,
+  buildAssessmentEventRows,
+  insertAssessmentEventsAcceptingEitherShape,
+} from '@/lib/commercial/assessmentEvents';
+import { closeCommercialPostgresPool } from '@/lib/commercial/store/postgresStore';
+import { SYNTHETIC_STORE_SLOT } from '@/lib/commercial/store/syntheticStore';
+import type { CommercialState } from '@/lib/commercial/types';
 import { createFixtureState } from '@/lib/commercial/fixtures';
 import {
   agreementSha256,
@@ -359,6 +366,37 @@ describe('assessment events and price-option readiness', () => {
     });
   });
 
+  test('a missing event_type column is retried as event_name, and other errors are not', async () => {
+    const events = [
+      { assessmentType: 'baseline', sessionId: 's', eventType: 'assessment_started', metadata: { lastQuestionIndex: 1 } },
+    ];
+    const shapes: string[] = [];
+    const written = await insertAssessmentEventsAcceptingEitherShape(async (rows) => {
+      shapes.push('event_type' in rows[0] ? 'event_type' : 'event_name');
+      if ('event_type' in rows[0]) {
+        return { error: { message: 'column event_type of relation assessment_events does not exist' } };
+      }
+      expect(rows[0]).toMatchObject({ event_name: 'assessment_started', properties: { lastQuestionIndex: 1 } });
+      expect(rows[0]).not.toHaveProperty('event_type');
+      return { count: rows.length };
+    }, events);
+    expect(written).toEqual({ ok: true, inserted: 1 });
+    expect(shapes).toEqual(['event_type', 'event_name']);
+
+    let calls = 0;
+    const kept = await insertAssessmentEventsAcceptingEitherShape(async () => {
+      calls += 1;
+      return { count: 1 };
+    }, events);
+    expect(kept).toEqual({ ok: true, inserted: 1 });
+    expect(calls).toBe(1);
+
+    const refused = await insertAssessmentEventsAcceptingEitherShape(async () => {
+      return { error: { message: 'permission denied for table assessment_events' } };
+    }, events);
+    expect(refused).toEqual({ ok: false, message: 'permission denied for table assessment_events' });
+  });
+
   test('an active price option without a Stripe id fails even when the parent looks fine', () => {
     const report = buildStripeOfferReadinessReport(
       [{ offer_key: 'nutrition-os', is_active: true, billing_model: 'subscription', stripe_price_id: 'price_parent' }],
@@ -379,6 +417,69 @@ describe('assessment events and price-option readiness', () => {
     expect(report.summary.ok).toBe(false);
     expect(report.findings.some((finding) => finding.code === 'price_option_missing_price_id')).toBe(true);
     expect(report.price_option_coverage).toBe('checked');
+  });
+});
+
+describe('synthetic store sharing and reset', () => {
+  afterEach(async () => {
+    delete process.env.COMMERCIAL_STORE;
+    delete process.env.COMMERCIAL_PGHOST;
+    delete process.env.COMMERCIAL_PGUSER;
+    delete process.env.COMMERCIAL_PGDATABASE;
+    delete process.env.COMMERCIAL_PGPASSWORD;
+    delete process.env.NEXT_RUNTIME;
+    await closeCommercialPostgresPool();
+    await resetCommercialWorkspace();
+  });
+
+  test('the admin API and the page render share one synthetic slot', async () => {
+    await resetCommercialWorkspace();
+    const saved = await applyCommercialAction({
+      type: 'create_offer',
+      name: 'Shared slot',
+      category: 'Nutrition OS',
+      actor: 'admin',
+    });
+    expect(saved.ok).toBe(true);
+    const host = globalThis as typeof globalThis & { [SYNTHETIC_STORE_SLOT]?: { state: CommercialState } };
+    const slot = host[SYNTHETIC_STORE_SLOT];
+    expect(slot?.state.offers.some((offer) => offer.name === 'Shared slot')).toBe(true);
+    const copy = structuredClone(slot!.state);
+    const extra = structuredClone(copy.offers[0]);
+    extra.id = 'offer-from-page';
+    extra.offerKey = 'from-the-page-bundle';
+    extra.name = 'From the page bundle';
+    copy.offers.push(extra);
+    slot!.state = copy;
+    await reloadCommercialWorkspace();
+    const state = await getCommercialState();
+    expect(state.offers.some((offer) => offer.name === 'From the page bundle')).toBe(true);
+    expect(state.offers.some((offer) => offer.name === 'Shared slot')).toBe(true);
+  });
+
+  test('synthetic mode is refused when the edge runtime cannot share the slot', async () => {
+    process.env.NEXT_RUNTIME = 'edge';
+    await expect(resetCommercialWorkspace()).rejects.toThrow(/refused/);
+    delete process.env.NEXT_RUNTIME;
+  });
+
+  test('reset does not write fixtures when COMMERCIAL_PGHOST is exported', async () => {
+    process.env.COMMERCIAL_STORE = 'local_postgres';
+    process.env.COMMERCIAL_PGHOST = '/tmp/commercial-reset-must-not-connect';
+    process.env.COMMERCIAL_PGUSER = 'nobody';
+    process.env.COMMERCIAL_PGDATABASE = 'none';
+    process.env.COMMERCIAL_PGPASSWORD = '';
+    await expect(resetCommercialWorkspace()).resolves.toBeUndefined();
+    delete process.env.COMMERCIAL_STORE;
+    await resetCommercialWorkspace();
+    const saved = await applyCommercialAction({
+      type: 'create_offer',
+      name: 'Ambient host ignored',
+      category: 'Nutrition OS',
+      actor: 'admin',
+    });
+    expect(saved.ok).toBe(true);
+    expect(await commercialPersistence()).toMatchObject({ kind: 'synthetic', hostedDatabaseWrite: false });
   });
 });
 

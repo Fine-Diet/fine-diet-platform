@@ -43,13 +43,6 @@ export async function resetCommercialWorkspace(): Promise<void> {
   resetSyntheticStore();
   state = createFixtureState();
   persistenceBlockedReason = null;
-  const store = commercialStore();
-  if (store.kind === 'synthetic') return;
-  try {
-    await store.save(state);
-  } catch (error) {
-    persistenceBlockedReason = error instanceof Error ? error.message : 'The commercial store could not be written.';
-  }
 }
 
 /** Re-read the server store. This is the same load a new process performs. */
@@ -150,23 +143,9 @@ export type ActionResult =
   | { ok: true; code: 'applied' | 'duplicate_signoff'; message?: string }
   | { ok: false; code: string; message: string };
 
-async function finish(code: 'applied' | 'duplicate_signoff', before: CommercialState): Promise<ActionResult> {
-  const store = commercialStore();
-  try {
-    await store.save(state);
-  } catch (error) {
-    state = before;
-    return {
-      ok: false,
-      code: 'STORE_NOT_WRITTEN',
-      message:
-        error instanceof Error
-          ? error.message
-          : 'The commercial store could not be written. The change was not kept.',
-    };
-  }
+function saved(code: 'applied' | 'duplicate_signoff'): ActionResult {
   const where =
-    store.kind === 'local_postgres'
+    commercialStore().kind === 'local_postgres'
       ? 'Saved on the disposable local database.'
       : 'Saved in the synthetic server store.';
   return {
@@ -212,12 +191,23 @@ export async function applyCommercialAction(
     };
   }
 
-  await refreshFromStore();
-  if (persistenceBlockedReason) {
-    return { ok: false, code: 'STORE_UNREADABLE', message: persistenceBlockedReason };
+  try {
+    return await commercialStore().update((draft) => {
+      state = draft;
+      return reduceCommercialAction(action, nowIso);
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'The commercial store could not be written. The change was not kept.';
+    if (message.includes('could not be read')) {
+      persistenceBlockedReason = message;
+      return { ok: false, code: 'STORE_UNREADABLE', message };
+    }
+    return { ok: false, code: 'STORE_NOT_WRITTEN', message };
   }
-  const before = structuredClone(state);
+}
 
+function reduceCommercialAction(action: CommercialAction, nowIso: string): ActionResult {
   if (action.type === 'create_offer') {
     const name = action.name.trim();
     if (!name) return { ok: false, code: 'NAME_REQUIRED', message: 'An offer needs a name.' };
@@ -240,7 +230,7 @@ export async function applyCommercialAction(
       targets: [],
     });
     audit(nowIso, action.actor, 'create_offer', id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'add_price_version') {
@@ -285,7 +275,7 @@ export async function applyCommercialAction(
     };
     offer.prices.push(price);
     audit(nowIso, action.actor, 'add_price_version', price.id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'set_acceptance') {
@@ -293,7 +283,7 @@ export async function applyCommercialAction(
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.acceptance = action.acceptance;
     audit(nowIso, action.actor, 'set_acceptance', `${offer.id}:${action.acceptance}`);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'record_deployment') {
@@ -304,7 +294,7 @@ export async function applyCommercialAction(
     offer.waitlistOnly = action.waitlistOnly;
     offer.liveActivationAuthorized = false;
     audit(nowIso, action.actor, 'record_deployment', `${offer.id}:${action.deployment}:${action.note}`);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'set_kpi_targets') {
@@ -312,7 +302,7 @@ export async function applyCommercialAction(
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.targets = action.targets.map((target) => ({ ...target, actual: null, actualSource: null }));
     audit(nowIso, action.actor, 'set_kpi_targets', offer.id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'set_onboarding') {
@@ -320,7 +310,7 @@ export async function applyCommercialAction(
     if (!partner) return { ok: false, code: 'PARTNER_NOT_FOUND', message: 'Partner was not found.' };
     partner.onboarding = action.onboarding;
     audit(nowIso, action.actor, 'set_onboarding', `${partner.id}:${action.onboarding}`);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'add_agreement_version') {
@@ -344,7 +334,7 @@ export async function applyCommercialAction(
     };
     state.agreements.push(record);
     audit(nowIso, action.actor, 'add_agreement_version', record.id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'record_signoff') {
@@ -367,7 +357,7 @@ export async function applyCommercialAction(
         item.actorId === action.actorId &&
         item.documentSha256 === hash,
     );
-    if (duplicate) return await finish('duplicate_signoff', before);
+    if (duplicate) return saved('duplicate_signoff');
     state.signoffs.push({
       id: `sign-${state.signoffs.length + 1}`,
       agreementVersionId: version.id,
@@ -379,7 +369,7 @@ export async function applyCommercialAction(
     });
     version.status = 'signed';
     audit(nowIso, action.actorId, 'record_signoff', version.id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   if (action.type === 'add_resource') {
@@ -392,7 +382,7 @@ export async function applyCommercialAction(
       kind: 'guide',
     });
     audit(nowIso, action.actor, 'add_resource', partner.id);
-    return await finish('applied', before);
+    return saved('applied');
   }
 
   return { ok: false, code: 'UNKNOWN_ACTION', message: 'That action is not part of this workspace.' };

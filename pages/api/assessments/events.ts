@@ -13,7 +13,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import {
   assessmentEventFailure,
-  buildAssessmentEventRows,
+  insertAssessmentEventsAcceptingEitherShape,
 } from '@/lib/commercial/assessmentEvents';
 
 interface EventPayload {
@@ -65,23 +65,21 @@ export default async function handler(
       }
     }
 
-    // Canonical columns from scripts/createAssessmentTables.sql.
-    // A failed insert is not a successful zero. Hosted schema was not confirmed.
-    const insertData = buildAssessmentEventRows(payload.events);
+    // Accept event_type/metadata or event_name/properties. No schema query.
+    const written = await insertAssessmentEventsAcceptingEitherShape(async (rows) => {
+      const { data, error } = await supabaseAdmin.from('assessment_events').insert(rows).select('id');
+      if (error) return { error: { message: error.message } };
+      return { count: data?.length ?? rows.length };
+    }, payload.events);
 
-    const { data, error: insertError } = await supabaseAdmin
-      .from('assessment_events')
-      .insert(insertData)
-      .select('id');
-
-    if (insertError) {
-      console.error('Error inserting assessment_events:', insertError);
-      return res.status(500).json(assessmentEventFailure(insertError.message));
+    if (!written.ok) {
+      console.error('Error inserting assessment_events:', written.message);
+      return res.status(500).json(assessmentEventFailure(written.message));
     }
 
     return res.status(200).json({
       success: true,
-      inserted: data?.length || 0,
+      inserted: written.inserted,
       counted: true,
     });
   } catch (error) {

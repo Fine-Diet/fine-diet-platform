@@ -17,6 +17,7 @@ describe('disposable local postgres store', () => {
     delete process.env.COMMERCIAL_PGUSER;
     delete process.env.COMMERCIAL_PGPASSWORD;
     delete process.env.COMMERCIAL_PGDATABASE;
+    delete process.env.COMMERCIAL_STORE;
     await closeCommercialPostgresPool();
     if (cluster) await cluster.destroy();
   });
@@ -40,6 +41,7 @@ describe('disposable local postgres store', () => {
       await client.end();
     }
 
+    process.env.COMMERCIAL_STORE = 'local_postgres';
     process.env.COMMERCIAL_PGHOST = cluster.socketDirectory;
     process.env.COMMERCIAL_PGUSER = cluster.descriptor.user;
     process.env.COMMERCIAL_PGPASSWORD = cluster.ownerPassword;
@@ -75,6 +77,7 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
         cwd: process.cwd(),
         env: {
           ...process.env,
+          COMMERCIAL_STORE: 'local_postgres',
           COMMERCIAL_PGHOST: cluster.socketDirectory,
           COMMERCIAL_PGUSER: cluster.descriptor.user,
           COMMERCIAL_PGPASSWORD: cluster.ownerPassword,
@@ -85,6 +88,32 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
     );
     if (child.status !== 0) {
       throw new Error(`child ${child.status}\n${child.stdout}\n${child.stderr}`);
+    }
+
+    const [first, second] = await Promise.all([
+      applyCommercialAction(
+        { type: 'create_offer', name: 'Parallel A', category: 'Nutrition OS', actor: 'parallel-a' },
+        '2026-12-06T21:01:00.000Z',
+      ),
+      applyCommercialAction(
+        { type: 'create_offer', name: 'Parallel B', category: 'Nutrition OS', actor: 'parallel-b' },
+        '2026-12-06T21:01:01.000Z',
+      ),
+    ]);
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    const overlap = await cluster.connect();
+    try {
+      const audits = await overlap.query<{ actor: string }>(
+        `SELECT actor FROM public.commercial_audit WHERE actor IN ('parallel-a', 'parallel-b') ORDER BY actor`,
+      );
+      expect(audits.rows.map((row) => row.actor)).toEqual(['parallel-a', 'parallel-b']);
+      const offers = await overlap.query<{ name: string }>(
+        `SELECT name FROM public.commercial_offers WHERE name IN ('Parallel A', 'Parallel B') ORDER BY name`,
+      );
+      expect(offers.rows.map((row) => row.name)).toEqual(['Parallel A', 'Parallel B']);
+    } finally {
+      await overlap.end();
     }
 
     const state = await getCommercialState();
