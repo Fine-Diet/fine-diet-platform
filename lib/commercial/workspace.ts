@@ -1,6 +1,12 @@
 import { createHash } from 'crypto';
 
 import { deriveLive, type AcceptanceStatus, type DeploymentStatus } from '@/lib/commercial/liveStatus';
+import {
+  commercialWorkspaceFileExists,
+  commercialWorkspaceFilePath,
+  readCommercialWorkspaceFile,
+  writeCommercialWorkspaceFile,
+} from '@/lib/commercial/localWorkspaceFile';
 import { commissionVisibility } from '@/lib/commercial/reconciliation';
 import { visiblePartnerIds, type PartnerViewer } from '@/lib/commercial/permissions';
 import { createFixtureState } from '@/lib/commercial/fixtures';
@@ -18,16 +24,72 @@ import type {
 } from '@/lib/commercial/types';
 
 /**
- * Process-local commercial workspace.
- * Writes stay in memory. This module does not import Supabase, Stripe, or mail.
- * Restarting the process restores the synthetic fixture. That is intentional:
- * this milestone forbids hosted database mutations.
+ * Commercial workspace.
+ * Writes go to a local JSON file outside tests so a process restart keeps them.
+ * Tests stay in memory unless COMMERCIAL_WORKSPACE_FILE is set.
+ * This module does not import Supabase, Stripe, or mail, and it does not write a hosted database.
  */
 
 let state: CommercialState = createFixtureState();
+let persistenceBlockedReason: string | null = null;
+
+function hydrate(): void {
+  const file = commercialWorkspaceFilePath();
+  if (!file || !commercialWorkspaceFileExists(file)) {
+    state = createFixtureState();
+    persistenceBlockedReason = null;
+    return;
+  }
+  try {
+    state = readCommercialWorkspaceFile(file);
+    persistenceBlockedReason = null;
+  } catch (error) {
+    state = createFixtureState();
+    persistenceBlockedReason =
+      error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
+  }
+}
+
+hydrate();
 
 export function resetCommercialWorkspace(): void {
+  const file = commercialWorkspaceFilePath();
   state = createFixtureState();
+  persistenceBlockedReason = null;
+  if (!file) return;
+  if (commercialWorkspaceFileExists(file)) {
+    try {
+      readCommercialWorkspaceFile(file);
+    } catch (error) {
+      persistenceBlockedReason =
+        error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
+      return;
+    }
+  }
+  try {
+    writeCommercialWorkspaceFile(file, state);
+  } catch (error) {
+    persistenceBlockedReason =
+      error instanceof Error ? error.message : 'The local workspace file could not be written.';
+  }
+}
+
+/** Re-read the local file. This is the same load a new process performs. */
+export function reloadCommercialWorkspace(): void {
+  hydrate();
+}
+
+export function commercialPersistence(): {
+  medium: 'local_file' | 'memory';
+  durable: boolean;
+  blocked: string | null;
+} {
+  const file = commercialWorkspaceFilePath();
+  return {
+    medium: file ? 'local_file' : 'memory',
+    durable: Boolean(file) && !persistenceBlockedReason,
+    blocked: persistenceBlockedReason,
+  };
 }
 
 export function getCommercialState(): CommercialState {
@@ -100,8 +162,31 @@ export type CommercialAction =
   | { type: 'execute_payout'; partnerId: string };
 
 export type ActionResult =
-  | { ok: true; code: 'applied' | 'duplicate_signoff' }
+  | { ok: true; code: 'applied' | 'duplicate_signoff'; message?: string }
   | { ok: false; code: string; message: string };
+
+function finish(code: 'applied' | 'duplicate_signoff', before: CommercialState): ActionResult {
+  const file = commercialWorkspaceFilePath();
+  if (!file) return { ok: true, code };
+  try {
+    writeCommercialWorkspaceFile(file, state);
+  } catch (error) {
+    state = before;
+    return {
+      ok: false,
+      code: 'LOCAL_FILE_NOT_WRITTEN',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'The local workspace file could not be written. The change was not kept.',
+    };
+  }
+  return {
+    ok: true,
+    code,
+    message: 'Saved on this machine. A restart keeps this workspace. No hosted database was written.',
+  };
+}
 
 const CATEGORIES: CommercialCategory[] = [
   'Nutrition OS',
@@ -136,6 +221,11 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
   }
 
+  if (persistenceBlockedReason) {
+    return { ok: false, code: 'LOCAL_FILE_UNREADABLE', message: persistenceBlockedReason };
+  }
+  const before = structuredClone(state);
+
   if (action.type === 'create_offer') {
     const name = action.name.trim();
     if (!name) return { ok: false, code: 'NAME_REQUIRED', message: 'An offer needs a name.' };
@@ -158,7 +248,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
       targets: [],
     });
     audit(nowIso, action.actor, 'create_offer', id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'add_price_version') {
@@ -203,7 +293,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
     offer.prices.push(price);
     audit(nowIso, action.actor, 'add_price_version', price.id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'set_acceptance') {
@@ -211,7 +301,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.acceptance = action.acceptance;
     audit(nowIso, action.actor, 'set_acceptance', `${offer.id}:${action.acceptance}`);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'record_deployment') {
@@ -222,7 +312,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     offer.waitlistOnly = action.waitlistOnly;
     offer.liveActivationAuthorized = false;
     audit(nowIso, action.actor, 'record_deployment', `${offer.id}:${action.deployment}:${action.note}`);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'set_kpi_targets') {
@@ -230,7 +320,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.targets = action.targets.map((target) => ({ ...target, actual: null, actualSource: null }));
     audit(nowIso, action.actor, 'set_kpi_targets', offer.id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'set_onboarding') {
@@ -238,7 +328,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!partner) return { ok: false, code: 'PARTNER_NOT_FOUND', message: 'Partner was not found.' };
     partner.onboarding = action.onboarding;
     audit(nowIso, action.actor, 'set_onboarding', `${partner.id}:${action.onboarding}`);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'add_agreement_version') {
@@ -262,7 +352,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
     state.agreements.push(record);
     audit(nowIso, action.actor, 'add_agreement_version', record.id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'record_signoff') {
@@ -285,7 +375,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
         item.actorId === action.actorId &&
         item.documentSha256 === hash,
     );
-    if (duplicate) return { ok: true, code: 'duplicate_signoff' };
+    if (duplicate) return finish('duplicate_signoff', before);
     state.signoffs.push({
       id: `sign-${state.signoffs.length + 1}`,
       agreementVersionId: version.id,
@@ -297,7 +387,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     });
     version.status = 'signed';
     audit(nowIso, action.actorId, 'record_signoff', version.id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   if (action.type === 'add_resource') {
@@ -310,7 +400,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
       kind: 'guide',
     });
     audit(nowIso, action.actor, 'add_resource', partner.id);
-    return { ok: true, code: 'applied' };
+    return finish('applied', before);
   }
 
   return { ok: false, code: 'UNKNOWN_ACTION', message: 'That action is not part of this workspace.' };

@@ -1,7 +1,9 @@
+import { spawnSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
-import { describe, expect, test, beforeEach } from '@jest/globals';
+import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 
 import { phaseIncludesBaseline } from '@/lib/commercial/baselineBenefit';
 import { deriveLive } from '@/lib/commercial/liveStatus';
@@ -14,9 +16,11 @@ import { createFixtureState } from '@/lib/commercial/fixtures';
 import {
   agreementSha256,
   applyCommercialAction,
+  commercialPersistence,
   getCommercialState,
   listOffers,
   partnerDesk,
+  reloadCommercialWorkspace,
   resetCommercialWorkspace,
 } from '@/lib/commercial/workspace';
 import { buildOperationalView } from '@/lib/commercial/operationalView';
@@ -296,6 +300,83 @@ describe('workspace actions', () => {
     expect(view.overview.find((item) => item.label === 'Commission owed')?.meaning).toBe('blank');
     expect(view.costs.every((cost) => cost.amountCents === null)).toBe(true);
     expect(JSON.stringify(view)).not.toMatch(/answer|@example|24\.99|199\.99/);
+  });
+});
+
+describe('local file persistence', () => {
+  let directory = '';
+  const previous = process.env.COMMERCIAL_WORKSPACE_FILE;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'commercial-workspace-'));
+    process.env.COMMERCIAL_WORKSPACE_FILE = path.join(directory, 'workspace.json');
+    resetCommercialWorkspace();
+  });
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.COMMERCIAL_WORKSPACE_FILE;
+    else process.env.COMMERCIAL_WORKSPACE_FILE = previous;
+    resetCommercialWorkspace();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('a workspace write survives a reload and a new process', () => {
+    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
+    const saved = applyCommercialAction(
+      { type: 'create_offer', name: 'Restart check', category: 'Nutrition OS', actor: 'admin' },
+      '2026-12-06T20:00:00.000Z',
+    );
+    expect(saved).toMatchObject({
+      ok: true,
+      code: 'applied',
+      message: 'Saved on this machine. A restart keeps this workspace. No hosted database was written.',
+    });
+    expect(commercialPersistence()).toMatchObject({ medium: 'local_file', durable: true, blocked: null });
+    reloadCommercialWorkspace();
+    expect(getCommercialState().offers.some((offer) => offer.name === 'Restart check')).toBe(true);
+    expect(getCommercialState().offers.every((offer) => offer.liveActivationAuthorized === false)).toBe(true);
+    expect(getCommercialState().offers.every((offer) => offer.prices.every((price) => price.stripePriceId === null))).toBe(true);
+
+    const child = spawnSync(
+      path.join(process.cwd(), 'node_modules', '.bin', 'tsx'),
+      [
+        '-e',
+        `import { getCommercialState } from './lib/commercial/workspace';
+const names = getCommercialState().offers.map((offer) => offer.name);
+if (!names.includes('Restart check')) process.exit(1);
+const prices = getCommercialState().offers.flatMap((offer) => offer.prices);
+if (prices.some((price) => price.stripePriceId !== null)) process.exit(2);`,
+      ],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, COMMERCIAL_WORKSPACE_FILE: file },
+        encoding: 'utf8',
+      },
+    );
+    expect(child.status).toBe(0);
+  });
+
+  test('an unreadable file is left unchanged and blocks the write', () => {
+    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
+    fs.writeFileSync(file, '{"stripePriceId":"price_live"}\n');
+    reloadCommercialWorkspace();
+    const blocked = applyCommercialAction({
+      type: 'create_offer',
+      name: 'Should not save',
+      category: 'Nutrition OS',
+      actor: 'admin',
+    });
+    expect(blocked).toMatchObject({ ok: false, code: 'LOCAL_FILE_UNREADABLE' });
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"stripePriceId":"price_live"}\n');
+    expect(getCommercialState().offers.some((offer) => offer.name === 'Should not save')).toBe(false);
+  });
+
+  test('refused price activation does not create a workspace file change', () => {
+    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
+    const before = fs.readFileSync(file, 'utf8');
+    const refused = applyCommercialAction({ type: 'activate_live_price', offerId: 'offer-nutrition-os' });
+    expect(refused).toMatchObject({ ok: false, code: 'PRICE_ACTIVATION_BLOCKED' });
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
   });
 });
 

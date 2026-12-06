@@ -1,7 +1,7 @@
 import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, type TrafficFilters } from '@/lib/commercial/traffic';
-import { agreementSha256, getCommercialState, listOffers } from '@/lib/commercial/workspace';
+import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
 import type { CommercialState, OfferView } from '@/lib/commercial/types';
 
 export interface MetricView {
@@ -129,8 +129,7 @@ export function buildOperationalView(filters: TrafficFilters, nowIso: string): O
     persistence: state.persistence,
     productionWrite: false,
     reportingZone: 'America/Chicago',
-    banner:
-      'Synthetic fixture in process memory. Nothing here is a live result, a Stripe price, or a payout. Cash stays blank where an amount was not stored.',
+    banner: workspaceBanner(),
     offers,
     traffic,
     reconciliation,
@@ -149,6 +148,17 @@ export function buildOperationalView(filters: TrafficFilters, nowIso: string): O
     companyTargets,
     overview,
   };
+}
+
+function workspaceBanner(): string {
+  const persistence = commercialPersistence();
+  if (persistence.blocked) {
+    return `The local workspace file could not be read, so it was left unchanged. ${persistence.blocked}`;
+  }
+  if (persistence.durable) {
+    return 'Synthetic workspace saved on this machine. A restart keeps these writes. Nothing here is a live result, a Stripe price, or a payout. Cash stays blank where an amount was not stored.';
+  }
+  return 'Synthetic fixture in process memory. Nothing here is a live result, a Stripe price, or a payout. Cash stays blank where an amount was not stored.';
 }
 
 export function offerReport(view: OperationalView, offerKey: string) {

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { getCurrentUserWithRoleFromApi } from '@/lib/authServer';
-import { partnerDesk } from '@/lib/commercial/workspace';
+import { commercialPersistence, partnerDesk } from '@/lib/commercial/workspace';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -16,9 +16,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     authUserId: user.id,
     previewPartnerId: user.role === 'admin' ? preview : null,
   });
+  const persistence = commercialPersistence();
   return res.status(200).json({
-    persistence: 'process_fixture',
+    persistence: persistence.durable ? 'local_file' : 'process_fixture',
     productionWrite: false,
+    hostedDatabaseWrite: false,
     payoutExecution: 'not_in_this_workspace',
     desk,
   });

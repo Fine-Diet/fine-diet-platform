@@ -2,7 +2,16 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { requireRoleFromApi } from '@/lib/authServer';
 import { buildOperationalView } from '@/lib/commercial/operationalView';
-import { applyCommercialAction, type CommercialAction } from '@/lib/commercial/workspace';
+import { applyCommercialAction, commercialPersistence, type CommercialAction } from '@/lib/commercial/workspace';
+
+function persistenceFields() {
+  const persistence = commercialPersistence();
+  return {
+    persistence: persistence.durable ? 'local_file' : 'process_fixture',
+    productionWrite: false as const,
+    hostedDatabaseWrite: false as const,
+  };
+}
 
 const BLOCKED_FIELDS = ['stripePriceId', 'activate', 'send', 'payout', 'amountOwed'];
 
@@ -12,8 +21,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === 'GET') {
     return res.status(200).json({
-      persistence: 'process_fixture',
-      productionWrite: false,
+      ...persistenceFields(),
       view: buildOperationalView({}, new Date().toISOString()),
     });
   }
@@ -34,12 +42,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   const result = applyCommercialAction(body as CommercialAction, new Date().toISOString());
   if (!result.ok) {
-    return res.status(400).json({ ...result, productionWrite: false, persistence: 'process_fixture' });
+    return res.status(400).json({ ...result, ...persistenceFields() });
   }
   return res.status(200).json({
     ...result,
-    persistence: 'process_fixture',
-    productionWrite: false,
+    ...persistenceFields(),
     view: buildOperationalView({}, new Date().toISOString()),
   });
 }

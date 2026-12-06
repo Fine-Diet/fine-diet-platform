@@ -28,6 +28,9 @@ yarn-error.log*
 .env*.local
 .env
 
+# Local commercial workspace. Machine file only. Never a hosted database.
+/.local/
+
 # vercel
 .vercel
 
