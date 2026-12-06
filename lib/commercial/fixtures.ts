@@ -13,7 +13,7 @@ const NOW = '2026-12-06T18:00:00.000Z';
  */
 export function createFixtureState(): CommercialState {
   return {
-    persistence: 'process_fixture',
+    persistence: 'synthetic',
     productionWrite: false,
     liveActivationAuthorized: false,
     reportingZone: 'America/Chicago',
@@ -278,6 +278,7 @@ export function createFixtureState(): CommercialState {
       { status: 'ended', count: 0, source: 'synthetic_stripe_offer_instances' },
       { status: 'canceled', count: 0, source: 'synthetic_stripe_offer_instances' },
     ],
+    renewals: [],
     costs: [
       { id: 'cost-processing', kind: 'processing', amountCents: null, source: 'not_stored', note: 'Processor fees are not stored on checkout events.' },
       { id: 'cost-delivery', kind: 'delivery', amountCents: null, source: 'not_stored', note: 'Delivery cost is a workbook assumption, not an actual.' },

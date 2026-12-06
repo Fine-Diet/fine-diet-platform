@@ -1,5 +1,6 @@
 import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
+import { inPeriod } from '@/lib/commercial/reportingPeriod';
 import { buildTrafficReport, type TrafficFilters } from '@/lib/commercial/traffic';
 import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
 import type { CommercialState, OfferView } from '@/lib/commercial/types';
@@ -22,7 +23,23 @@ export interface OperationalView {
   customers: CommercialState['customers'];
   subscriptions: CommercialState['subscriptions'];
   costs: CommercialState['costs'];
+  renewals: CommercialState['renewals'];
   partners: CommercialState['partners'];
+  funnel: Array<{ step: string; count: number | null; rate: number | null; meaning: 'value' | 'unavailable' }>;
+  perOffer: Array<{
+    offerKey: string;
+    name: string;
+    live: OfferView['live'];
+    started: number;
+    completed: number;
+    completionRatio: number | null;
+    landingConversion: number | null;
+    customers: number;
+    confirmedChargeCents: number;
+    collectedCashCents: number | null;
+    refundCents: number | null;
+    renewalRate: number | null;
+  }>;
   agreements: Array<CommercialState['agreements'][number] & { documentSha256: string }>;
   signoffs: CommercialState['signoffs'];
   resources: CommercialState['resources'];
@@ -47,8 +64,8 @@ export function formatCents(cents: number | null, meaning: 'unknown' | 'blank' =
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-export function buildOperationalView(filters: TrafficFilters, nowIso: string): OperationalView {
-  const state = getCommercialState();
+export async function buildOperationalView(filters: TrafficFilters, nowIso: string): Promise<OperationalView> {
+  const state = await getCommercialState();
   const traffic = buildTrafficReport(
     state.checkouts,
     state.pageViews,
@@ -56,8 +73,14 @@ export function buildOperationalView(filters: TrafficFilters, nowIso: string): O
     state.assessments,
     filters,
   );
-  const reconciliation = reconcileCheckout(state.checkouts, state.amounts);
-  const offers = listOffers(nowIso);
+  const scopedCheckouts = state.checkouts.filter((row) => {
+    if (filters.offerKey && row.offerKey !== filters.offerKey) return false;
+    return inPeriod(row.occurredAt, filters);
+  });
+  const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts);
+  const offers = await listOffers(nowIso);
+  const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
+  const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
   const overview: MetricView[] = [
     {
@@ -129,14 +152,41 @@ export function buildOperationalView(filters: TrafficFilters, nowIso: string): O
     persistence: state.persistence,
     productionWrite: false,
     reportingZone: 'America/Chicago',
-    banner: workspaceBanner(),
+    banner: await workspaceBanner(),
     offers,
     traffic,
     reconciliation,
-    customers: state.customers,
+    customers: filters.offerKey
+      ? state.customers.filter((person) =>
+          person.entitlementKeys.some((key) => key.startsWith(`${filters.offerKey}:`)),
+        )
+      : state.customers,
     subscriptions: state.subscriptions,
     costs: state.costs,
+    renewals: state.renewals,
     partners: state.partners,
+    funnel: [
+      { step: 'Checkout started', count: traffic.started, rate: null, meaning: 'value' },
+      {
+        step: 'Checkout completed',
+        count: traffic.completed,
+        rate: traffic.completionRatio,
+        meaning: 'value',
+      },
+      {
+        step: 'Stored charge',
+        count: chargedSessions,
+        rate: traffic.completed === 0 ? null : chargedSessions / traffic.completed,
+        meaning: 'value',
+      },
+      {
+        step: 'Collected cash',
+        count: null,
+        rate: null,
+        meaning: 'unavailable',
+      },
+    ],
+    perOffer,
     agreements: state.agreements.map((agreement) => ({
       ...agreement,
       documentSha256: agreementSha256(agreement.body),
@@ -150,15 +200,48 @@ export function buildOperationalView(filters: TrafficFilters, nowIso: string): O
   };
 }
 
-function workspaceBanner(): string {
-  const persistence = commercialPersistence();
+async function workspaceBanner(): Promise<string> {
+  const persistence = await commercialPersistence();
   if (persistence.blocked) {
-    return `The local workspace file could not be read, so it was left unchanged. ${persistence.blocked}`;
+    return `The commercial store could not be read, so it was left unchanged. ${persistence.blocked}`;
   }
-  if (persistence.durable) {
-    return 'Synthetic workspace saved on this machine. A restart keeps these writes. Nothing here is a live result, a Stripe price, or a payout. Cash stays blank where an amount was not stored.';
-  }
-  return 'Synthetic fixture in process memory. Nothing here is a live result, a Stripe price, or a payout. Cash stays blank where an amount was not stored.';
+  const place =
+    persistence.kind === 'local_postgres'
+      ? 'Disposable local Postgres is the server store.'
+      : 'The synthetic server store is in this process.';
+  return `${place} No .local JSON file is used. Nothing here is a live result, a Stripe price, or a payout. Amounts stay unavailable where a fact was not stored.`;
+}
+
+function offerSlice(state: CommercialState, offer: OfferView, filters: TrafficFilters) {
+  const report = buildTrafficReport(
+    state.checkouts.filter((row) => row.offerKey === offer.offerKey),
+    state.pageViews,
+    state.landings.filter((page) => page.offerKey === offer.offerKey),
+    state.assessments,
+    filters,
+  );
+  const reconciliation = reconcileCheckout(
+    state.checkouts.filter((row) => row.offerKey === offer.offerKey),
+    state.amounts,
+  );
+  const landing = report.landings.find((page) => page.viewSource === 'commercial_page_views') ?? null;
+  const renewals = state.renewals.filter((row) => row.offerKey === offer.offerKey);
+  return {
+    offerKey: offer.offerKey,
+    name: offer.name,
+    live: offer.live,
+    started: report.started,
+    completed: report.completed,
+    completionRatio: report.completionRatio,
+    landingConversion: landing?.conversion ?? null,
+    customers: state.customers.filter((person) =>
+      person.entitlementKeys.some((key) => key.startsWith(`${offer.offerKey}:`)),
+    ).length,
+    confirmedChargeCents: reconciliation.confirmedChargeCents,
+    collectedCashCents: reconciliation.collectedCashCents,
+    refundCents: reconciliation.confirmedRefundCents,
+    renewalRate: renewals.length === 0 ? null : renewals.filter((row) => row.renewed).length / renewals.length,
+  };
 }
 
 export function offerReport(view: OperationalView, offerKey: string) {

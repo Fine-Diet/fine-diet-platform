@@ -1,5 +1,5 @@
 import { assertMarketingSafe } from '@/lib/commercial/permissions';
-import { inPeriod, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
+import { chicagoDay, inPeriod, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
 import type { CheckoutFact } from '@/lib/commercial/reconciliation';
 
 export interface PageViewFact {
@@ -73,6 +73,8 @@ export interface TrafficReport {
   };
   /** Trial-to-paid needs a trial object joined to a charge. It is not inferred. */
   trialToPaid: null;
+  /** Days that have a stored checkout event in the selected period. Missing days are omitted. */
+  trend: Array<{ day: string; started: number; completed: number }>;
 }
 
 function matchesCheckout(row: CheckoutFact, filters: TrafficFilters): boolean {
@@ -177,6 +179,7 @@ export function buildTrafficReport(
         'Assessment event rates stay unpublished until the live assessment_events columns match this release. Submissions and sessions above are the aggregate source.',
     },
     trialToPaid: null,
+    trend: trendFrom(rows),
   };
 
   assertMarketingSafe({
@@ -184,4 +187,19 @@ export function buildTrafficReport(
     abandoned: report.assessment.abandoned,
   });
   return report;
+}
+
+function trendFrom(rows: CheckoutFact[]): TrafficReport['trend'] {
+  const days = new Map<string, { started: Set<string>; completed: Set<string> }>();
+  for (const row of rows) {
+    const day = chicagoDay(row.occurredAt);
+    if (!day) continue;
+    const bucket = days.get(day) ?? { started: new Set<string>(), completed: new Set<string>() };
+    if (row.eventType === 'checkout_started') bucket.started.add(row.sessionId);
+    if (row.eventType === 'checkout_completed') bucket.completed.add(row.sessionId);
+    days.set(day, bucket);
+  }
+  return Array.from(days.entries())
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([day, bucket]) => ({ day, started: bucket.started.size, completed: bucket.completed.size }));
 }

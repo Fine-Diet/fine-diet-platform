@@ -154,8 +154,17 @@ export interface CostLine {
   note: string;
 }
 
+/** A renewal observation that was stored. An empty list means the rate is unavailable. */
+export interface RenewalFact {
+  id: string;
+  offerKey: string;
+  termStartedAt: string;
+  renewed: boolean;
+  source: 'stored_renewal_fact';
+}
+
 export interface CommercialState {
-  persistence: 'process_fixture';
+  persistence: 'synthetic' | 'local_postgres';
   productionWrite: false;
   liveActivationAuthorized: false;
   reportingZone: 'America/Chicago';
@@ -173,6 +182,7 @@ export interface CommercialState {
   customers: SalesCustomer[];
   subscriptions: SubscriptionCount[];
   costs: CostLine[];
+  renewals: RenewalFact[];
   audit: AuditEvent[];
 }
 
@@ -188,5 +198,8 @@ export interface PartnerDeskSlice {
     reason: string;
   };
   payments: CommissionVisibility;
+  /** Line history stays empty. Affiliate Payout owns the ledger. */
+  paymentHistory: [];
+  paymentHistoryReason: string;
   automations: AutomationSpec[];
 }

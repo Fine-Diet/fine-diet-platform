@@ -1,6 +1,4 @@
-import { spawnSync } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
@@ -32,9 +30,9 @@ describe('Nutrition OS baseline and live status', () => {
     expect(phaseIncludesBaseline('paid')).toBe(true);
   });
 
-  test('accepted Nutrition OS prices are not live without activation', () => {
-    resetCommercialWorkspace();
-    const offers = listOffers('2026-12-06T18:00:00.000Z');
+  test('accepted Nutrition OS prices are not live without activation', async () => {
+    await resetCommercialWorkspace();
+    const offers = await listOffers('2026-12-06T18:00:00.000Z');
     const nutrition = offers.find((offer) => offer.offerKey === 'nutrition-os');
     expect(nutrition?.acceptance).toBe('accepted');
     expect(nutrition?.live).toBe('not_live');
@@ -139,6 +137,8 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(result.duplicateCompletedEventsIgnored).toBe(1);
     expect(result.confirmedChargeCents).toBe(7999);
     expect(result.collectedCashCents).toBeNull();
+    expect(result.confirmedRefundCents).toBeNull();
+    expect(result.confirmedDisputeCents).toBeNull();
     expect(result.usesListPrice).toBe(false);
     expect(result.unreconciledCompletedSessions).toEqual(['sess_s1', 'sess_s5']);
   });
@@ -196,7 +196,7 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(report.landings.find((page) => page.route === '/lp/baseline-readiness')?.views).toBeNull();
   });
 
-  test('editors cannot manage commercial data and partners cannot see each other', () => {
+  test('editors cannot manage commercial data and partners cannot see each other', async () => {
     expect(canManageCommercial('admin')).toBe(true);
     expect(canManageCommercial('editor')).toBe(false);
     const partners = fixture.partners;
@@ -204,11 +204,12 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(
       visiblePartnerIds(partners, { role: 'user', authUserId: 'auth_synthetic_harbor' }).ids,
     ).toEqual(['partner-harbor']);
-    const harbor = partnerDesk({ role: 'user', authUserId: 'auth_synthetic_harbor' });
+    const harbor = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_harbor' });
     expect(harbor.partner?.id).toBe('partner-harbor');
     expect(harbor.agreements).toHaveLength(0);
     expect(harbor.payments.owedCents).toBeNull();
-    const northwind = partnerDesk({
+    expect(harbor.paymentHistory).toEqual([]);
+    const northwind = await partnerDesk({
       role: 'admin',
       authUserId: 'admin',
       previewPartnerId: 'partner-northwind',
@@ -220,11 +221,13 @@ describe('reconciliation, traffic, and partner access', () => {
 });
 
 describe('workspace actions', () => {
-  beforeEach(() => resetCommercialWorkspace());
+  beforeEach(async () => {
+    await resetCommercialWorkspace();
+  });
 
-  test('price versions append and activation, payout, and mail are refused', () => {
-    const before = getCommercialState().offers[0].prices.map((price) => ({ ...price }));
-    const added = applyCommercialAction({
+  test('price versions append and activation, payout, and mail are refused', async () => {
+    const before = (await getCommercialState()).offers[0].prices.map((price) => ({ ...price }));
+    const added = await applyCommercialAction({
       type: 'add_price_version',
       offerId: 'offer-nutrition-os',
       name: 'Annual prepaid revised',
@@ -234,47 +237,49 @@ describe('workspace actions', () => {
       actor: 'admin',
     });
     expect(added.ok).toBe(true);
-    const prices = getCommercialState().offers[0].prices;
+    const prices = (await getCommercialState()).offers[0].prices;
     expect(prices.find((price) => price.id === 'price-nos-annual-v1')).toMatchObject(before[0]);
     expect(prices.filter((price) => price.interval === 'annual')).toHaveLength(2);
-    expect(applyCommercialAction({ type: 'activate_live_price', offerId: 'offer-nutrition-os' })).toMatchObject({
+    expect(await applyCommercialAction({ type: 'activate_live_price', offerId: 'offer-nutrition-os' })).toMatchObject({
       ok: false,
       code: 'PRICE_ACTIVATION_BLOCKED',
     });
-    expect(applyCommercialAction({ type: 'execute_payout', partnerId: 'partner-northwind' })).toMatchObject({
+    expect(await applyCommercialAction({ type: 'execute_payout', partnerId: 'partner-northwind' })).toMatchObject({
       ok: false,
       code: 'PAYOUT_EXECUTION_BLOCKED',
     });
-    expect(applyCommercialAction({ type: 'send_partner_message', partnerId: 'partner-northwind', template: 'hello' })).toMatchObject({
+    expect(await applyCommercialAction({ type: 'send_partner_message', partnerId: 'partner-northwind', template: 'hello' })).toMatchObject({
       ok: false,
       code: 'AUTOMATION_SEND_BLOCKED',
     });
-    expect(listOffers('2026-12-06T18:00:00.000Z')[0].live).toBe('not_live');
+    expect((await listOffers('2026-12-06T18:00:00.000Z'))[0].live).toBe('not_live');
   });
 
-  test('care compensation cannot be priced and sign-off is auditable', () => {
-    applyCommercialAction({
+  test('care compensation cannot be priced and sign-off is auditable', async () => {
+    await applyCommercialAction({
       type: 'create_offer',
       name: 'Care consult',
       category: 'Integrative Care',
       actor: 'admin',
     });
-    const care = getCommercialState().offers.find((offer) => offer.name === 'Care consult');
+    const care = (await getCommercialState()).offers.find((offer) => offer.name === 'Care consult');
     expect(care).toBeTruthy();
     expect(
-      applyCommercialAction({
-        type: 'add_price_version',
-        offerId: care!.id,
-        name: 'Care',
-        interval: 'quarterly',
-        amountCents: 7900,
-        trialDays: 0,
-        actor: 'admin',
-      }).ok,
+      (
+        await applyCommercialAction({
+          type: 'add_price_version',
+          offerId: care!.id,
+          name: 'Care',
+          interval: 'quarterly',
+          amountCents: 7900,
+          trialDays: 0,
+          actor: 'admin',
+        })
+      ).ok,
     ).toBe(false);
-    const version = getCommercialState().agreements[0];
+    const version = (await getCommercialState()).agreements[0];
     const hash = agreementSha256(version.body);
-    const signed = applyCommercialAction({
+    const signed = await applyCommercialAction({
       type: 'record_signoff',
       agreementVersionId: version.id,
       actorId: 'person-admin',
@@ -282,110 +287,61 @@ describe('workspace actions', () => {
     });
     expect(signed).toMatchObject({ ok: true, code: 'applied' });
     expect(
-      applyCommercialAction({
+      await applyCommercialAction({
         type: 'record_signoff',
         agreementVersionId: version.id,
         actorId: 'person-admin',
         documentSha256: hash,
       }),
     ).toMatchObject({ ok: true, code: 'duplicate_signoff' });
-    expect(getCommercialState().signoffs).toHaveLength(1);
-    expect(getCommercialState().automations.every((item) => item.status === 'not_sent')).toBe(true);
+    expect((await getCommercialState()).signoffs).toHaveLength(1);
+    expect((await getCommercialState()).automations.every((item) => item.status === 'not_sent')).toBe(true);
+    expect((await getCommercialState()).audit.some((event) => event.action === 'record_signoff')).toBe(true);
   });
 
-  test('the operating view does not invent cash or owed commission', () => {
-    const view = buildOperationalView({}, '2026-12-06T18:00:00.000Z');
+  test('the operating view does not invent cash or owed commission', async () => {
+    const view = await buildOperationalView({}, '2026-12-06T18:00:00.000Z');
     expect(view.productionWrite).toBe(false);
     expect(view.reconciliation.collectedCashCents).toBeNull();
+    expect(view.reconciliation.confirmedRefundCents).toBeNull();
+    expect(view.perOffer[0]?.renewalRate).toBeNull();
+    expect(view.funnel.find((step) => step.step === 'Collected cash')?.meaning).toBe('unavailable');
     expect(view.overview.find((item) => item.label === 'Commission owed')?.meaning).toBe('blank');
     expect(view.costs.every((cost) => cost.amountCents === null)).toBe(true);
     expect(JSON.stringify(view)).not.toMatch(/answer|@example|24\.99|199\.99/);
   });
 });
 
-describe('local file persistence', () => {
-  let directory = '';
-  const previous = process.env.COMMERCIAL_WORKSPACE_FILE;
-
-  beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'commercial-workspace-'));
-    process.env.COMMERCIAL_WORKSPACE_FILE = path.join(directory, 'workspace.json');
-    resetCommercialWorkspace();
-  });
+describe('server store without a local JSON file', () => {
+  const previousFile = process.env.COMMERCIAL_WORKSPACE_FILE;
 
   afterEach(() => {
-    if (previous === undefined) delete process.env.COMMERCIAL_WORKSPACE_FILE;
-    else process.env.COMMERCIAL_WORKSPACE_FILE = previous;
-    resetCommercialWorkspace();
-    fs.rmSync(directory, { recursive: true, force: true });
+    if (previousFile === undefined) delete process.env.COMMERCIAL_WORKSPACE_FILE;
+    else process.env.COMMERCIAL_WORKSPACE_FILE = previousFile;
   });
 
-  test('a workspace write survives a reload and a new process', () => {
-    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
-    const saved = applyCommercialAction(
+  test('writes stay in the synthetic store and ignore a workspace file path', async () => {
+    process.env.COMMERCIAL_WORKSPACE_FILE = path.join(process.cwd(), '.local', 'commercial-workspace.json');
+    await resetCommercialWorkspace();
+    const saved = await applyCommercialAction(
       { type: 'create_offer', name: 'Restart check', category: 'Nutrition OS', actor: 'admin' },
       '2026-12-06T20:00:00.000Z',
     );
-    expect(saved).toMatchObject({
-      ok: true,
-      code: 'applied',
-      message: 'Saved on this machine. A restart keeps this workspace. No hosted database was written.',
+    expect(saved.ok).toBe(true);
+    expect(saved).toMatchObject({ code: 'applied' });
+    expect(await commercialPersistence()).toMatchObject({
+      kind: 'synthetic',
+      localFile: false,
+      hostedDatabaseWrite: false,
+      durable: false,
     });
-    expect(commercialPersistence()).toMatchObject({ medium: 'local_file', durable: true, blocked: null });
-    reloadCommercialWorkspace();
-    expect(getCommercialState().offers.some((offer) => offer.name === 'Restart check')).toBe(true);
-    expect(getCommercialState().offers.every((offer) => offer.liveActivationAuthorized === false)).toBe(true);
-    expect(getCommercialState().offers.every((offer) => offer.prices.every((price) => price.stripePriceId === null))).toBe(true);
-
-    const child = spawnSync(
-      path.join(process.cwd(), 'node_modules', '.bin', 'tsx'),
-      [
-        '-e',
-        `import { getCommercialState } from './lib/commercial/workspace';
-const names = getCommercialState().offers.map((offer) => offer.name);
-if (!names.includes('Restart check')) process.exit(1);
-const prices = getCommercialState().offers.flatMap((offer) => offer.prices);
-if (prices.some((price) => price.stripePriceId !== null)) process.exit(2);`,
-      ],
-      {
-        cwd: process.cwd(),
-        env: { ...process.env, COMMERCIAL_WORKSPACE_FILE: file },
-        encoding: 'utf8',
-      },
-    );
-    expect(child.status).toBe(0);
-
-    const savedFile = JSON.parse(fs.readFileSync(file, 'utf8')) as {
-      state: { offers: Array<{ name: string }> };
-    };
-    const renamed = savedFile.state.offers.find((offer) => offer.name === 'Restart check');
-    if (!renamed) throw new Error('missing restart offer');
-    renamed.name = 'Seen from disk';
-    fs.writeFileSync(file, JSON.stringify(savedFile));
-    expect(getCommercialState().offers.some((offer) => offer.name === 'Seen from disk')).toBe(true);
-  });
-
-  test('an unreadable file is left unchanged and blocks the write', () => {
-    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
-    fs.writeFileSync(file, '{"stripePriceId":"price_live"}\n');
-    reloadCommercialWorkspace();
-    const blocked = applyCommercialAction({
-      type: 'create_offer',
-      name: 'Should not save',
-      category: 'Nutrition OS',
-      actor: 'admin',
-    });
-    expect(blocked).toMatchObject({ ok: false, code: 'LOCAL_FILE_UNREADABLE' });
-    expect(fs.readFileSync(file, 'utf8')).toBe('{"stripePriceId":"price_live"}\n');
-    expect(getCommercialState().offers.some((offer) => offer.name === 'Should not save')).toBe(false);
-  });
-
-  test('refused price activation does not create a workspace file change', () => {
-    const file = process.env.COMMERCIAL_WORKSPACE_FILE!;
-    const before = fs.readFileSync(file, 'utf8');
-    const refused = applyCommercialAction({ type: 'activate_live_price', offerId: 'offer-nutrition-os' });
+    await reloadCommercialWorkspace();
+    const state = await getCommercialState();
+    expect(state.offers.some((offer) => offer.name === 'Restart check')).toBe(true);
+    expect(state.persistence).toBe('synthetic');
+    expect(fs.existsSync(path.join(process.cwd(), '.local', 'commercial-workspace.json'))).toBe(false);
+    const refused = await applyCommercialAction({ type: 'activate_live_price', offerId: 'offer-nutrition-os' });
     expect(refused).toMatchObject({ ok: false, code: 'PRICE_ACTIVATION_BLOCKED' });
-    expect(fs.readFileSync(file, 'utf8')).toBe(before);
   });
 });
 
@@ -430,6 +386,8 @@ describe('draft SQL', () => {
   const root = path.join(process.cwd(), 'scripts/sql/commercial');
   const draft = fs.readFileSync(path.join(root, '001_draft_commercial_management.sql'), 'utf8');
   const fixture = fs.readFileSync(path.join(root, '002_synthetic_fixtures.sql'), 'utf8');
+  const facts = fs.readFileSync(path.join(root, '003_draft_operational_facts.sql'), 'utf8');
+  const rollback = fs.readFileSync(path.join(root, '099_rollback_draft.sql'), 'utf8');
 
   test('the draft does not seed live offers or Stripe prices', () => {
     const combined = `${draft}\n${fixture}`.toLowerCase();
@@ -441,5 +399,9 @@ describe('draft SQL', () => {
     expect(fixture).toContain('7999');
     expect(fixture).toContain('2999');
     expect(fixture).not.toMatch(/'price_[A-Za-z0-9]+'/);
+    expect(facts).toContain('commercial_costs_not_stored');
+    expect(facts).toContain('stored_renewal_fact');
+    expect(rollback).toContain('commercial_renewal_facts');
+    expect(rollback).not.toMatch(/drop\s+table\s+if\s+exists\s+public\.offers/i);
   });
 });

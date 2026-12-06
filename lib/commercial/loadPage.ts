@@ -48,7 +48,7 @@ export async function commercialPageProps(
     props: {
       denied: false,
       email: user.email ?? '',
-      view: buildOperationalView(filtersFromQuery(context.query), new Date().toISOString()),
+      view: await buildOperationalView(filtersFromQuery(context.query), new Date().toISOString()),
     },
   };
 }
@@ -74,7 +74,7 @@ export async function partnerPageProps(
   return {
     props: {
       role: user.role,
-      desk: partnerDesk({
+      desk: await partnerDesk({
         role: user.role,
         authUserId: user.id,
         previewPartnerId: user.role === 'admin' ? preview ?? null : null,

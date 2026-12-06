@@ -44,32 +44,43 @@ export function PartnerDeskView({
           </section>
         )}
         {desk.partner && section === 'home' && (
-          <section>
+          <section className="space-y-4">
             <h1 className="text-3xl font-semibold">{desk.partner.displayName}</h1>
-            <p className="mt-3">Onboarding: {desk.partner.onboarding}. Relationship: {desk.partner.partnership}.</p>
-            <p className="mt-2 text-sm text-brand-700">Your desk shows your agreements, your resources, and payment status when Affiliate Payout has a ledger contract. It does not show other partners or member health information.</p>
+            <p>Relationship: {desk.partner.partnership === 'affiliate' ? 'Affiliate' : 'Non-commission partner'}.</p>
+            <p>Onboarding stage: {desk.partner.onboarding}.</p>
+            <p>Agreements on file: {desk.agreements.length}. Resources on file: {desk.resources.length}.</p>
+            <p className="text-sm text-brand-700">This desk shows only the partner linked to this sign-in. It does not show other partners, company totals, or member health information.</p>
+            <p className="text-sm text-brand-700">Notices are disabled. Nothing is sent from this desk.</p>
           </section>
         )}
         {desk.partner && section === 'performance' && (
-          <section>
+          <section className="space-y-3">
             <h1 className="text-3xl font-semibold">Performance</h1>
-            <p className="mt-3">Attributed checkouts: blank. Clicks: blank.</p>
-            <p className="mt-2 text-sm text-brand-700">{desk.performance.reason}</p>
+            <p>Attributed checkouts: unavailable.</p>
+            <p>Clicks: unavailable.</p>
+            <p className="text-sm text-brand-700">{desk.performance.reason}</p>
+            <p className="text-sm text-brand-700">Company checkout totals are not shown here, including when this partner’s own attribution is unavailable.</p>
           </section>
         )}
         {desk.partner && section === 'payments' && (
-          <section>
+          <section className="space-y-3">
             <h1 className="text-3xl font-semibold">Payments</h1>
-            <p className="mt-3">Standard planning rule: $12 on the first annual paid term, or $6 then $6 across the first two quarterly paid terms. Nothing on a trial.</p>
-            <p className="mt-3">Amount owed: {desk.payments.owedCents == null ? 'blank' : desk.payments.owedCents}. Amount paid: {desk.payments.paidCents == null ? 'blank' : desk.payments.paidCents}.</p>
-            <p className="mt-2 text-sm text-brand-700">Source: {desk.payments.source}. Payout controls are not part of this desk.</p>
-            <button type="button" disabled className="mt-4 rounded-md bg-brand-100 px-3 py-2 text-sm text-brand-700">Payout controls are not part of this desk</button>
+            <p>Amount owed: {desk.payments.owedCents == null ? 'unavailable' : desk.payments.owedCents}.</p>
+            <p>Amount paid: {desk.payments.paidCents == null ? 'unavailable' : desk.payments.paidCents}.</p>
+            <p className="text-sm text-brand-700">Source: {desk.payments.source}. Affiliate Payout owns the ledger. This desk cannot move money.</p>
+            <h2 className="pt-2 text-lg font-medium">Payment history</h2>
+            {desk.paymentHistory.length === 0 ? (
+              <p className="text-sm text-brand-700">{desk.paymentHistoryReason}</p>
+            ) : null}
+            <button type="button" disabled className="rounded-md bg-brand-100 px-3 py-2 text-sm text-brand-700">Payout controls are not part of this desk</button>
           </section>
         )}
         {desk.partner && section === 'agreement' && (
           <section>
             <h1 className="text-3xl font-semibold">Agreement</h1>
-            {desk.agreements.map((agreement) => (
+            {desk.agreements.length === 0 ? (
+              <p className="mt-3 text-sm text-brand-700">No agreement is on file for this partner. Another partner’s terms stay hidden.</p>
+            ) : desk.agreements.map((agreement) => (
               <article key={agreement.id} className="mt-4 rounded-[14px] border border-[#d8d3c6] bg-[#fffcf6] p-4">
                 <h2 className="font-medium">{agreement.title} · version {agreement.version} · {agreement.status}</h2>
                 <p className="mt-2 whitespace-pre-wrap text-sm">{agreement.body}</p>
@@ -78,12 +89,19 @@ export function PartnerDeskView({
                     <li key={item.id}>{item.signedAt} · {item.method} · {item.documentSha256}</li>
                   ))}
                 </ul>
+                {desk.signoffs.filter((item) => item.agreementVersionId === agreement.id).length === 0 && (
+                  <p className="mt-2 text-xs text-brand-700">No sign-off is recorded for this version.</p>
+                )}
               </article>
             ))}
             <h2 className="mt-6 font-medium">Resources</h2>
-            <ul className="mt-2 text-sm">
-              {desk.resources.map((resource) => <li key={resource.id}>{resource.title}</li>)}
-            </ul>
+            {desk.resources.length === 0 ? (
+              <p className="mt-2 text-sm text-brand-700">No resources are on file for this partner.</p>
+            ) : (
+              <ul className="mt-2 text-sm">
+                {desk.resources.map((resource) => <li key={resource.id}>{resource.title}</li>)}
+              </ul>
+            )}
           </section>
         )}
       </main>

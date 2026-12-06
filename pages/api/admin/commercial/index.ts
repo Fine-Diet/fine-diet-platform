@@ -4,12 +4,15 @@ import { requireRoleFromApi } from '@/lib/authServer';
 import { buildOperationalView } from '@/lib/commercial/operationalView';
 import { applyCommercialAction, commercialPersistence, type CommercialAction } from '@/lib/commercial/workspace';
 
-function persistenceFields() {
-  const persistence = commercialPersistence();
+async function persistenceFields() {
+  const persistence = await commercialPersistence();
   return {
-    persistence: persistence.durable ? 'local_file' : 'process_fixture',
+    persistence: persistence.kind,
+    durable: persistence.durable,
+    localFile: false as const,
     productionWrite: false as const,
     hostedDatabaseWrite: false as const,
+    blocked: persistence.blocked,
   };
 }
 
@@ -21,8 +24,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === 'GET') {
     return res.status(200).json({
-      ...persistenceFields(),
-      view: buildOperationalView({}, new Date().toISOString()),
+      ...(await persistenceFields()),
+      view: await buildOperationalView({}, new Date().toISOString()),
     });
   }
 
@@ -40,13 +43,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 
-  const result = applyCommercialAction(body as CommercialAction, new Date().toISOString());
+  const result = await applyCommercialAction(body as CommercialAction, new Date().toISOString());
   if (!result.ok) {
-    return res.status(400).json({ ...result, ...persistenceFields() });
+    return res.status(400).json({ ...result, ...(await persistenceFields()) });
   }
   return res.status(200).json({
     ...result,
-    ...persistenceFields(),
-    view: buildOperationalView({}, new Date().toISOString()),
+    ...(await persistenceFields()),
+    view: await buildOperationalView({}, new Date().toISOString()),
   });
 }

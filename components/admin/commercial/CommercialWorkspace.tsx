@@ -93,7 +93,7 @@ export function CommercialWorkspace({
           </div>
           <p className="text-sm text-brand-700">{email}</p>
         </div>
-        <PeriodFilter />
+        <PeriodFilter offers={view.perOffer.map((offer) => ({ offerKey: offer.offerKey, name: offer.name }))} />
         {section === 'overview' && <Overview view={view} />}
         {section === 'pricing' && <Pricing view={view} />}
         {section === 'traffic' && <Traffic view={view} />}
@@ -109,7 +109,7 @@ export function CommercialWorkspace({
   );
 }
 
-function PeriodFilter() {
+function PeriodFilter({ offers }: { offers: Array<{ offerKey: string; name: string }> }) {
   const router = useRouter();
   return (
     <form method="get" className="mb-6 flex flex-wrap items-end gap-3 text-sm">
@@ -136,6 +136,15 @@ function PeriodFilter() {
           <option value="">All channels</option>
           {['web', 'native', 'ai_agent', 'unknown'].map((channel) => (
             <option key={channel} value={channel}>{channel}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Offer
+        <select name="offerKey" defaultValue={typeof router.query.offerKey === 'string' ? router.query.offerKey : ''} className="mt-1 block rounded-md border border-brand-100 bg-white px-2 py-1">
+          <option value="">All offers</option>
+          {offers.map((offer) => (
+            <option key={offer.offerKey} value={offer.offerKey}>{offer.name}</option>
           ))}
         </select>
       </label>
@@ -172,6 +181,53 @@ function Overview({ view }: { view: OperationalView }) {
   return (
     <div className="space-y-4">
       <MetricGrid items={view.overview} />
+      <Card title="Funnel">
+        <SimpleTable
+          headers={['Step', 'Count', 'Rate from previous']}
+          rows={view.funnel.map((step) => [
+            step.step,
+            step.meaning === 'unavailable' || step.count == null ? 'Unavailable' : step.count,
+            step.rate == null ? 'Unavailable' : formatRatio(step.rate),
+          ])}
+        />
+        <p className="mt-2 text-xs text-brand-700">Completion rate is completed divided by started. It is not a visitor conversion rate. Collected cash stays unavailable until every completed session has a stored charge.</p>
+      </Card>
+      <Card title="Checkout trend">
+        {view.traffic.trend.length === 0 ? (
+          <p className="text-sm">Unavailable. No checkout events are stored in this period.</p>
+        ) : (
+          <SimpleTable
+            headers={['Day (America/Chicago)', 'Started', 'Completed']}
+            rows={view.traffic.trend.map((row) => [row.day, row.started, row.completed])}
+          />
+        )}
+        <p className="mt-2 text-xs text-brand-700">Only days with a stored checkout event are listed. Empty days are not filled in.</p>
+      </Card>
+      <Card title="Offer drill-down">
+        <SimpleTable
+          headers={['Offer', 'Status', 'Started', 'Completed', 'Completion', 'Landing conversion', 'Customers']}
+          rows={view.perOffer.map((offer) => [
+            offer.name,
+            offer.live === 'live' ? 'Live' : 'Not live',
+            offer.started,
+            offer.completed,
+            offer.completionRatio == null ? 'Unavailable' : formatRatio(offer.completionRatio),
+            offer.landingConversion == null ? 'Unavailable' : formatRatio(offer.landingConversion),
+            offer.customers,
+          ])}
+        />
+        <ul className="mt-3 space-y-1 text-sm">
+          {view.perOffer.map((offer) => (
+            <li key={offer.offerKey}>
+              <Link className="underline" href={`/admin/commercial/traffic?offerKey=${offer.offerKey}`}>{offer.name} traffic</Link>
+              {' · '}
+              <Link className="underline" href={`/admin/commercial/sales?offerKey=${offer.offerKey}`}>{offer.name} sales</Link>
+              {' · '}
+              <Link className="underline" href={`/admin/commercial/financial?offerKey=${offer.offerKey}`}>{offer.name} finance</Link>
+            </li>
+          ))}
+        </ul>
+      </Card>
       <Card title="Offer availability">
         <p className="text-sm">{live} live · {view.offers.length - live} not live. Accepted strategy is not the same thing as a live price.</p>
         <p className="mt-2 text-sm">Nutrition OS is $79.99 annual prepaid and $29.99 quarterly prepaid, with a 14-day trial. The full 21-Day Baseline is included after the trial starts being paid and is excluded from the free trial. Quarterly renews every three months. It is not an installment.</p>
@@ -330,7 +386,7 @@ function Sales({ view }: { view: OperationalView }) {
       </Card>
       <Card title="Subscription records">
         <SimpleTable headers={['Status', 'Count', 'Source']} rows={view.subscriptions.map((row) => [row.status, row.count, row.source])} />
-        <p className="mt-2 text-xs text-brand-700">A zero is a real zero in this fixture. Renewal rate is not measured.</p>
+        <p className="mt-2 text-xs text-brand-700">A stored count of zero is a real zero in this fixture. Renewal rate is unavailable until a renewal fact is stored. {view.renewals.length === 0 ? 'No renewal facts are stored.' : `${view.renewals.length} renewal facts are stored.`}</p>
       </Card>
     </div>
   );
@@ -343,7 +399,7 @@ function Financial({ view }: { view: OperationalView }) {
       <MetricGrid items={[
         { label: 'Collected cash', display: formatCents(recon.collectedCashCents), source: `${recon.unreconciledCompletedSessions.length} completed session(s) have no stored amount, so total cash stays blank.`, meaning: 'unknown' },
         { label: 'Confirmed charges only', display: formatCents(recon.confirmedChargeCents), source: 'Sum of stored charge facts. This is not total cash.', meaning: 'value' },
-        { label: 'Refunds stored', display: formatCents(recon.confirmedRefundCents), source: 'Stored refund facts. Zero means no refund row, not a proven refund rate.', meaning: 'value' },
+        { label: 'Refunds', display: recon.confirmedRefundCents == null ? 'Unavailable' : formatCents(recon.confirmedRefundCents), source: recon.confirmedRefundCents == null ? 'No refund fact is stored. This is not a measured zero.' : 'Sum of stored refund facts.', meaning: recon.confirmedRefundCents == null ? 'unknown' : 'value' },
         { label: 'Commission liability', display: 'Blank', source: 'Affiliate Payout owns the ledger. This workspace does not estimate an amount owed.', meaning: 'blank' },
       ]} />
       <Card title="Reconciliation">
@@ -399,6 +455,16 @@ function Agreements({ view }: { view: OperationalView }) {
             </article>
           );
         })}
+        <h3 className="mt-4 font-medium">Audit</h3>
+        {view.audit.length === 0 ? (
+          <p className="text-sm">No audit events are stored.</p>
+        ) : (
+          <ul className="mt-2 space-y-1 text-xs text-brand-700">
+            {view.audit.slice(-8).map((event) => (
+              <li key={event.id}>{event.at} · {event.actor} · {event.action} · {event.detail}</li>
+            ))}
+          </ul>
+        )}
         <AgreementForm partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))} />
         <SignoffForm agreements={view.agreements.map((agreement) => ({ id: agreement.id, label: `${agreement.title} v${agreement.version}`, hash: agreement.documentSha256 }))} />
       </Card>
@@ -411,7 +477,7 @@ function Targets({ view }: { view: OperationalView }) {
     <Card title="Target versus actual">
       <SimpleTable
         headers={['Target', 'Plan', 'Actual', 'Source']}
-        rows={view.companyTargets.map((target) => [target.label, target.display, 'Not measured', target.source])}
+        rows={view.companyTargets.map((target) => [target.label, target.display, 'Unavailable', target.source])}
       />
       <p className="mt-3 text-sm">
         The planning workbook is a separate Google Sheets file in this release. It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.

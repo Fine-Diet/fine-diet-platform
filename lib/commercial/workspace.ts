@@ -1,15 +1,11 @@
 import { createHash } from 'crypto';
 
 import { deriveLive, type AcceptanceStatus, type DeploymentStatus } from '@/lib/commercial/liveStatus';
-import {
-  commercialWorkspaceFileExists,
-  commercialWorkspaceFilePath,
-  readCommercialWorkspaceFile,
-  writeCommercialWorkspaceFile,
-} from '@/lib/commercial/localWorkspaceFile';
 import { commissionVisibility } from '@/lib/commercial/reconciliation';
 import { visiblePartnerIds, type PartnerViewer } from '@/lib/commercial/permissions';
 import { createFixtureState } from '@/lib/commercial/fixtures';
+import { commercialStore } from '@/lib/commercial/store';
+import { resetSyntheticStore } from '@/lib/commercial/store/syntheticStore';
 import type {
   AgreementVersion,
   CommercialCategory,
@@ -25,98 +21,67 @@ import type {
 
 /**
  * Commercial workspace.
- * Writes go to a local JSON file outside tests so a process restart keeps them.
- * Tests stay in memory unless COMMERCIAL_WORKSPACE_FILE is set.
+ * Reads and writes go through a server-side store: disposable local Postgres when configured,
+ * otherwise an in-process synthetic store. Neither path reads or writes a .local JSON file.
  * This module does not import Supabase, Stripe, or mail, and it does not write a hosted database.
  */
 
 let state: CommercialState = createFixtureState();
 let persistenceBlockedReason: string | null = null;
 
-function hydrate(): void {
-  const file = commercialWorkspaceFilePath();
-  if (!file || !commercialWorkspaceFileExists(file)) {
-    state = createFixtureState();
-    persistenceBlockedReason = null;
-    return;
-  }
+async function refreshFromStore(): Promise<void> {
   try {
-    state = readCommercialWorkspaceFile(file);
-    persistenceBlockedReason = null;
-  } catch (error) {
-    state = createFixtureState();
-    persistenceBlockedReason =
-      error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
-  }
-}
-
-hydrate();
-
-/**
- * Next compiles the page and the API separately, so each bundle has its own memory.
- * Readers pull the local file on every call. That is how a write in one bundle
- * shows up on the next page render. Memory-only tests do not have a file, so they stay put.
- */
-function refreshFromDisk(): void {
-  const file = commercialWorkspaceFilePath();
-  if (!file || !commercialWorkspaceFileExists(file)) return;
-  try {
-    state = readCommercialWorkspaceFile(file);
+    state = await commercialStore().load();
     persistenceBlockedReason = null;
   } catch (error) {
     persistenceBlockedReason =
-      error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
+      error instanceof Error ? error.message : 'The commercial store could not be read. It was not overwritten.';
   }
 }
 
-export function resetCommercialWorkspace(): void {
-  const file = commercialWorkspaceFilePath();
+export async function resetCommercialWorkspace(): Promise<void> {
+  resetSyntheticStore();
   state = createFixtureState();
   persistenceBlockedReason = null;
-  if (!file) return;
-  if (commercialWorkspaceFileExists(file)) {
-    try {
-      readCommercialWorkspaceFile(file);
-    } catch (error) {
-      persistenceBlockedReason =
-        error instanceof Error ? error.message : 'The local workspace file could not be read. It was not overwritten.';
-      return;
-    }
-  }
+  const store = commercialStore();
+  if (store.kind === 'synthetic') return;
   try {
-    writeCommercialWorkspaceFile(file, state);
+    await store.save(state);
   } catch (error) {
-    persistenceBlockedReason =
-      error instanceof Error ? error.message : 'The local workspace file could not be written.';
+    persistenceBlockedReason = error instanceof Error ? error.message : 'The commercial store could not be written.';
   }
 }
 
-/** Re-read the local file. This is the same load a new process performs. */
-export function reloadCommercialWorkspace(): void {
-  hydrate();
+/** Re-read the server store. This is the same load a new process performs. */
+export async function reloadCommercialWorkspace(): Promise<void> {
+  await refreshFromStore();
 }
 
-export function commercialPersistence(): {
-  medium: 'local_file' | 'memory';
+export async function commercialPersistence(): Promise<{
+  kind: 'synthetic' | 'local_postgres';
   durable: boolean;
+  localFile: false;
+  hostedDatabaseWrite: false;
   blocked: string | null;
-} {
-  refreshFromDisk();
-  const file = commercialWorkspaceFilePath();
+}> {
+  await refreshFromStore();
+  const store = commercialStore();
   return {
-    medium: file ? 'local_file' : 'memory',
-    durable: Boolean(file) && !persistenceBlockedReason,
+    kind: store.kind,
+    durable: store.kind === 'local_postgres' && !persistenceBlockedReason,
+    localFile: false,
+    hostedDatabaseWrite: false,
     blocked: persistenceBlockedReason,
   };
 }
 
-export function getCommercialState(): CommercialState {
-  refreshFromDisk();
+export async function getCommercialState(): Promise<CommercialState> {
+  await refreshFromStore();
   return structuredClone(state);
 }
 
-export function listOffers(nowIso: string): OfferView[] {
-  refreshFromDisk();
+export async function listOffers(nowIso: string): Promise<OfferView[]> {
+  await refreshFromStore();
   return state.offers
     .map((offer) => decorateOffer(offer, nowIso))
     .sort((a, b) => {
@@ -185,26 +150,29 @@ export type ActionResult =
   | { ok: true; code: 'applied' | 'duplicate_signoff'; message?: string }
   | { ok: false; code: string; message: string };
 
-function finish(code: 'applied' | 'duplicate_signoff', before: CommercialState): ActionResult {
-  const file = commercialWorkspaceFilePath();
-  if (!file) return { ok: true, code };
+async function finish(code: 'applied' | 'duplicate_signoff', before: CommercialState): Promise<ActionResult> {
+  const store = commercialStore();
   try {
-    writeCommercialWorkspaceFile(file, state);
+    await store.save(state);
   } catch (error) {
     state = before;
     return {
       ok: false,
-      code: 'LOCAL_FILE_NOT_WRITTEN',
+      code: 'STORE_NOT_WRITTEN',
       message:
         error instanceof Error
           ? error.message
-          : 'The local workspace file could not be written. The change was not kept.',
+          : 'The commercial store could not be written. The change was not kept.',
     };
   }
+  const where =
+    store.kind === 'local_postgres'
+      ? 'Saved on the disposable local database.'
+      : 'Saved in the synthetic server store.';
   return {
     ok: true,
     code,
-    message: 'Saved on this machine. A restart keeps this workspace. No hosted database was written.',
+    message: `${where} No .local JSON file was written. No hosted database was written.`,
   };
 }
 
@@ -218,7 +186,10 @@ const CATEGORIES: CommercialCategory[] = [
 
 const BLOCKED_PRICE_CATEGORIES = new Set<CommercialCategory>(['Integrative Care']);
 
-export function applyCommercialAction(action: CommercialAction, nowIso = new Date().toISOString()): ActionResult {
+export async function applyCommercialAction(
+  action: CommercialAction,
+  nowIso = new Date().toISOString(),
+): Promise<ActionResult> {
   if (action.type === 'activate_live_price') {
     return {
       ok: false,
@@ -241,9 +212,9 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
   }
 
-  refreshFromDisk();
+  await refreshFromStore();
   if (persistenceBlockedReason) {
-    return { ok: false, code: 'LOCAL_FILE_UNREADABLE', message: persistenceBlockedReason };
+    return { ok: false, code: 'STORE_UNREADABLE', message: persistenceBlockedReason };
   }
   const before = structuredClone(state);
 
@@ -269,7 +240,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
       targets: [],
     });
     audit(nowIso, action.actor, 'create_offer', id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'add_price_version') {
@@ -314,7 +285,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
     offer.prices.push(price);
     audit(nowIso, action.actor, 'add_price_version', price.id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'set_acceptance') {
@@ -322,7 +293,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.acceptance = action.acceptance;
     audit(nowIso, action.actor, 'set_acceptance', `${offer.id}:${action.acceptance}`);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'record_deployment') {
@@ -333,7 +304,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     offer.waitlistOnly = action.waitlistOnly;
     offer.liveActivationAuthorized = false;
     audit(nowIso, action.actor, 'record_deployment', `${offer.id}:${action.deployment}:${action.note}`);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'set_kpi_targets') {
@@ -341,7 +312,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.targets = action.targets.map((target) => ({ ...target, actual: null, actualSource: null }));
     audit(nowIso, action.actor, 'set_kpi_targets', offer.id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'set_onboarding') {
@@ -349,7 +320,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     if (!partner) return { ok: false, code: 'PARTNER_NOT_FOUND', message: 'Partner was not found.' };
     partner.onboarding = action.onboarding;
     audit(nowIso, action.actor, 'set_onboarding', `${partner.id}:${action.onboarding}`);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'add_agreement_version') {
@@ -373,7 +344,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     };
     state.agreements.push(record);
     audit(nowIso, action.actor, 'add_agreement_version', record.id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'record_signoff') {
@@ -396,7 +367,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
         item.actorId === action.actorId &&
         item.documentSha256 === hash,
     );
-    if (duplicate) return finish('duplicate_signoff', before);
+    if (duplicate) return await finish('duplicate_signoff', before);
     state.signoffs.push({
       id: `sign-${state.signoffs.length + 1}`,
       agreementVersionId: version.id,
@@ -408,7 +379,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
     });
     version.status = 'signed';
     audit(nowIso, action.actorId, 'record_signoff', version.id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   if (action.type === 'add_resource') {
@@ -421,7 +392,7 @@ export function applyCommercialAction(action: CommercialAction, nowIso = new Dat
       kind: 'guide',
     });
     audit(nowIso, action.actor, 'add_resource', partner.id);
-    return finish('applied', before);
+    return await finish('applied', before);
   }
 
   return { ok: false, code: 'UNKNOWN_ACTION', message: 'That action is not part of this workspace.' };
@@ -431,8 +402,8 @@ export function agreementSha256(body: string): string {
   return sha256(body);
 }
 
-export function partnerDesk(viewer: PartnerViewer): PartnerDeskSlice {
-  refreshFromDisk();
+export async function partnerDesk(viewer: PartnerViewer): Promise<PartnerDeskSlice> {
+  await refreshFromStore();
   const visible = visiblePartnerIds(state.partners, viewer);
   const partner = state.partners.find((item) => visible.ids.includes(item.id)) ?? null;
   if (!partner) {
@@ -448,6 +419,8 @@ export function partnerDesk(viewer: PartnerViewer): PartnerDeskSlice {
         reason: 'No partner profile is linked, so there is no performance to show.',
       },
       payments: commissionVisibility(null),
+      paymentHistory: [],
+      paymentHistoryReason: 'Affiliate Payout owns payment history. This account has no partner row, so no ledger lines are shown.',
       automations: [],
     };
   }
@@ -466,7 +439,10 @@ export function partnerDesk(viewer: PartnerViewer): PartnerDeskSlice {
         'Checkout events store an acquisition source, not a partner id. Attributed conversions and clicks stay blank rather than borrowing another partner’s or the company’s totals.',
     },
     payments: commissionVisibility(partner.ledger),
-    automations: state.automations,
+    paymentHistory: [],
+    paymentHistoryReason:
+      'Affiliate Payout owns the ledger. This desk has no payout lines to list. Owed and paid stay blank until that ledger supplies a contract.',
+    automations: state.automations.filter((item) => item.delivery === 'disabled_this_milestone'),
   };
 }
 

@@ -1,0 +1,88 @@
+import type { CommercialState } from '@/lib/commercial/types';
+
+const LISTS = [
+  'offers',
+  'checkouts',
+  'amounts',
+  'pageViews',
+  'landings',
+  'assessments',
+  'partners',
+  'agreements',
+  'signoffs',
+  'resources',
+  'automations',
+  'customers',
+  'subscriptions',
+  'costs',
+  'renewals',
+  'audit',
+] as const;
+
+/** Refuses a workspace that could activate a price, store a Stripe id, or authorize a production write. */
+export function assertSafeCommercialState(value: unknown): asserts value is CommercialState {
+  if (!value || typeof value !== 'object') {
+    throw new Error('The commercial store has no state. It was not overwritten.');
+  }
+  const state = value as CommercialState;
+  if (state.productionWrite !== false || state.liveActivationAuthorized !== false) {
+    throw new Error('The commercial store allows a production write. It was not overwritten.');
+  }
+  if (state.reportingZone !== 'America/Chicago') {
+    throw new Error('The commercial store has an unexpected reporting zone. It was not overwritten.');
+  }
+  if (state.persistence !== 'synthetic' && state.persistence !== 'local_postgres') {
+    throw new Error('The commercial store has an unknown persistence mode. It was not overwritten.');
+  }
+  for (const key of LISTS) {
+    if (!Array.isArray(state[key])) {
+      throw new Error(`The commercial store is missing ${key}. It was not overwritten.`);
+    }
+  }
+  for (const offer of state.offers) {
+    if (!offer || offer.liveActivationAuthorized !== false || !Array.isArray(offer.prices)) {
+      throw new Error('The commercial store authorizes live activation. It was not overwritten.');
+    }
+    for (const price of offer.prices) {
+      if (!price || price.stripePriceId !== null) {
+        throw new Error('The commercial store contains a Stripe price id. It was not overwritten.');
+      }
+    }
+  }
+  for (const cost of state.costs) {
+    if (!cost || cost.amountCents !== null || cost.source !== 'not_stored') {
+      throw new Error('The commercial store contains a cost amount. Costs stay unstored. Nothing was overwritten.');
+    }
+  }
+  for (const renewal of state.renewals) {
+    if (!renewal || renewal.source !== 'stored_renewal_fact') {
+      throw new Error('The commercial store contains a renewal that is not a stored fact. Nothing was overwritten.');
+    }
+  }
+}
+
+/**
+ * Disposable local Postgres only.
+ * A socket directory or loopback host is accepted. Hosted URLs and other hosts are refused.
+ */
+export function assertDisposablePostgresHost(host: string): void {
+  const value = host.trim();
+  const lower = value.toLowerCase();
+  if (!value) throw new Error('Commercial Postgres host is empty.');
+  if (
+    lower.includes('supabase.co') ||
+    lower.includes('supabase.com') ||
+    lower.includes('amazonaws.com') ||
+    lower.includes('neon.tech') ||
+    lower.startsWith('postgres://') ||
+    lower.startsWith('postgresql://') ||
+    value.includes('://')
+  ) {
+    throw new Error('Commercial persistence refuses a hosted database target.');
+  }
+  const socket = value.startsWith('/');
+  const loopback = value === '127.0.0.1' || value === 'localhost';
+  if (!socket && !loopback) {
+    throw new Error('Commercial persistence only accepts a local socket directory or a loopback host.');
+  }
+}

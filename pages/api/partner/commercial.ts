@@ -11,14 +11,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
   const preview = typeof req.query.preview === 'string' ? req.query.preview : null;
-  const desk = partnerDesk({
+  const desk = await partnerDesk({
     role: user.role,
     authUserId: user.id,
     previewPartnerId: user.role === 'admin' ? preview : null,
   });
-  const persistence = commercialPersistence();
+  const persistence = await commercialPersistence();
   return res.status(200).json({
-    persistence: persistence.durable ? 'local_file' : 'process_fixture',
+    persistence: persistence.kind,
+    localFile: false,
     productionWrite: false,
     hostedDatabaseWrite: false,
     payoutExecution: 'not_in_this_workspace',

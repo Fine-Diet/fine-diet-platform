@@ -35,8 +35,10 @@ export interface ReconciliationResult {
   /** completed ÷ started. Not a visitor conversion rate. */
   completionRatio: number | null;
   confirmedChargeCents: number;
-  confirmedRefundCents: number;
-  confirmedDisputeCents: number;
+  /** Null when no refund fact is stored. An empty list is not a measured zero. */
+  confirmedRefundCents: number | null;
+  /** Null when no dispute fact is stored. */
+  confirmedDisputeCents: number | null;
   /** Null when any completed session has no charge fact. Never a sum of list prices. */
   collectedCashCents: number | null;
   unreconciledCompletedSessions: string[];
@@ -73,8 +75,11 @@ export function reconcileCheckout(checkouts: CheckoutFact[], amounts: AmountFact
   }
   unreconciled.sort();
 
-  const sumKind = (kind: AmountFact['kind']) =>
-    amounts.filter((row) => row.kind === kind).reduce((sum, row) => sum + row.amountCents, 0);
+  const sumKind = (kind: AmountFact['kind']) => {
+    const rows = amounts.filter((row) => row.kind === kind && row.source === 'stripe_amount_ledger');
+    if (rows.length === 0) return null;
+    return rows.reduce((sum, row) => sum + row.amountCents, 0);
+  };
 
   return {
     startedSessions: started.size,

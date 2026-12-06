@@ -4,6 +4,10 @@
 
 BEGIN;
 
+DROP TABLE IF EXISTS public.commercial_renewal_facts;
+DROP TABLE IF EXISTS public.commercial_cost_lines;
+DROP TABLE IF EXISTS public.commercial_subscription_counts;
+DROP TABLE IF EXISTS public.commercial_customers;
 DROP TABLE IF EXISTS public.commercial_audit;
 DROP TABLE IF EXISTS public.commercial_automation_specs;
 DROP TABLE IF EXISTS public.commercial_resources;
