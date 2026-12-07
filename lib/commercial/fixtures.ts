@@ -347,3 +347,29 @@ function spec(key: string, label: string) {
     idempotencyKey: key,
   };
 }
+
+/** Operational reads of an empty database. Not the synthetic fixture. */
+export function createEmptyOperationalState(): CommercialState {
+  return {
+    persistence: 'fine_diet',
+    productionWrite: false,
+    liveActivationAuthorized: false,
+    reportingZone: 'America/Chicago',
+    offers: [],
+    checkouts: [],
+    amounts: [],
+    pageViews: [],
+    landings: [],
+    assessments: [],
+    partners: [],
+    agreements: [],
+    signoffs: [],
+    resources: [],
+    automations: [],
+    customers: [],
+    subscriptions: [],
+    costs: [],
+    renewals: [],
+    audit: [],
+  };
+}

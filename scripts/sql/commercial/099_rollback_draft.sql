@@ -4,6 +4,8 @@
 
 BEGIN;
 
+-- Drop order matches COMMERCIAL_TABLES. The emptiness probe and LOCK TABLE
+-- use this same sequence so a concurrent local rollback cannot deadlock.
 DROP TABLE IF EXISTS public.commercial_renewal_facts;
 DROP TABLE IF EXISTS public.commercial_cost_lines;
 DROP TABLE IF EXISTS public.commercial_subscription_counts;

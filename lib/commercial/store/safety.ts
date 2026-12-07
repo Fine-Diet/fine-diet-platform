@@ -31,7 +31,11 @@ export function assertSafeCommercialState(value: unknown): asserts value is Comm
   if (state.reportingZone !== 'America/Chicago') {
     throw new Error('The commercial store has an unexpected reporting zone. It was not overwritten.');
   }
-  if (state.persistence !== 'synthetic' && state.persistence !== 'local_postgres') {
+  if (
+    state.persistence !== 'synthetic' &&
+    state.persistence !== 'local_postgres' &&
+    state.persistence !== 'fine_diet'
+  ) {
     throw new Error('The commercial store has an unknown persistence mode. It was not overwritten.');
   }
   for (const key of LISTS) {
@@ -39,10 +43,17 @@ export function assertSafeCommercialState(value: unknown): asserts value is Comm
       throw new Error(`The commercial store is missing ${key}. It was not overwritten.`);
     }
   }
+  const offerKeys = new Set<string>();
   for (const offer of state.offers) {
     if (!offer || offer.liveActivationAuthorized !== false || !Array.isArray(offer.prices)) {
       throw new Error('The commercial store authorizes live activation. It was not overwritten.');
     }
+    if (!offer.offerKey || offerKeys.has(offer.offerKey)) {
+      throw new Error(
+        `The commercial store repeats offer key ${offer.offerKey || '(blank)'}. It was not overwritten.`,
+      );
+    }
+    offerKeys.add(offer.offerKey);
     for (const price of offer.prices) {
       if (!price || price.stripePriceId !== null) {
         throw new Error('The commercial store contains a Stripe price id. It was not overwritten.');
@@ -113,25 +124,29 @@ export function assertDestructiveTestHost(host: string): void {
   }
 }
 
-/** Every commercial table `replaceState` deletes. Fixture init is allowed only when all are empty. */
+/**
+ * Lock, probe, delete, and `099_rollback_draft.sql` all use this order.
+ * Children come before parents. The emptiness probe takes its share locks
+ * in the same sequence the rollback takes exclusive locks.
+ */
 export const COMMERCIAL_TABLES = [
-  'commercial_signoffs',
-  'commercial_agreements',
-  'commercial_resources',
-  'commercial_audit',
-  'commercial_automation_specs',
-  'commercial_assessment_observations',
-  'commercial_page_views',
-  'commercial_landings',
-  'commercial_amount_facts',
-  'commercial_checkout_facts',
   'commercial_renewal_facts',
   'commercial_cost_lines',
   'commercial_subscription_counts',
   'commercial_customers',
+  'commercial_audit',
+  'commercial_automation_specs',
+  'commercial_resources',
+  'commercial_signoffs',
+  'commercial_agreements',
+  'commercial_partners',
+  'commercial_assessment_observations',
+  'commercial_landings',
+  'commercial_page_views',
+  'commercial_amount_facts',
+  'commercial_checkout_facts',
   'commercial_kpi_targets',
   'commercial_price_versions',
-  'commercial_partners',
   'commercial_offers',
 ] as const;
 

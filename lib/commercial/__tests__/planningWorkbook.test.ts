@@ -72,6 +72,10 @@ describe('commercial planning workbook', () => {
     expect(value('Affiliate economics', 'B3')).toBeCloseTo(336, 2);
     expect(value('Operating costs', 'B10')).toBeCloseTo(779.5731, 3);
     expect(value('Operating costs', 'B10')).toBeGreaterThan(0);
+    expect(value('Home', 'B12')).toBe('positive');
+    expect(value('Home', 'B13')).toBe('within the first charge');
+    expect(value('Home', 'B14')).toBe('within the accepted ceiling');
+    expect(value('Home', 'B15')).toBe('viable');
     expect(value('Annual plan', 'B4')).toBeCloseTo(118.404550656, 6);
     expect([18, 19, 20, 21].map((row) => value('Subscription renewals', `C${row}`))).toEqual([12, 15, 18, 21]);
     expect([18, 19, 20, 21].map((row) => value('Subscription renewals', `D${row}`))).toEqual([2, 2, 2, 2]);
@@ -112,12 +116,16 @@ describe('commercial planning workbook', () => {
     expect(oversized('Assumptions', 'B2')).toBe('BLOCKED');
     expect(oversized('Offer economics', 'B6')).toBe('');
     expect(oversized('Operating costs', 'B10')).toBe('');
+    expect(oversized('Home', 'B12')).toBe('BLOCKED');
+    expect(oversized('Home', 'B15')).toBe('not viable');
 
     const allowance = evaluateWorkbook(withAssumption('B8', 20));
     expect(allowance('Assumptions', 'C8')).toBe('OK');
     expect(allowance('Assumptions', 'C29')).toBe('BLOCKED');
     expect(allowance('Assumptions', 'C30')).toBe('BLOCKED');
     expect(allowance('Assumptions', 'B2')).toBe('BLOCKED');
+    expect(allowance('Home', 'B14')).toBe('BLOCKED');
+    expect(allowance('Home', 'B15')).toBe('not viable');
     expect(allowance('Annual plan', 'B4')).toBe('');
 
     const broken = evaluateWorkbook(withAssumption('B3', '1/0'));

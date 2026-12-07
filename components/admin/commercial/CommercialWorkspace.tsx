@@ -540,7 +540,6 @@ function CreateOfferForm() {
           type: 'create_offer',
           name: String(data.get('name') || ''),
           category: String(data.get('category') || ''),
-          actor: 'admin',
         });
       }}
     >
@@ -571,7 +570,6 @@ function PriceVersionForm({ offers }: { offers: Array<{ id: string; name: string
           interval: String(data.get('interval') || ''),
           amountCents: Math.round(Number(data.get('dollars') || 0) * 100),
           trialDays: 14,
-          actor: 'admin',
         });
       }}
     >
@@ -602,7 +600,6 @@ function AcceptanceForm({ offerId }: { offerId: string }) {
           type: 'set_acceptance',
           offerId,
           acceptance: String(data.get('acceptance') || 'draft'),
-          actor: 'admin',
         });
       }}
     >
@@ -632,7 +629,6 @@ function DeploymentForm({ offerId }: { offerId: string }) {
           deployment: String(data.get('deployment') || 'not_deployed'),
           channelAvailable: data.get('channel') === 'yes',
           waitlistOnly: data.get('waitlist') === 'yes',
-          actor: 'admin',
           note: 'Recorded from the commercial workspace. Activation remains off.',
         });
       }}
@@ -669,7 +665,6 @@ function OnboardingForm({ partners }: { partners: Array<{ id: string; name: stri
           type: 'set_onboarding',
           partnerId: String(data.get('partnerId') || ''),
           onboarding: String(data.get('onboarding') || ''),
-          actor: 'admin',
         });
       }}
     >
@@ -700,7 +695,6 @@ function AgreementForm({ partners }: { partners: Array<{ id: string; name: strin
           partnerId: String(data.get('partnerId') || ''),
           title: String(data.get('title') || ''),
           body: String(data.get('body') || ''),
-          actor: 'admin',
         });
       }}
     >
@@ -728,7 +722,6 @@ function SignoffForm({ agreements }: { agreements: Array<{ id: string; label: st
         void submit({
           type: 'record_signoff',
           agreementVersionId: id,
-          actorId: String(data.get('actorId') || ''),
           documentSha256: match?.hash || '',
         });
       }}
@@ -736,7 +729,6 @@ function SignoffForm({ agreements }: { agreements: Array<{ id: string; label: st
       <select name="agreementVersionId" className="w-full rounded-md border border-brand-100 px-2 py-1">
         {agreements.map((agreement) => <option key={agreement.id} value={agreement.id}>{agreement.label}</option>)}
       </select>
-      <input name="actorId" required placeholder="Actor id for the audit record" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <button type="submit" className="rounded-md border border-brand-900 px-3 py-2">Record sign-off</button>
       <p className="text-xs text-brand-700">This stores an acknowledgement of the version text. It does not call an e-sign vendor and it does not email the partner.</p>
       {message && <p>{message}</p>}

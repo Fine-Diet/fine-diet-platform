@@ -13,8 +13,11 @@
  */
 const config = {
   testEnvironment: 'node',
-  roots: ['<rootDir>/test/localdb'],
-  testMatch: ['<rootDir>/test/localdb/__tests__/**/*.test.ts'],
+  roots: ['<rootDir>'],
+  testMatch: [
+    '<rootDir>/test/localdb/__tests__/**/*.test.ts',
+    '<rootDir>/lib/commercial/__tests__/localStore.test.ts',
+  ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
   },

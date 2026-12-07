@@ -1,7 +1,11 @@
 /**
  * Sales reconciliation over checkout sessions and stored amount facts.
  * Missing amounts stay missing. List prices are never used as cash.
+ * Amounts count only for the checkout sessions the caller already filtered,
+ * and only when the amount itself falls in the same period.
  */
+
+import { inPeriod, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
 
 export interface CheckoutFact {
   id: string;
@@ -47,7 +51,16 @@ export interface ReconciliationResult {
   currency: 'usd' | null;
 }
 
-export function reconcileCheckout(checkouts: CheckoutFact[], amounts: AmountFact[]): ReconciliationResult {
+export function reconcileCheckout(
+  checkouts: CheckoutFact[],
+  amounts: AmountFact[],
+  period: PeriodFilter = {},
+): ReconciliationResult {
+  const sessionIds = new Set(checkouts.map((row) => row.sessionId));
+  const scopedAmounts = amounts.filter((row) => {
+    if (!row.checkoutSessionId || !sessionIds.has(row.checkoutSessionId)) return false;
+    return inPeriod(row.occurredAt, period);
+  });
   const byType = (type: CheckoutFact['eventType']) =>
     new Set(checkouts.filter((row) => row.eventType === type).map((row) => row.sessionId));
 
@@ -56,7 +69,7 @@ export function reconcileCheckout(checkouts: CheckoutFact[], amounts: AmountFact
   const failed = byType('checkout_failed');
   const completedEvents = checkouts.filter((row) => row.eventType === 'checkout_completed');
 
-  const charges = amounts.filter((row) => row.kind === 'charge' && row.source === 'stripe_amount_ledger');
+  const charges = scopedAmounts.filter((row) => row.kind === 'charge' && row.source === 'stripe_amount_ledger');
   const chargeBySession = new Map<string, number>();
   for (const charge of charges) {
     if (!charge.checkoutSessionId) continue;
@@ -76,7 +89,7 @@ export function reconcileCheckout(checkouts: CheckoutFact[], amounts: AmountFact
   unreconciled.sort();
 
   const sumKind = (kind: AmountFact['kind']) => {
-    const rows = amounts.filter((row) => row.kind === kind && row.source === 'stripe_amount_ledger');
+    const rows = scopedAmounts.filter((row) => row.kind === kind && row.source === 'stripe_amount_ledger');
     if (rows.length === 0) return null;
     return rows.reduce((sum, row) => sum + row.amountCents, 0);
   };

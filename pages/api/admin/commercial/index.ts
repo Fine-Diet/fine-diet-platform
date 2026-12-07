@@ -1,8 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { requireRoleFromApi } from '@/lib/authServer';
+import { parseCommercialAction } from '@/lib/commercial/actionSchema';
 import { buildOperationalView } from '@/lib/commercial/operationalView';
-import { applyCommercialAction, commercialPersistence, type CommercialAction } from '@/lib/commercial/workspace';
+import { applyCommercialAction, commercialPersistence } from '@/lib/commercial/workspace';
 
 async function persistenceFields() {
   const persistence = await commercialPersistence();
@@ -43,7 +44,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 
-  const result = await applyCommercialAction(body as CommercialAction, new Date().toISOString());
+  const parsed = parseCommercialAction(body);
+  if (!parsed.ok) {
+    return res.status(400).json({ ...parsed, productionWrite: false, hostedDatabaseWrite: false });
+  }
+  const result = await applyCommercialAction(parsed.action, new Date().toISOString(), {
+    id: user.id,
+    role: user.role,
+  });
   if (!result.ok) {
     return res.status(400).json({ ...result, ...(await persistenceFields()) });
   }

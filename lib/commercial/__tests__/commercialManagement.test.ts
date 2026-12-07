@@ -14,8 +14,10 @@ import {
   buildAssessmentEventRows,
   insertAssessmentEventsAcceptingEitherShape,
 } from '@/lib/commercial/assessmentEvents';
-import { closeCommercialPostgresPool } from '@/lib/commercial/store/postgresStore';
-import { assertDestructiveTestHost, fixtureInitializationAllowed } from '@/lib/commercial/store/safety';
+import { parseCommercialAction, type CommercialAction, type CommercialActor } from '@/lib/commercial/actionSchema';
+import { assertOperationalFineDietTarget } from '@/lib/commercial/store/operationalTarget';
+import { closeCommercialPostgresPool, postgresStore } from '@/lib/commercial/store/postgresStore';
+import { assertDestructiveTestHost, COMMERCIAL_TABLES, fixtureInitializationAllowed } from '@/lib/commercial/store/safety';
 import { SYNTHETIC_STORE_SLOT } from '@/lib/commercial/store/syntheticStore';
 import type { CommercialState } from '@/lib/commercial/types';
 import { createFixtureState } from '@/lib/commercial/fixtures';
@@ -32,6 +34,14 @@ import {
 } from '@/lib/commercial/workspace';
 import { buildOperationalView } from '@/lib/commercial/operationalView';
 import { buildStripeOfferReadinessReport } from '@/lib/admin/stripeOfferReadinessReport';
+
+function sessionActor(id = 'person-admin'): CommercialActor {
+  return { id, role: 'admin' };
+}
+
+function act(action: CommercialAction, now = new Date().toISOString(), actor = sessionActor()) {
+  return applyCommercialAction(action, now, actor);
+}
 
 describe('Nutrition OS baseline and live status', () => {
   test('the full 21-Day Baseline is paid-only', () => {
@@ -312,14 +322,13 @@ describe('workspace actions', () => {
 
   test('price versions append and activation, payout, and mail are refused', async () => {
     const before = (await getCommercialState()).offers[0].prices.map((price) => ({ ...price }));
-    const added = await applyCommercialAction({
+    const added = await act({
       type: 'add_price_version',
       offerId: 'offer-nutrition-os',
       name: 'Annual prepaid revised',
       interval: 'annual',
       amountCents: 8999,
       trialDays: 14,
-      actor: 'admin',
     });
     expect(added.ok).toBe(true);
     const prices = (await getCommercialState()).offers[0].prices;
@@ -341,41 +350,37 @@ describe('workspace actions', () => {
   });
 
   test('care compensation cannot be priced and sign-off is auditable', async () => {
-    await applyCommercialAction({
+    await act({
       type: 'create_offer',
       name: 'Care consult',
       category: 'Integrative Care',
-      actor: 'admin',
     });
     const care = (await getCommercialState()).offers.find((offer) => offer.name === 'Care consult');
     expect(care).toBeTruthy();
     expect(
       (
-        await applyCommercialAction({
+        await act({
           type: 'add_price_version',
           offerId: care!.id,
           name: 'Care',
           interval: 'quarterly',
           amountCents: 7900,
           trialDays: 0,
-          actor: 'admin',
         })
       ).ok,
     ).toBe(false);
     const version = (await getCommercialState()).agreements[0];
     const hash = agreementSha256(version.body);
-    const signed = await applyCommercialAction({
+    const signed = await act({
       type: 'record_signoff',
       agreementVersionId: version.id,
-      actorId: 'person-admin',
       documentSha256: hash,
     });
     expect(signed).toMatchObject({ ok: true, code: 'applied' });
     expect(
-      await applyCommercialAction({
+      await act({
         type: 'record_signoff',
         agreementVersionId: version.id,
-        actorId: 'person-admin',
         documentSha256: hash,
       }),
     ).toMatchObject({ ok: true, code: 'duplicate_signoff' });
@@ -395,6 +400,80 @@ describe('workspace actions', () => {
     expect(view.costs.every((cost) => cost.amountCents === null)).toBe(true);
     expect(JSON.stringify(view)).not.toMatch(/answer|@example|24\.99|199\.99/);
   });
+
+  test('a repeated offer key is refused and the audit actor is the session', async () => {
+    const parsed = parseCommercialAction({
+      type: 'create_offer',
+      name: 'Nutrition OS',
+      category: 'Nutrition OS',
+      actor: 'imposter',
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.action).not.toHaveProperty('actor');
+    const duplicate = await act(parsed.action, '2026-12-06T18:00:00.000Z', sessionActor('session-user'));
+    expect(duplicate).toMatchObject({ ok: false, code: 'DUPLICATE_OFFER_KEY' });
+    expect(parseCommercialAction({ type: 'create_offer', name: 'Only a name' })).toMatchObject({
+      ok: false,
+      code: 'ACTION_INVALID',
+    });
+    const created = await act(
+      { type: 'create_offer', name: 'Session offer', category: 'Media & Sponsorships' },
+      '2026-12-06T18:00:00.000Z',
+      sessionActor('session-user'),
+    );
+    expect(created.ok).toBe(true);
+    expect((await getCommercialState()).audit.some((event) => event.actor === 'session-user')).toBe(true);
+    expect((await getCommercialState()).audit.some((event) => event.actor === 'imposter')).toBe(false);
+    expect(await applyCommercialAction(
+      { type: 'create_offer', name: 'No session', category: 'Nutrition OS' },
+      '2026-12-06T18:00:00.000Z',
+    )).toMatchObject({ ok: false, code: 'AUDIT_ACTOR_REQUIRED' });
+  });
+
+  test('email, period, and channel filters change charges the same way they change the funnel', async () => {
+    const email = await buildOperationalView({ source: 'email' }, '2026-12-06T18:00:00.000Z');
+    expect(email.traffic.completed).toBe(1);
+    expect(email.reconciliation.confirmedChargeCents).toBe(7999);
+    expect(email.perOffer.find((offer) => offer.offerKey === 'nutrition-os')?.confirmedChargeCents).toBe(7999);
+
+    const later = await buildOperationalView({ from: '2026-12-04', to: '2026-12-04' }, '2026-12-06T18:00:00.000Z');
+    expect(later.traffic.completed).toBe(1);
+    expect(later.reconciliation.confirmedChargeCents).toBe(0);
+
+    const native = await buildOperationalView({ channel: 'native' }, '2026-12-06T18:00:00.000Z');
+    expect(native.traffic.completed).toBe(0);
+    expect(native.reconciliation.confirmedChargeCents).toBe(0);
+
+    const amounts = [
+      ...createFixtureState().amounts,
+      {
+        id: 'amt_refund_affiliate',
+        stripeObjectId: 're_synthetic',
+        checkoutSessionId: 'sess_s5',
+        kind: 'refund' as const,
+        amountCents: 100,
+        currency: 'usd' as const,
+        occurredAt: '2026-12-04T18:00:00.000Z',
+        source: 'stripe_amount_ledger' as const,
+      },
+    ];
+    const fixture = createFixtureState();
+    const affiliate = reconcileCheckout(
+      fixture.checkouts.filter((row) => row.acquisitionSource === 'affiliate'),
+      amounts,
+      { from: '2026-12-04', to: '2026-12-04' },
+    );
+    expect(affiliate.confirmedRefundCents).toBe(100);
+    expect(affiliate.confirmedChargeCents).toBe(0);
+    const emailOnly = reconcileCheckout(
+      fixture.checkouts.filter((row) => row.acquisitionSource === 'email'),
+      amounts,
+      {},
+    );
+    expect(emailOnly.confirmedChargeCents).toBe(7999);
+    expect(emailOnly.confirmedRefundCents).toBeNull();
+  });
 });
 
 describe('server store without a local JSON file', () => {
@@ -408,8 +487,8 @@ describe('server store without a local JSON file', () => {
   test('writes stay in the synthetic store and ignore a workspace file path', async () => {
     process.env.COMMERCIAL_WORKSPACE_FILE = path.join(process.cwd(), '.local', 'commercial-workspace.json');
     await resetCommercialWorkspace();
-    const saved = await applyCommercialAction(
-      { type: 'create_offer', name: 'Restart check', category: 'Nutrition OS', actor: 'admin' },
+    const saved = await act(
+      { type: 'create_offer', name: 'Restart check', category: 'Nutrition OS' },
       '2026-12-06T20:00:00.000Z',
     );
     expect(saved.ok).toBe(true);
@@ -512,11 +591,10 @@ describe('synthetic store sharing and reset', () => {
 
   test('the admin API and the page render share one synthetic slot', async () => {
     await resetCommercialWorkspace();
-    const saved = await applyCommercialAction({
+    const saved = await act({
       type: 'create_offer',
       name: 'Shared slot',
       category: 'Nutrition OS',
-      actor: 'admin',
     });
     expect(saved.ok).toBe(true);
     const host = globalThis as typeof globalThis & { [SYNTHETIC_STORE_SLOT]?: { state: CommercialState } };
@@ -616,8 +694,8 @@ describe('synthetic store sharing and reset', () => {
       },
     ];
     slot!.state = copy;
-    const saved = await applyCommercialAction(
-      { type: 'create_offer', name: 'After history', category: 'Nutrition OS', actor: 'admin' },
+    const saved = await act(
+      { type: 'create_offer', name: 'After history', category: 'Nutrition OS' },
       '2026-12-06T21:00:00.000Z',
     );
     expect(saved.ok).toBe(true);
@@ -646,11 +724,10 @@ describe('synthetic store sharing and reset', () => {
     await expect(resetCommercialWorkspace()).resolves.toBeUndefined();
     delete process.env.COMMERCIAL_STORE;
     await resetCommercialWorkspace();
-    const saved = await applyCommercialAction({
+    const saved = await act({
       type: 'create_offer',
       name: 'Ambient host ignored',
       category: 'Nutrition OS',
-      actor: 'admin',
     });
     expect(saved.ok).toBe(true);
     expect(await commercialPersistence()).toMatchObject({ kind: 'synthetic', hostedDatabaseWrite: false });
@@ -678,5 +755,55 @@ describe('draft SQL', () => {
     expect(facts).toContain('stored_renewal_fact');
     expect(rollback).toContain('commercial_renewal_facts');
     expect(rollback).not.toMatch(/drop\s+table\s+if\s+exists\s+public\.offers/i);
+    expect(draft).toContain('Affiliate Payout remains the owner');
+    expect(`${draft}\n${facts}`).not.toMatch(/commercial_(payout|ledger)/);
+    const drops = rollback
+      .split(/\r?\n/)
+      .map((line) => line.match(/^DROP TABLE IF EXISTS public\.([a-z0-9_]+);$/i)?.[1])
+      .filter((name): name is string => Boolean(name));
+    expect(drops).toEqual([...COMMERCIAL_TABLES]);
+  });
+});
+
+describe('operational persistence', () => {
+  const previousPersistence = process.env.COMMERCIAL_PERSISTENCE;
+  const previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const previousSql = process.env.SUPABASE_DB_URL;
+
+  afterEach(async () => {
+    if (previousPersistence === undefined) delete process.env.COMMERCIAL_PERSISTENCE;
+    else process.env.COMMERCIAL_PERSISTENCE = previousPersistence;
+    if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl;
+    if (previousSql === undefined) delete process.env.SUPABASE_DB_URL;
+    else process.env.SUPABASE_DB_URL = previousSql;
+    await closeCommercialPostgresPool();
+    await resetCommercialWorkspace();
+  });
+
+  test('fixture initialization and reset stay off, and the SQL host must be the app project', async () => {
+    process.env.COMMERCIAL_PERSISTENCE = 'fine_diet';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    delete process.env.SUPABASE_DB_URL;
+    await expect(resetCommercialWorkspace()).rejects.toThrow(/refused in an operational environment/);
+    await expect(postgresStore.save(createFixtureState())).rejects.toThrow(/refused in an operational environment/);
+    await expect(postgresStore.load()).rejects.toThrow(/no SQL connection/);
+    expect(postgresStore.kind).toBe('fine_diet');
+    const target = assertOperationalFineDietTarget({
+      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_DB_URL: 'postgres://app_role:local-not-a-secret@db.example.supabase.co:5432/postgres',
+    });
+    expect(target).toMatchObject({
+      projectRef: 'example',
+      database: 'postgres',
+      role: 'app_role',
+      sqlHost: 'db.example.supabase.co',
+    });
+    expect(() =>
+      assertOperationalFineDietTarget({
+        NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+        SUPABASE_DB_URL: 'postgres://app_role:local-not-a-secret@db.other.supabase.co:5432/postgres',
+      }),
+    ).toThrow(/outside the existing Fine Diet project/);
   });
 });

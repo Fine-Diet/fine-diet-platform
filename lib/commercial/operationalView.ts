@@ -1,7 +1,6 @@
 import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
-import { inPeriod } from '@/lib/commercial/reportingPeriod';
-import { buildTrafficReport, type TrafficFilters } from '@/lib/commercial/traffic';
+import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
 import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
 import type { CommercialState, OfferView } from '@/lib/commercial/types';
 
@@ -73,11 +72,8 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     state.assessments,
     filters,
   );
-  const scopedCheckouts = state.checkouts.filter((row) => {
-    if (filters.offerKey && row.offerKey !== filters.offerKey) return false;
-    return inPeriod(row.occurredAt, filters);
-  });
-  const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts);
+  const scopedCheckouts = state.checkouts.filter((row) => matchesCheckout(row, filters));
+  const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
@@ -156,11 +152,16 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     offers,
     traffic,
     reconciliation,
-    customers: filters.offerKey
-      ? state.customers.filter((person) =>
-          person.entitlementKeys.some((key) => key.startsWith(`${filters.offerKey}:`)),
-        )
-      : state.customers,
+    customers: state.customers.filter((person) => {
+      if (
+        filters.offerKey &&
+        !person.entitlementKeys.some((key) => key.startsWith(`${filters.offerKey}:`))
+      ) {
+        return false;
+      }
+      if (filters.source && person.acquisitionSource !== filters.source) return false;
+      return true;
+    }),
     subscriptions: state.subscriptions,
     costs: state.costs,
     renewals: state.renewals,
@@ -206,24 +207,26 @@ async function workspaceBanner(): Promise<string> {
     return `The commercial store could not be read, so it was left unchanged. ${persistence.blocked}`;
   }
   const place =
-    persistence.kind === 'local_postgres'
-      ? 'Disposable local Postgres is the server store.'
-      : 'The synthetic server store is in this process.';
+    persistence.kind === 'fine_diet'
+      ? 'The existing Fine Diet database is the server store. Fixture initialization and reset stay off.'
+      : persistence.kind === 'local_postgres'
+        ? 'Disposable local Postgres is the server store.'
+        : 'The synthetic server store is in this process.';
   return `${place} No .local JSON file is used. Nothing here is a live result, a Stripe price, or a payout. Amounts stay unavailable where a fact was not stored.`;
 }
 
 function offerSlice(state: CommercialState, offer: OfferView, filters: TrafficFilters) {
   const report = buildTrafficReport(
-    state.checkouts.filter((row) => row.offerKey === offer.offerKey),
+    state.checkouts.filter((row) => row.offerKey === offer.offerKey && matchesCheckout(row, filters)),
     state.pageViews,
     state.landings.filter((page) => page.offerKey === offer.offerKey),
     state.assessments,
     filters,
   );
-  const reconciliation = reconcileCheckout(
-    state.checkouts.filter((row) => row.offerKey === offer.offerKey),
-    state.amounts,
+  const offerCheckouts = state.checkouts.filter(
+    (row) => row.offerKey === offer.offerKey && matchesCheckout(row, filters),
   );
+  const reconciliation = reconcileCheckout(offerCheckouts, state.amounts, filters);
   const landing = report.landings.find((page) => page.viewSource === 'commercial_page_views') ?? null;
   const renewals = state.renewals.filter((row) => row.offerKey === offer.offerKey);
   return {

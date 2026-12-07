@@ -397,6 +397,21 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'A8', text: 'The full 21-Day Baseline is a paid membership benefit. It is excluded from the free trial and included in the paid subscription.' },
       { ref: 'A9', text: 'Affiliate Payout owns qualification, the ledger, payout execution, and reconciliation. Amounts owed stay blank here.' },
       { ref: 'A10', text: 'Sheets: Assumptions, Offer economics, Affiliate economics, Subscription renewals, Operating costs, Quarterly plan, Annual plan, Actuals, Performance.' },
+      { ref: 'A11', text: 'Commercial viability' },
+      { ref: 'A12', text: 'First-transaction contribution' },
+      {
+        ref: 'B12',
+        formula: 'IF(Assumptions!B2="BLOCKED","BLOCKED",IF(\'Operating costs\'!B10>0,"positive","not positive"))',
+      },
+      { ref: 'A13', text: 'Discount against the first charge' },
+      { ref: 'B13', formula: 'IF(Assumptions!C8="OK","within the first charge","BLOCKED")' },
+      { ref: 'A14', text: 'Acquisition allowance' },
+      { ref: 'B14', formula: 'IF(AND(Assumptions!C29="OK",Assumptions!C30="OK"),"within the accepted ceiling","BLOCKED")' },
+      { ref: 'A15', text: 'Viability' },
+      {
+        ref: 'B15',
+        formula: 'IF(AND(B12="positive",B13="within the first charge",B14="within the accepted ceiling"),"viable","not viable")',
+      },
     ],
   };
 

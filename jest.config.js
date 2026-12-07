@@ -6,7 +6,11 @@ const config = {
   // The real-PostgreSQL suite starts a disposable local cluster and is run
   // explicitly via jest.localdb.config.js, so it must not join this suite and
   // change its comparability with the baseline.
-  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/test/localdb/'],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/test/localdb/',
+    '<rootDir>/lib/commercial/__tests__/localStore.test.ts',
+  ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
     '^server-only$': '<rootDir>/node_modules/next/dist/compiled/server-only/empty.js',

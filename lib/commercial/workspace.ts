@@ -1,21 +1,24 @@
 import { createHash } from 'crypto';
 
-import { deriveLive, type AcceptanceStatus, type DeploymentStatus } from '@/lib/commercial/liveStatus';
+import {
+  isCommercialActor,
+  type CommercialAction,
+  type CommercialActor,
+} from '@/lib/commercial/actionSchema';
+import { deriveLive } from '@/lib/commercial/liveStatus';
 import { commissionVisibility } from '@/lib/commercial/reconciliation';
 import { visiblePartnerIds, type PartnerViewer } from '@/lib/commercial/permissions';
 import { createFixtureState } from '@/lib/commercial/fixtures';
 import { commercialStore } from '@/lib/commercial/store';
+import { isOperationalCommercialEnvironment } from '@/lib/commercial/store/operationalTarget';
 import { resetSyntheticStore } from '@/lib/commercial/store/syntheticStore';
 import type {
   AgreementVersion,
   CommercialCategory,
   CommercialOffer,
   CommercialState,
-  KpiTarget,
   OfferView,
-  OnboardingStatus,
   PartnerDeskSlice,
-  PriceInterval,
   PriceVersion,
 } from '@/lib/commercial/types';
 
@@ -48,6 +51,9 @@ async function refreshFromStore(): Promise<void> {
 }
 
 export async function resetCommercialWorkspace(): Promise<void> {
+  if (isOperationalCommercialEnvironment()) {
+    throw new Error('Reset is refused in an operational environment. Stored commercial rows were not changed.');
+  }
   resetSyntheticStore();
   state = createFixtureState();
   persistenceBlockedReason = null;
@@ -59,7 +65,7 @@ export async function reloadCommercialWorkspace(): Promise<void> {
 }
 
 export async function commercialPersistence(): Promise<{
-  kind: 'synthetic' | 'local_postgres';
+  kind: 'synthetic' | 'local_postgres' | 'fine_diet';
   durable: boolean;
   localFile: false;
   hostedDatabaseWrite: false;
@@ -69,7 +75,7 @@ export async function commercialPersistence(): Promise<{
   const store = commercialStore();
   return {
     kind: store.kind,
-    durable: store.kind === 'local_postgres' && !persistenceBlockedReason,
+    durable: store.kind !== 'synthetic' && !persistenceBlockedReason,
     localFile: false,
     hostedDatabaseWrite: false,
     blocked: persistenceBlockedReason,
@@ -112,50 +118,20 @@ export function decorateOffer(offer: CommercialOffer, nowIso: string): OfferView
   return { ...offer, live, liveReasons: live === 'live' ? [] : reasons };
 }
 
-export type CommercialAction =
-  | { type: 'create_offer'; name: string; category: CommercialCategory; actor: string }
-  | {
-      type: 'add_price_version';
-      offerId: string;
-      name: string;
-      interval: PriceInterval;
-      amountCents: number;
-      trialDays: number;
-      actor: string;
-    }
-  | { type: 'set_acceptance'; offerId: string; acceptance: AcceptanceStatus; actor: string }
-  | {
-      type: 'record_deployment';
-      offerId: string;
-      deployment: DeploymentStatus;
-      channelAvailable: boolean;
-      waitlistOnly: boolean;
-      actor: string;
-      note: string;
-    }
-  | { type: 'set_kpi_targets'; offerId: string; targets: KpiTarget[]; actor: string }
-  | { type: 'set_onboarding'; partnerId: string; onboarding: OnboardingStatus; actor: string }
-  | { type: 'add_agreement_version'; partnerId: string; title: string; body: string; actor: string }
-  | {
-      type: 'record_signoff';
-      agreementVersionId: string;
-      actorId: string;
-      documentSha256: string;
-    }
-  | { type: 'add_resource'; partnerId: string; title: string; actor: string }
-  | { type: 'activate_live_price'; offerId: string }
-  | { type: 'send_partner_message'; partnerId: string; template: string }
-  | { type: 'execute_payout'; partnerId: string };
+export type { CommercialAction, CommercialActor };
 
 export type ActionResult =
   | { ok: true; code: 'applied' | 'duplicate_signoff'; message?: string }
   | { ok: false; code: string; message: string };
 
 function saved(code: 'applied' | 'duplicate_signoff'): ActionResult {
+  const kind = commercialStore().kind;
   const where =
-    commercialStore().kind === 'local_postgres'
-      ? 'Saved on the disposable local database.'
-      : 'Saved in the synthetic server store.';
+    kind === 'fine_diet'
+      ? 'Saved on the existing Fine Diet database.'
+      : kind === 'local_postgres'
+        ? 'Saved on the disposable local database.'
+        : 'Saved in the synthetic server store.';
   return {
     ok: true,
     code,
@@ -176,6 +152,7 @@ const BLOCKED_PRICE_CATEGORIES = new Set<CommercialCategory>(['Integrative Care'
 export async function applyCommercialAction(
   action: CommercialAction,
   nowIso = new Date().toISOString(),
+  actor?: CommercialActor,
 ): Promise<ActionResult> {
   if (action.type === 'activate_live_price') {
     return {
@@ -198,11 +175,19 @@ export async function applyCommercialAction(
       message: 'Affiliate Payout owns payout execution. This workspace cannot move money.',
     };
   }
+  if (!isCommercialActor(actor)) {
+    return {
+      ok: false,
+      code: 'AUDIT_ACTOR_REQUIRED',
+      message: 'The audit identity comes from the signed-in session. Nothing was written.',
+    };
+  }
+  const sessionActor = actor;
 
   try {
     return await commercialStore().update((draft) => {
       state = draft;
-      return reduceCommercialAction(action, nowIso);
+      return reduceCommercialAction(action, nowIso, sessionActor);
     });
   } catch (error) {
     const message =
@@ -215,17 +200,29 @@ export async function applyCommercialAction(
   }
 }
 
-function reduceCommercialAction(action: CommercialAction, nowIso: string): ActionResult {
+function reduceCommercialAction(
+  action: CommercialAction,
+  nowIso: string,
+  actor: CommercialActor,
+): ActionResult {
   if (action.type === 'create_offer') {
     const name = action.name.trim();
     if (!name) return { ok: false, code: 'NAME_REQUIRED', message: 'An offer needs a name.' };
     if (!CATEGORIES.includes(action.category)) {
       return { ok: false, code: 'CATEGORY_UNKNOWN', message: 'Choose a known commercial category.' };
     }
-    const id = `offer-${slug(name)}-${state.offers.length + 1}`;
+    const offerKey = slug(name);
+    if (state.offers.some((offer) => offer.offerKey === offerKey)) {
+      return {
+        ok: false,
+        code: 'DUPLICATE_OFFER_KEY',
+        message: 'That offer key is already stored. Nothing was written.',
+      };
+    }
+    const id = `offer-${offerKey}-${state.offers.length + 1}`;
     state.offers.push({
       id,
-      offerKey: slug(name),
+      offerKey,
       name,
       category: action.category,
       acceptance: 'draft',
@@ -237,7 +234,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
       prices: [],
       targets: [],
     });
-    audit(nowIso, action.actor, 'create_offer', id);
+    audit(nowIso, actor.id, 'create_offer', id);
     return saved('applied');
   }
 
@@ -282,7 +279,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
       createdAt: nowIso,
     };
     offer.prices.push(price);
-    audit(nowIso, action.actor, 'add_price_version', price.id);
+    audit(nowIso, actor.id, 'add_price_version', price.id);
     return saved('applied');
   }
 
@@ -290,7 +287,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
     const offer = findOffer(action.offerId);
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.acceptance = action.acceptance;
-    audit(nowIso, action.actor, 'set_acceptance', `${offer.id}:${action.acceptance}`);
+    audit(nowIso, actor.id, 'set_acceptance', `${offer.id}:${action.acceptance}`);
     return saved('applied');
   }
 
@@ -301,7 +298,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
     offer.channelAvailable = action.channelAvailable;
     offer.waitlistOnly = action.waitlistOnly;
     offer.liveActivationAuthorized = false;
-    audit(nowIso, action.actor, 'record_deployment', `${offer.id}:${action.deployment}:${action.note}`);
+    audit(nowIso, actor.id, 'record_deployment', `${offer.id}:${action.deployment}:${action.note}`);
     return saved('applied');
   }
 
@@ -309,7 +306,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
     const offer = findOffer(action.offerId);
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
     offer.targets = action.targets.map((target) => ({ ...target, actual: null, actualSource: null }));
-    audit(nowIso, action.actor, 'set_kpi_targets', offer.id);
+    audit(nowIso, actor.id, 'set_kpi_targets', offer.id);
     return saved('applied');
   }
 
@@ -317,7 +314,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
     const partner = state.partners.find((item) => item.id === action.partnerId);
     if (!partner) return { ok: false, code: 'PARTNER_NOT_FOUND', message: 'Partner was not found.' };
     partner.onboarding = action.onboarding;
-    audit(nowIso, action.actor, 'set_onboarding', `${partner.id}:${action.onboarding}`);
+    audit(nowIso, actor.id, 'set_onboarding', `${partner.id}:${action.onboarding}`);
     return saved('applied');
   }
 
@@ -341,7 +338,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
       createdAt: nowIso,
     };
     state.agreements.push(record);
-    audit(nowIso, action.actor, 'add_agreement_version', record.id);
+    audit(nowIso, actor.id, 'add_agreement_version', record.id);
     return saved('applied');
   }
 
@@ -362,21 +359,21 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
     const duplicate = state.signoffs.find(
       (item) =>
         item.agreementVersionId === version.id &&
-        item.actorId === action.actorId &&
+        item.actorId === actor.id &&
         item.documentSha256 === hash,
     );
     if (duplicate) return saved('duplicate_signoff');
     state.signoffs.push({
       id: `sign-${state.signoffs.length + 1}`,
       agreementVersionId: version.id,
-      actorId: action.actorId,
+      actorId: actor.id,
       signedAt: nowIso,
       documentSha256: hash,
       method: 'recorded_acknowledgement',
       note: 'Recorded in the commercial workspace. No e-sign vendor was called and no message was sent.',
     });
     version.status = 'signed';
-    audit(nowIso, action.actorId, 'record_signoff', version.id);
+    audit(nowIso, actor.id, 'record_signoff', version.id);
     return saved('applied');
   }
 
@@ -389,7 +386,7 @@ function reduceCommercialAction(action: CommercialAction, nowIso: string): Actio
       title: action.title.trim() || 'Untitled resource',
       kind: 'guide',
     });
-    audit(nowIso, action.actor, 'add_resource', partner.id);
+    audit(nowIso, actor.id, 'add_resource', partner.id);
     return saved('applied');
   }
 

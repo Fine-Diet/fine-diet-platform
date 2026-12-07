@@ -77,7 +77,7 @@ export interface TrafficReport {
   trend: Array<{ day: string; started: number; completed: number }>;
 }
 
-function matchesCheckout(row: CheckoutFact, filters: TrafficFilters): boolean {
+export function matchesCheckout(row: CheckoutFact, filters: TrafficFilters): boolean {
   if (!inPeriod(row.occurredAt, filters)) return false;
   if (filters.source && row.acquisitionSource !== filters.source) return false;
   if (filters.channel && row.accessChannel !== filters.channel) return false;

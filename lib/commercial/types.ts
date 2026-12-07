@@ -165,7 +165,7 @@ export interface RenewalFact {
 }
 
 export interface CommercialState {
-  persistence: 'synthetic' | 'local_postgres';
+  persistence: 'synthetic' | 'local_postgres' | 'fine_diet';
   productionWrite: false;
   liveActivationAuthorized: false;
   reportingZone: 'America/Chicago';

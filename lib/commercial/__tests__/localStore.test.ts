@@ -124,8 +124,9 @@ describe('disposable local postgres store', () => {
     }
 
     const kept = await applyCommercialAction(
-      { type: 'create_offer', name: 'Preserve facts', category: 'Nutrition OS', actor: 'preserve' },
+      { type: 'create_offer', name: 'Preserve facts', category: 'Nutrition OS' },
       '2026-12-06T21:00:30.000Z',
+      { id: 'preserve', role: 'admin' },
     );
     expect(kept.ok).toBe(true);
     const afterWrite = await getCommercialState();
@@ -147,8 +148,9 @@ describe('disposable local postgres store', () => {
     }
 
     const saved = await applyCommercialAction(
-      { type: 'create_offer', name: 'Local database check', category: 'Media & Sponsorships', actor: 'admin' },
+      { type: 'create_offer', name: 'Local database check', category: 'Media & Sponsorships' },
       '2026-12-06T21:00:00.000Z',
+      { id: 'admin', role: 'admin' },
     );
     expect(saved.ok).toBe(true);
     expect(fs.existsSync(path.join(process.cwd(), '.local', 'commercial-workspace.json'))).toBe(false);
@@ -189,12 +191,14 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
 
     const [first, second] = await Promise.all([
       applyCommercialAction(
-        { type: 'create_offer', name: 'Parallel A', category: 'Nutrition OS', actor: 'parallel-a' },
+        { type: 'create_offer', name: 'Parallel A', category: 'Nutrition OS' },
         '2026-12-06T21:01:00.000Z',
+        { id: 'parallel-a', role: 'admin' },
       ),
       applyCommercialAction(
-        { type: 'create_offer', name: 'Parallel B', category: 'Nutrition OS', actor: 'parallel-b' },
+        { type: 'create_offer', name: 'Parallel B', category: 'Nutrition OS' },
         '2026-12-06T21:01:01.000Z',
+        { id: 'parallel-b', role: 'admin' },
       ),
     ]);
     expect(first.ok).toBe(true);

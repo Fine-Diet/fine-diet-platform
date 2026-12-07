@@ -1,6 +1,10 @@
 import { Pool, type PoolClient } from 'pg';
 
-import { createFixtureState } from '@/lib/commercial/fixtures';
+import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
+import {
+  assertOperationalFineDietTarget,
+  isOperationalCommercialEnvironment,
+} from '@/lib/commercial/store/operationalTarget';
 import {
   assertDisposablePostgresHost,
   assertSafeCommercialState,
@@ -33,6 +37,17 @@ export function postgresStoreConfigured(): boolean {
 }
 
 function connectionConfig() {
+  if (isOperationalCommercialEnvironment()) {
+    const target = assertOperationalFineDietTarget();
+    return {
+      host: target.sqlHost,
+      user: target.role,
+      database: target.database,
+      password: target.password,
+      port: target.port,
+      ssl: { rejectUnauthorized: true as const },
+    };
+  }
   const host = process.env.COMMERCIAL_PGHOST?.trim() ?? '';
   assertDisposablePostgresHost(host);
   const user = process.env.COMMERCIAL_PGUSER?.trim() ?? '';
@@ -42,6 +57,10 @@ function connectionConfig() {
     throw new Error('Commercial Postgres user and database are required for a local store.');
   }
   return { host, user, database, password };
+}
+
+function storedPersistence(): 'local_postgres' | 'fine_diet' {
+  return isOperationalCommercialEnvironment() ? 'fine_diet' : 'local_postgres';
 }
 
 function getPool(): Pool {
@@ -61,7 +80,9 @@ export async function closeCommercialPostgresPool(): Promise<void> {
 }
 
 export const postgresStore = {
-  kind: 'local_postgres' as const,
+  get kind(): 'local_postgres' | 'fine_diet' {
+    return storedPersistence();
+  },
   hostedDatabaseWrite: false as const,
   async load(): Promise<CommercialState> {
     const client = await getPool().connect();
@@ -82,7 +103,7 @@ export const postgresStore = {
       const draft = await readDraft(client);
       const result = change(draft);
       if (result.ok) {
-        draft.persistence = 'local_postgres';
+        draft.persistence = storedPersistence();
         draft.productionWrite = false;
         draft.liveActivationAuthorized = false;
         assertSafeCommercialState(draft);
@@ -98,6 +119,11 @@ export const postgresStore = {
     }
   },
   async save(next: CommercialState): Promise<void> {
+    if (isOperationalCommercialEnvironment()) {
+      throw new Error(
+        'Fixture initialization is refused in an operational environment. Nothing was overwritten.',
+      );
+    }
     const copy = structuredClone(next);
     copy.persistence = 'local_postgres';
     copy.productionWrite = false;
@@ -127,14 +153,8 @@ async function lockCommercialTables(client: PoolClient): Promise<void> {
   );
 }
 
-const FIXTURE_PROBE_TABLES = [
-  'commercial_offers',
-  'commercial_audit',
-  ...COMMERCIAL_TABLES.filter((table) => table !== 'commercial_offers' && table !== 'commercial_audit'),
-];
-
 async function commercialTablesAreEmpty(client: PoolClient): Promise<boolean> {
-  const present = FIXTURE_PROBE_TABLES.map((table) => `EXISTS (SELECT 1 FROM public.${table})`).join(' OR ');
+  const present = COMMERCIAL_TABLES.map((table) => `EXISTS (SELECT 1 FROM public.${table})`).join(' OR ');
   const found = await client.query<{ present: boolean }>(`SELECT (${present}) AS present`);
   return !found.rows[0]?.present;
 }
@@ -150,6 +170,11 @@ async function assertFixtureTargetIsEmpty(client: PoolClient): Promise<void> {
 
 async function readDraft(client: PoolClient): Promise<CommercialState> {
   if (await commercialTablesAreEmpty(client)) {
+    if (isOperationalCommercialEnvironment()) {
+      const empty = createEmptyOperationalState();
+      assertSafeCommercialState(empty);
+      return empty;
+    }
     const fixture = createFixtureState();
     fixture.persistence = 'local_postgres';
     assertSafeCommercialState(fixture);
@@ -241,7 +266,7 @@ async function readState(client: PoolClient): Promise<CommercialState> {
   const pricesByOffer = group(prices.rows, (row) => row.offer_id);
   const targetsByOffer = group(targets.rows, (row) => row.offer_id);
   const state: CommercialState = {
-    persistence: 'local_postgres',
+    persistence: storedPersistence(),
     productionWrite: false,
     liveActivationAuthorized: false,
     reportingZone: 'America/Chicago',
