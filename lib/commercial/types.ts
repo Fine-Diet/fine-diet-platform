@@ -10,7 +10,8 @@ export type CommercialCategory =
   | 'Media & Sponsorships'
   | 'Affiliate, Commerce & Partnerships';
 
-export type PriceInterval = 'annual' | 'quarterly' | 'monthly_held';
+export type PriceInterval = 'annual' | 'quarterly' | 'monthly_held' | 'one_time' | 'package';
+export type BillingShape = 'recurring' | 'one_time' | 'package';
 
 export interface PriceVersion {
   id: string;
@@ -18,7 +19,10 @@ export interface PriceVersion {
   version: number;
   name: string;
   interval: PriceInterval;
-  /** Prepaid renewing term length in months. Quarterly is 3. Not an installment count. */
+  billingShape: BillingShape;
+  /** CMS entitlement or offer keys for a package. Empty unless billingShape is package. Not a catalog copy. */
+  packageKeys: string[];
+  /** Prepaid renewing term length in months. Quarterly is 3. One-time and package use 0. Not an installment count. */
   termMonths: number;
   amountCents: number;
   trialDays: number;
@@ -34,6 +38,7 @@ export interface PriceVersion {
 
 export interface KpiTarget {
   id: string;
+  version: number;
   label: string;
   comparator: 'between' | 'at_least' | 'below';
   low: number | null;
@@ -149,10 +154,11 @@ export interface SubscriptionCount {
 
 export interface CostLine {
   id: string;
-  kind: 'processing' | 'delivery' | 'trial' | 'commission_liability' | 'overhead';
-  amountCents: null;
-  source: 'not_stored';
+  kind: 'processing' | 'delivery' | 'trial' | 'commission_liability' | 'overhead' | 'practitioner_replacement';
+  amountCents: number | null;
+  source: 'not_stored' | 'governed_input';
   note: string;
+  enteredBy: string | null;
 }
 
 /** A renewal observation that was stored. An empty list means the rate is unavailable. */

@@ -32,16 +32,34 @@ const kpiTarget = z
   })
   .strict();
 
+const packageKey = z.string().regex(/^(entitlement|offer):[a-z0-9][a-z0-9_-]{0,80}$/);
+
 export const commercialActionSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('create_offer'), name: z.string(), category }).strict(),
+  z
+    .object({
+      type: z.literal('create_offer'),
+      name: z.string(),
+      category,
+      cmsOfferKey: z.string().min(1).optional(),
+    })
+    .strict(),
   z
     .object({
       type: z.literal('add_price_version'),
       offerId: z.string().min(1),
       name: z.string(),
-      interval: z.enum(['annual', 'quarterly', 'monthly_held']),
+      interval: z.enum(['annual', 'quarterly', 'monthly_held', 'one_time', 'package']),
       amountCents: z.number().int().nonnegative(),
       trialDays: z.number().int().nonnegative(),
+      packageKeys: z.array(packageKey).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_governed_cost'),
+      kind: z.enum(['processing', 'delivery', 'trial', 'overhead', 'practitioner_replacement']),
+      amountCents: z.number().int().nonnegative(),
+      note: z.string().min(1),
     })
     .strict(),
   z.object({ type: z.literal('set_acceptance'), offerId: z.string().min(1), acceptance }).strict(),

@@ -949,6 +949,8 @@ describe('scoped commercial writes', () => {
             version: 1,
             name: 'Annual',
             interval: 'annual',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 12,
             amountCents: 100,
             trialDays: 0,
@@ -982,6 +984,8 @@ describe('scoped commercial writes', () => {
             version: 1,
             name: 'Annual',
             interval: 'annual',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 12,
             amountCents: 100,
             trialDays: 0,
@@ -998,6 +1002,7 @@ describe('scoped commercial writes', () => {
         targets: [
           {
             id: 'target-drop',
+            version: 1,
             label: 'Starts',
             comparator: 'at_least',
             low: 1,

@@ -230,7 +230,19 @@ function Overview({ view }: { view: OperationalView }) {
       </Card>
       <Card title="Offer availability">
         <p className="text-sm">{live} live · {view.offers.length - live} not live. Accepted strategy is not the same thing as a live price.</p>
-        <p className="mt-2 text-sm">Nutrition OS is $79.99 annual prepaid and $29.99 quarterly prepaid, with a 14-day trial. The full 21-Day Baseline is included after the trial starts being paid and is excluded from the free trial. Quarterly renews every three months. It is not an installment.</p>
+        <p className="mt-2 text-sm">Planning assumption, not a live price: Nutrition OS is $79.99 annual prepaid and $29.99 quarterly prepaid, with a 14-day trial. The full 21-Day Baseline is included after the trial starts being paid and is excluded from the free trial. Quarterly renews every three months. It is not an installment. CMS active is not live availability.</p>
+      </Card>
+      <Card title="Operational sources">
+        <p className="text-sm">{view.measured.period}</p>
+        <SimpleTable
+          headers={['Measure', 'Value', 'State', 'Source']}
+          rows={view.measured.metrics.map((metric) => [
+            metric.label,
+            metric.value == null ? 'Unavailable' : String(metric.value),
+            metric.state,
+            `${metric.source}. ${metric.writer}. ${metric.limitation}`,
+          ])}
+        />
       </Card>
     </div>
   );
@@ -239,6 +251,34 @@ function Overview({ view }: { view: OperationalView }) {
 function Pricing({ view }: { view: OperationalView }) {
   return (
     <div className="space-y-4">
+      <Card title="Offer catalog and access">
+        <p className="text-sm">{view.catalog.limitation}</p>
+        <p className="mt-2 text-sm">
+          Source: {view.catalog.source}. CMS offers: {view.catalog.cmsCount == null ? 'not queried' : view.catalog.cmsCount}. Commercial planning records: {view.catalog.commercialCount}.
+        </p>
+        <p className="mt-2 text-xs text-brand-700">
+          <a className="underline" href="/admin/offers">Offers and bundles</a>
+          {' · '}
+          <a className="underline" href="/admin/start-pages">Start pages</a>
+          {' · '}
+          <a className="underline" href="/admin/navigation-pricing">Price presentation copy</a>
+        </p>
+        {view.catalog.rows.length === 0 ? (
+          <p className="mt-3 text-sm">No catalog rows are in this view. {view.catalog.queried ? 'The CMS query returned none.' : 'The CMS query did not run.'}</p>
+        ) : (
+          <SimpleTable
+            headers={['Offer key', 'CMS active', 'Live availability', 'Billing', 'Planning', 'Price id present']}
+            rows={view.catalog.rows.map((row) => [
+              row.offerKey,
+              row.cmsActive == null ? 'No CMS row' : row.cmsActive ? 'Active in CMS' : 'Inactive in CMS',
+              'Not live',
+              row.billingModel ?? 'Not in CMS',
+              row.planning,
+              row.priceIdPresent == null ? 'Not in CMS' : row.priceIdPresent ? 'Present' : 'Missing',
+            ])}
+          />
+        )}
+      </Card>
       {view.offers.map((offer) => (
         <Card key={offer.id} title={offer.name}>
           <p className="text-sm">
@@ -264,7 +304,7 @@ function Pricing({ view }: { view: OperationalView }) {
                 {offer.prices.map((price) => (
                   <tr key={price.id} className="border-t border-[#d8d3c6]">
                     <td className="py-2 pr-3">{price.name} v{price.version}</td>
-                    <td className="py-2 pr-3">{price.interval === 'quarterly' ? '3-month prepaid renewal' : price.interval === 'annual' ? '12-month prepaid' : 'Held, not for launch'}</td>
+                    <td className="py-2 pr-3">{termLabel(price.interval)}{price.packageKeys.length > 0 ? ` (${price.packageKeys.join(', ')})` : ''}</td>
                     <td className="py-2 pr-3">${(price.amountCents / 100).toFixed(2)}</td>
                     <td className="py-2 pr-3">{price.trialDays} days</td>
                     <td className="py-2">{price.baselineDuringTrial ? 'In trial' : 'Paid term only'}</td>
@@ -280,7 +320,7 @@ function Pricing({ view }: { view: OperationalView }) {
             <p className="text-sm font-medium">KPI targets</p>
             <ul className="mt-1 text-sm">
               {offer.targets.map((target) => (
-                <li key={target.id}>{target.label}: target {target.low ?? '—'}{target.high != null ? ` to ${target.high}` : ''} · actual not measured</li>
+                <li key={target.id}>{target.label} v{target.version}: target {target.low ?? '—'}{target.high != null ? ` to ${target.high}` : ''} · actual not measured</li>
               ))}
             </ul>
           </div>
@@ -407,7 +447,26 @@ function Financial({ view }: { view: OperationalView }) {
         <p className="mt-2 text-sm">Unreconciled sessions: {recon.unreconciledCompletedSessions.join(', ') || 'None'}</p>
       </Card>
       <Card title="Costs">
-        <SimpleTable headers={['Kind', 'Amount', 'Note']} rows={view.costs.map((cost) => [cost.kind, 'Blank', cost.note])} />
+        <SimpleTable
+          headers={['Kind', 'Amount', 'Source', 'Note']}
+          rows={view.costs.map((cost) => [
+            cost.kind,
+            cost.source === 'governed_input' && cost.amountCents != null ? formatCents(cost.amountCents) : 'Unavailable',
+            cost.source,
+            cost.note,
+          ])}
+        />
+        <GovernedCostForm />
+      </Card>
+      <Card title="Contribution">
+        <p className="text-sm">
+          {view.contribution.contributionCents == null ? 'Unavailable' : formatCents(view.contribution.contributionCents)}
+        </p>
+        <p className="mt-2 text-sm">{view.contribution.limitation}</p>
+        <p className="mt-2 text-sm">Company operating margin: Unavailable. Contribution is not operating margin.</p>
+        {view.contribution.missing.length > 0 ? (
+          <p className="mt-2 text-xs text-brand-700">Missing: {view.contribution.missing.join(', ')}</p>
+        ) : null}
       </Card>
     </div>
   );
@@ -421,6 +480,10 @@ function Affiliates({ view }: { view: OperationalView }) {
           headers={['Partner', 'Kind', 'Relationship', 'Onboarding', 'Owed']}
           rows={view.partners.map((partner) => [partner.displayName, partner.kind, partner.partnership, partner.onboarding, 'Blank'])}
         />
+        <p className="mt-2 text-sm">{view.partnerPerformance.reason}</p>
+        <p className="mt-2 text-xs text-brand-700">
+          External agreements {view.partnerPerformance.externalAgreement}. Messaging {view.partnerPerformance.messaging}. Activation {view.partnerPerformance.activation}. Payouts {view.partnerPerformance.payout}. Ledger: {view.partnerPerformance.ledgerOwner}.
+        </p>
         <OnboardingForm partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))} />
       </Card>
       <Card title="Resources">
@@ -442,6 +505,7 @@ function Agreements({ view }: { view: OperationalView }) {
   return (
     <div className="space-y-4">
       <Card title="Versioned agreements">
+        <p className="mb-3 text-sm">Internal draft and recorded acknowledgement only. External agreement delivery stays disabled. This is not a binding external agreement.</p>
         {view.agreements.map((agreement) => {
           const signatures = view.signoffs.filter((item) => item.agreementVersionId === agreement.id);
           return (
@@ -480,7 +544,7 @@ function Targets({ view }: { view: OperationalView }) {
         rows={view.companyTargets.map((target) => [target.label, target.display, 'Unavailable', target.source])}
       />
       <p className="mt-3 text-sm">
-        The planning workbook is a separate Google Sheets file in this release. It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.
+        Workbook SHA-256 {view.workbook.sha256}. {view.workbook.bytes} bytes. {view.workbook.reason} It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.
       </p>
     </Card>
   );
@@ -528,6 +592,45 @@ function useAction() {
   return { message, submit };
 }
 
+function termLabel(interval: string): string {
+  if (interval === 'quarterly') return '3-month prepaid renewal';
+  if (interval === 'annual') return '12-month prepaid';
+  if (interval === 'one_time') return 'One-time';
+  if (interval === 'package') return 'Package';
+  return 'Held, not for launch';
+}
+
+function GovernedCostForm() {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'record_governed_cost',
+          kind: String(data.get('kind') || ''),
+          amountCents: Math.round(Number(data.get('dollars') || 0) * 100),
+          note: String(data.get('note') || ''),
+        });
+      }}
+    >
+      <select name="kind" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        <option value="processing">Processing</option>
+        <option value="delivery">Delivery</option>
+        <option value="practitioner_replacement">Practitioner replacement</option>
+        <option value="trial">Trial</option>
+        <option value="overhead">Overhead</option>
+      </select>
+      <input name="dollars" type="number" min="0" step="0.01" placeholder="Governed dollars" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="note" placeholder="Who set this and why" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save governed cost</button>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
+
 function CreateOfferForm() {
   const { message, submit } = useAction();
   return (
@@ -536,14 +639,17 @@ function CreateOfferForm() {
       onSubmit={(event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
+        const cmsOfferKey = String(data.get('cmsOfferKey') || '').trim();
         void submit({
           type: 'create_offer',
           name: String(data.get('name') || ''),
           category: String(data.get('category') || ''),
+          ...(cmsOfferKey ? { cmsOfferKey } : {}),
         });
       }}
     >
-      <input name="name" required placeholder="Offer name" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="name" required placeholder="Planning name" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="cmsOfferKey" placeholder="Existing CMS offer key, optional" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <select name="category" className="w-full rounded-md border border-brand-100 px-2 py-1">
         {['Nutrition OS', 'Integrative Care', 'Innovative Care', 'Media & Sponsorships', 'Affiliate, Commerce & Partnerships'].map((category) => (
           <option key={category}>{category}</option>
@@ -570,6 +676,10 @@ function PriceVersionForm({ offers }: { offers: Array<{ id: string; name: string
           interval: String(data.get('interval') || ''),
           amountCents: Math.round(Number(data.get('dollars') || 0) * 100),
           trialDays: 14,
+          packageKeys: String(data.get('packageKeys') || '')
+            .split(',')
+            .map((item) => item.trim())
+            .filter((item) => item.length > 0),
         });
       }}
     >
@@ -580,7 +690,10 @@ function PriceVersionForm({ offers }: { offers: Array<{ id: string; name: string
       <select name="interval" className="w-full rounded-md border border-brand-100 px-2 py-1">
         <option value="annual">Annual prepaid</option>
         <option value="quarterly">Quarterly prepaid renewal</option>
+        <option value="one_time">One-time</option>
+        <option value="package">Package of existing CMS keys</option>
       </select>
+      <input name="packageKeys" placeholder="entitlement:key or offer:key, comma separated" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <input name="dollars" type="number" min="0" step="0.01" placeholder="Dollars" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Append price version</button>
       {message && <p>{message}</p>}

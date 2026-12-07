@@ -61,7 +61,24 @@ export function assertSafeCommercialState(value: unknown): asserts value is Comm
     }
   }
   for (const cost of state.costs) {
-    if (!cost || cost.amountCents !== null || cost.source !== 'not_stored') {
+    if (!cost) {
+      throw new Error('The commercial store contains a cost amount. Costs stay unstored. Nothing was overwritten.');
+    }
+    if (cost.source === 'not_stored') {
+      if (cost.amountCents !== null || cost.enteredBy !== null) {
+        throw new Error('The commercial store contains a cost amount. Costs stay unstored. Nothing was overwritten.');
+      }
+    } else if (cost.source === 'governed_input') {
+      if (
+        cost.kind === 'commission_liability' ||
+        cost.amountCents == null ||
+        cost.amountCents < 0 ||
+        !cost.note.trim() ||
+        !cost.enteredBy
+      ) {
+        throw new Error('A governed cost is missing its amount, note, or actor. Nothing was overwritten.');
+      }
+    } else {
       throw new Error('The commercial store contains a cost amount. Costs stay unstored. Nothing was overwritten.');
     }
   }

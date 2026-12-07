@@ -1,6 +1,16 @@
 import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
+import { catalogNotQueried, reconcileCatalog, type CatalogReconciliation } from '@/lib/commercial/catalogReconciliation';
+import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogRead';
+import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
+import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
+import {
+  WORKBOOK_BYTES,
+  WORKBOOK_LINK_AUTHORIZED,
+  WORKBOOK_LINK_REASON,
+  WORKBOOK_SHA256,
+} from '@/lib/commercial/workbook/publication';
 import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
 import type { CommercialState, OfferView } from '@/lib/commercial/types';
 
@@ -46,6 +56,25 @@ export interface OperationalView {
   audit: CommercialState['audit'];
   companyTargets: MetricView[];
   overview: MetricView[];
+  catalog: CatalogReconciliation;
+  measured: MeasuredReport;
+  contribution: ContributionReport;
+  partnerPerformance: {
+    scope: 'internal';
+    attributedConversions: null;
+    reason: string;
+    ledgerOwner: 'Affiliate Payout';
+    externalAgreement: 'disabled';
+    messaging: 'disabled';
+    activation: 'disabled';
+    payout: 'disabled';
+  };
+  workbook: {
+    sha256: string;
+    bytes: number;
+    linked: false;
+    reason: string;
+  };
 }
 
 export function formatCount(value: number | null, unknownLabel = '—'): string {
@@ -75,6 +104,8 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   const scopedCheckouts = state.checkouts.filter((row) => matchesCheckout(row, filters));
   const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
+  const persistence = await commercialPersistence();
+  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
@@ -198,7 +229,55 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     audit: state.audit,
     companyTargets,
     overview,
+    catalog: sources.catalog,
+    measured: sources.measured,
+    contribution: contributionReport(reconciliation.collectedCashCents, state.costs),
+    partnerPerformance: {
+      scope: 'internal',
+      attributedConversions: null,
+      reason:
+        'checkout_events stores source and campaign. It does not store a partner id, so partner conversion stays unavailable. This is not a measured zero. Affiliate Payout owns qualification, the ledger, and disbursement.',
+      ledgerOwner: 'Affiliate Payout',
+      externalAgreement: 'disabled',
+      messaging: 'disabled',
+      activation: 'disabled',
+      payout: 'disabled',
+    },
+    workbook: {
+      sha256: WORKBOOK_SHA256,
+      bytes: WORKBOOK_BYTES,
+      linked: WORKBOOK_LINK_AUTHORIZED,
+      reason: WORKBOOK_LINK_REASON,
+    },
   };
+}
+
+async function loadOperationalSources(
+  persistence: CommercialState['persistence'],
+  blocked: string | null,
+  offers: OfferView[],
+): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport }> {
+  if (persistence !== 'fine_diet' || blocked) {
+    const reason = blocked
+      ? blocked
+      : 'This view is not reading the Fine Diet database, so CMS rows and operational counts were not queried.';
+    return {
+      catalog: catalogNotQueried(reason, offers.length),
+      measured: measuredNotQueried(reason),
+    };
+  }
+  try {
+    return {
+      catalog: reconcileCatalog(await readCmsCatalog(), offers),
+      measured: await readMeasuredReport(),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The operational catalog could not be read.';
+    return {
+      catalog: catalogNotQueried(message, offers.length),
+      measured: measuredNotQueried(message),
+    };
+  }
 }
 
 async function workspaceBanner(): Promise<string> {

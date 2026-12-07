@@ -57,6 +57,8 @@ describe('disposable local postgres store', () => {
       const tooEarly = await client.query('SELECT to_regclass($1) AS name', ['public.commercial_renewal_facts']);
       expect(tooEarly.rows[0].name).toBeNull();
       await client.query(fs.readFileSync(path.join(root, '003_draft_operational_facts.sql'), 'utf8'));
+      await client.query("SELECT set_config('commercial.expected_project_ref', 'disposable_local', false)");
+      await client.query(fs.readFileSync(path.join(root, '006_business_integration.sql'), 'utf8'));
     } finally {
       await client.end();
     }
@@ -142,7 +144,9 @@ describe('disposable local postgres store', () => {
     const clearer = await cluster.connect();
     try {
       await requireRunOwnedDisposable(cluster, clearer);
-      await clearer.query(`TRUNCATE ${COMMERCIAL_TABLES.map((table) => `public.${table}`).join(', ')}`);
+      const truncatable = COMMERCIAL_TABLES.filter((table) => table !== 'commercial_audit');
+      await clearer.query(`TRUNCATE ${truncatable.map((table) => `public.${table}`).join(', ')}`);
+      await expect(clearer.query('DELETE FROM public.commercial_audit')).rejects.toThrow(/append-only/);
     } finally {
       await clearer.end();
     }
@@ -226,8 +230,18 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
     const reader = await cluster.connect();
     try {
       await requireRunOwnedDisposable(cluster, reader);
+      await reader.query(
+        `INSERT INTO public.commercial_price_versions (
+           id, offer_id, version, name, interval, billing_shape, package_keys, term_months, amount_cents, trial_days,
+           currency, classification, includes_baseline, baseline_during_trial, stripe_price_id, activation_authorized, created_at
+         )
+         SELECT 'price-constraint-probe', id, 1, 'Annual', 'annual', 'recurring', '{}', 12, 7999, 14,
+                'usd', 'standard', TRUE, FALSE, NULL, FALSE, NOW()
+         FROM public.commercial_offers
+         WHERE name = 'Local database check'`,
+      );
       await expect(
-        reader.query(`UPDATE public.commercial_price_versions SET stripe_price_id = 'price_live' WHERE id = 'price-nos-annual-v1'`),
+        reader.query(`UPDATE public.commercial_price_versions SET stripe_price_id = 'price_live' WHERE id = 'price-constraint-probe'`),
       ).rejects.toThrow(/commercial_prices_not_activated/);
       await requireRunOwnedDisposable(cluster, reader);
       const rollback = fs.readFileSync(path.join(process.cwd(), 'scripts/sql/commercial/099_rollback_draft.sql'), 'utf8');

@@ -17,6 +17,7 @@ import type {
   CommercialCategory,
   CommercialOffer,
   CommercialState,
+  KpiTarget,
   OfferView,
   PartnerDeskSlice,
   PriceVersion,
@@ -127,6 +128,17 @@ export type ActionResult =
   | { ok: true; code: 'applied' | 'duplicate_signoff'; message?: string }
   | { ok: false; code: string; message: string };
 
+function priceShape(interval: PriceVersion['interval']): {
+  termMonths: number;
+  billingShape: PriceVersion['billingShape'];
+} {
+  if (interval === 'annual') return { termMonths: 12, billingShape: 'recurring' };
+  if (interval === 'quarterly') return { termMonths: 3, billingShape: 'recurring' };
+  if (interval === 'one_time') return { termMonths: 0, billingShape: 'one_time' };
+  if (interval === 'package') return { termMonths: 0, billingShape: 'package' };
+  return { termMonths: 1, billingShape: 'recurring' };
+}
+
 function saved(code: 'applied' | 'duplicate_signoff'): ActionResult {
   const kind = commercialStore().kind;
   const where =
@@ -214,7 +226,14 @@ function reduceCommercialAction(
     if (!CATEGORIES.includes(action.category)) {
       return { ok: false, code: 'CATEGORY_UNKNOWN', message: 'Choose a known commercial category.' };
     }
-    const offerKey = slug(name);
+    const offerKey = action.cmsOfferKey ? action.cmsOfferKey.trim() : slug(name);
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(offerKey)) {
+      return {
+        ok: false,
+        code: 'OFFER_KEY_INVALID',
+        message: 'The CMS offer key must be lowercase letters, numbers, and hyphens. Nothing was written.',
+      };
+    }
     if (state.offers.some((offer) => offer.offerKey === offerKey)) {
       return {
         ok: false,
@@ -261,6 +280,22 @@ function reduceCommercialAction(
         message: 'Standalone monthly stays held. It is not a new launch price.',
       };
     }
+    const shape = priceShape(action.interval);
+    const packageKeys = action.packageKeys ?? [];
+    if (action.interval === 'package' && packageKeys.length === 0) {
+      return {
+        ok: false,
+        code: 'PACKAGE_KEYS_REQUIRED',
+        message: 'A package names existing CMS entitlement or offer keys. It does not copy the catalog.',
+      };
+    }
+    if (action.interval !== 'package' && packageKeys.length > 0) {
+      return {
+        ok: false,
+        code: 'PACKAGE_KEYS_UNEXPECTED',
+        message: 'Only a package price carries component keys. Nothing was written.',
+      };
+    }
     const siblingVersions = offer.prices.filter((price) => price.interval === action.interval);
     const nextVersion = siblingVersions.reduce((max, price) => Math.max(max, price.version), 0) + 1;
     const price: PriceVersion = {
@@ -269,7 +304,9 @@ function reduceCommercialAction(
       version: nextVersion,
       name: action.name.trim() || action.interval,
       interval: action.interval,
-      termMonths: action.interval === 'annual' ? 12 : 3,
+      billingShape: shape.billingShape,
+      packageKeys,
+      termMonths: shape.termMonths,
       amountCents: action.amountCents,
       trialDays: action.trialDays,
       currency: 'usd',
@@ -308,8 +345,21 @@ function reduceCommercialAction(
   if (action.type === 'set_kpi_targets') {
     const offer = findOffer(action.offerId);
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
-    offer.targets = action.targets.map((target) => ({ ...target, actual: null, actualSource: null }));
-    audit(nowIso, actor.id, 'set_kpi_targets', offer.id);
+    const nextVersion = offer.targets.reduce((max, target) => Math.max(max, target.version), 0) + 1;
+    const additions: KpiTarget[] = [];
+    for (let index = 0; index < action.targets.length; index += 1) {
+      const target = action.targets[index];
+      if (offer.targets.some((item) => item.id === target.id) || additions.some((item) => item.id === target.id)) {
+        return {
+          ok: false,
+          code: 'DUPLICATE_KPI_ID',
+          message: 'A KPI version needs a new id. The previous version stays.',
+        };
+      }
+      additions.push({ ...target, version: nextVersion, actual: null, actualSource: null });
+    }
+    for (let index = 0; index < additions.length; index += 1) offer.targets.push(additions[index]);
+    audit(nowIso, actor.id, 'set_kpi_targets', `${offer.id}:v${nextVersion}`);
     return saved('applied');
   }
 
@@ -377,6 +427,26 @@ function reduceCommercialAction(
     });
     version.status = 'signed';
     audit(nowIso, actor.id, 'record_signoff', version.id);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_governed_cost') {
+    const note = action.note.trim();
+    if (!note) {
+      return { ok: false, code: 'COST_NOTE_REQUIRED', message: 'A governed cost needs a note. Nothing was written.' };
+    }
+    if (!Number.isInteger(action.amountCents) || action.amountCents < 0) {
+      return { ok: false, code: 'AMOUNT_INVALID', message: 'A governed cost must be zero or more cents.' };
+    }
+    state.costs.push({
+      id: `cost-${action.kind}-${state.costs.length + 1}`,
+      kind: action.kind,
+      amountCents: action.amountCents,
+      source: 'governed_input',
+      note,
+      enteredBy: actor.id,
+    });
+    audit(nowIso, actor.id, 'record_governed_cost', `${action.kind}:${action.amountCents}`);
     return saved('applied');
   }
 

@@ -98,6 +98,18 @@ function getPool(): Pool {
   return pool;
 }
 
+/** Read-only query on the operational Fine Diet connection. It does not open a socket until the target checks pass. */
+export async function queryOperational<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  assertOperationalFineDietTarget();
+  const client = await getPool().connect();
+  try {
+    const result = await client.query(sql, params);
+    return result.rows as T[];
+  } finally {
+    client.release();
+  }
+}
+
 /** Test helper. The next call opens a new pool from the current environment. */
 export async function closeCommercialPostgresPool(): Promise<void> {
   if (!pool) return;
@@ -238,12 +250,12 @@ async function readState(client: PoolClient): Promise<CommercialState> {
      FROM public.commercial_offers ORDER BY name`,
   );
   const prices = await client.query<PriceRow>(
-    `SELECT id, offer_id, version, name, interval, term_months, amount_cents, trial_days, classification,
+    `SELECT id, offer_id, version, name, interval, billing_shape, package_keys, term_months, amount_cents, trial_days, classification,
             effective_from, effective_to, created_at
      FROM public.commercial_price_versions`,
   );
   const targets = await client.query<TargetRow>(
-    `SELECT id, offer_id, label, comparator, low, high, unit, actual, actual_source FROM public.commercial_kpi_targets`,
+    `SELECT id, offer_id, version, label, comparator, low, high, unit, actual, actual_source FROM public.commercial_kpi_targets`,
   );
   const checkouts = await client.query<CheckoutRow>(
     `SELECT id, session_id, event_type, occurred_at, offer_key, price_option_key, acquisition_source, access_channel, placement, journey
@@ -283,7 +295,9 @@ async function readState(client: PoolClient): Promise<CommercialState> {
   const subscriptions = await client.query<SubscriptionRow>(
     `SELECT id, status, count FROM public.commercial_subscription_counts`,
   );
-  const costs = await client.query<CostRow>(`SELECT id, kind, note FROM public.commercial_cost_lines`);
+  const costs = await client.query<CostRow>(
+    `SELECT id, kind, amount_cents, source, note, entered_by FROM public.commercial_cost_lines`,
+  );
   const renewals = await client.query<RenewalRow>(
     `SELECT id, offer_key, term_started_at, renewed FROM public.commercial_renewal_facts`,
   );
@@ -449,6 +463,8 @@ async function writePrice(client: PoolClient, price: PriceVersion, mode: 'insert
     price.version,
     price.name,
     price.interval,
+    price.billingShape,
+    price.packageKeys,
     price.termMonths,
     price.amountCents,
     price.trialDays,
@@ -461,14 +477,14 @@ async function writePrice(client: PoolClient, price: PriceVersion, mode: 'insert
     client,
     mode === 'insert'
       ? `INSERT INTO public.commercial_price_versions (
-           id, offer_id, version, name, interval, term_months, amount_cents, trial_days, currency, classification,
+           id, offer_id, version, name, interval, billing_shape, package_keys, term_months, amount_cents, trial_days, currency, classification,
            includes_baseline, baseline_during_trial, stripe_price_id, activation_authorized, effective_from, effective_to, created_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'usd',$9,TRUE,FALSE,NULL,FALSE,$10,$11,$12)`
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'usd',$11,TRUE,FALSE,NULL,FALSE,$12,$13,$14)`
       : `UPDATE public.commercial_price_versions
-         SET offer_id = $2, version = $3, name = $4, interval = $5, term_months = $6, amount_cents = $7,
-             trial_days = $8, currency = 'usd', classification = $9, includes_baseline = TRUE,
-             baseline_during_trial = FALSE, stripe_price_id = NULL, activation_authorized = FALSE,
-             effective_from = $10, effective_to = $11, created_at = $12
+         SET offer_id = $2, version = $3, name = $4, interval = $5, billing_shape = $6, package_keys = $7,
+             term_months = $8, amount_cents = $9, trial_days = $10, currency = 'usd', classification = $11,
+             includes_baseline = TRUE, baseline_during_trial = FALSE, stripe_price_id = NULL, activation_authorized = FALSE,
+             effective_from = $12, effective_to = $13, created_at = $14
          WHERE id = $1`,
     values,
     `Price ${price.id} was not ${mode}ed.`,
@@ -483,6 +499,7 @@ async function writeTarget(
   const values = [
     owned.target.id,
     owned.offerId,
+    owned.target.version,
     owned.target.label,
     owned.target.comparator,
     owned.target.low,
@@ -492,10 +509,10 @@ async function writeTarget(
   await queryOne(
     client,
     mode === 'insert'
-      ? `INSERT INTO public.commercial_kpi_targets (id, offer_id, label, comparator, low, high, unit, actual, actual_source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,NULL)`
+      ? `INSERT INTO public.commercial_kpi_targets (id, offer_id, version, label, comparator, low, high, unit, actual, actual_source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL)`
       : `UPDATE public.commercial_kpi_targets
-         SET offer_id = $2, label = $3, comparator = $4, low = $5, high = $6, unit = $7, actual = NULL, actual_source = NULL
+         SET offer_id = $2, version = $3, label = $4, comparator = $5, low = $6, high = $7, unit = $8, actual = NULL, actual_source = NULL
          WHERE id = $1`,
     values,
     `Target ${owned.id} was not ${mode}ed.`,
@@ -726,12 +743,16 @@ async function writeSubscription(
 }
 
 async function writeCost(client: PoolClient, row: CommercialState['costs'][number], mode: 'insert' | 'update'): Promise<void> {
-  const values = [row.id, row.kind, row.note];
+  const governed = row.source === 'governed_input';
+  const values = [row.id, row.kind, governed ? row.amountCents : null, row.source, row.note, governed ? row.enteredBy : null];
   await queryOne(
     client,
     mode === 'insert'
-      ? `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note) VALUES ($1,$2,NULL,'not_stored',$3)`
-      : `UPDATE public.commercial_cost_lines SET kind = $2, amount_cents = NULL, source = 'not_stored', note = $3 WHERE id = $1`,
+      ? `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by)
+         VALUES ($1,$2,$3,$4,$5,$6)`
+      : `UPDATE public.commercial_cost_lines
+         SET kind = $2, amount_cents = $3, source = $4, note = $5, entered_by = $6
+         WHERE id = $1`,
     values,
     `Cost ${row.id} was not ${mode}ed.`,
   );
@@ -815,15 +836,17 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
     for (const price of offer.prices) {
       await client.query(
         `INSERT INTO public.commercial_price_versions (
-           id, offer_id, version, name, interval, term_months, amount_cents, trial_days, currency, classification,
+           id, offer_id, version, name, interval, billing_shape, package_keys, term_months, amount_cents, trial_days, currency, classification,
            includes_baseline, baseline_during_trial, stripe_price_id, activation_authorized, effective_from, effective_to, created_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'usd',$9,TRUE,FALSE,NULL,FALSE,$10,$11,$12)`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'usd',$11,TRUE,FALSE,NULL,FALSE,$12,$13,$14)`,
         [
           price.id,
           offer.id,
           price.version,
           price.name,
           price.interval,
+          price.billingShape,
+          price.packageKeys,
           price.termMonths,
           price.amountCents,
           price.trialDays,
@@ -836,9 +859,9 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
     }
     for (const target of offer.targets) {
       await client.query(
-        `INSERT INTO public.commercial_kpi_targets (id, offer_id, label, comparator, low, high, unit, actual, actual_source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,NULL)`,
-        [target.id, offer.id, target.label, target.comparator, target.low, target.high, target.unit],
+        `INSERT INTO public.commercial_kpi_targets (id, offer_id, version, label, comparator, low, high, unit, actual, actual_source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL)`,
+        [target.id, offer.id, target.version, target.label, target.comparator, target.low, target.high, target.unit],
       );
     }
   }
@@ -969,8 +992,16 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
   }
   for (const row of state.costs) {
     await client.query(
-      `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note) VALUES ($1,$2,NULL,'not_stored',$3)`,
-      [row.id, row.kind, row.note],
+      `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        row.id,
+        row.kind,
+        row.source === 'governed_input' ? row.amountCents : null,
+        row.source,
+        row.note,
+        row.source === 'governed_input' ? row.enteredBy : null,
+      ],
     );
   }
   for (const row of state.renewals) {
@@ -1028,6 +1059,8 @@ function priceFrom(row: PriceRow): PriceVersion {
     version: row.version,
     name: row.name,
     interval: row.interval,
+    billingShape: row.billing_shape,
+    packageKeys: row.package_keys ?? [],
     termMonths: row.term_months,
     amountCents: row.amount_cents,
     trialDays: row.trial_days,
@@ -1045,6 +1078,7 @@ function priceFrom(row: PriceRow): PriceVersion {
 function targetFrom(row: TargetRow): KpiTarget {
   return {
     id: row.id,
+    version: row.version,
     label: row.label,
     comparator: row.comparator,
     low: row.low == null ? null : Number(row.low),
@@ -1193,7 +1227,17 @@ function subscriptionFrom(row: SubscriptionRow): SubscriptionCount {
 }
 
 function costFrom(row: CostRow): CostLine {
-  return { id: row.id, kind: row.kind, amountCents: null, source: 'not_stored', note: row.note };
+  if (row.source === 'governed_input') {
+    return {
+      id: row.id,
+      kind: row.kind,
+      amountCents: row.amount_cents,
+      source: 'governed_input',
+      note: row.note,
+      enteredBy: row.entered_by,
+    };
+  }
+  return { id: row.id, kind: row.kind, amountCents: null, source: 'not_stored', note: row.note, enteredBy: null };
 }
 
 function renewalFrom(row: RenewalRow): RenewalFact {
@@ -1233,6 +1277,8 @@ interface PriceRow {
   version: number;
   name: string;
   interval: PriceVersion['interval'];
+  billing_shape: PriceVersion['billingShape'];
+  package_keys: string[] | null;
   term_months: number;
   amount_cents: number;
   trial_days: number;
@@ -1244,6 +1290,7 @@ interface PriceRow {
 interface TargetRow {
   id: string;
   offer_id: string;
+  version: number;
   label: string;
   comparator: KpiTarget['comparator'];
   low: string | null;
@@ -1352,7 +1399,10 @@ interface SubscriptionRow {
 interface CostRow {
   id: string;
   kind: CostLine['kind'];
+  amount_cents: number | null;
+  source: CostLine['source'];
   note: string;
+  entered_by: string | null;
 }
 interface RenewalRow {
   id: string;
