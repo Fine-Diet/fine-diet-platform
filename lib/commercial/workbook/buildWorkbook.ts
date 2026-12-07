@@ -448,7 +448,9 @@ function xmlEscape(value: string): string {
 function columnIndex(cell: string): number {
   const letters = cell.match(/[A-Z]+/)?.[0] ?? 'A';
   let index = 0;
-  for (const letter of letters) index = index * 26 + (letter.charCodeAt(0) - 64);
+  for (let position = 0; position < letters.length; position += 1) {
+    index = index * 26 + (letters.charCodeAt(position) - 64);
+  }
   return index;
 }
 

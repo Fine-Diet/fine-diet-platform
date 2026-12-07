@@ -763,6 +763,21 @@ describe('draft SQL', () => {
       .filter((name): name is string => Boolean(name));
     expect(drops).toEqual([...COMMERCIAL_TABLES]);
   });
+
+  test('the API revoke removes audit privileges without deleting audit rows', () => {
+    const revoke = fs.readFileSync(path.join(root, '005_revoke_commercial_api_grants.sql'), 'utf8');
+    expect(revoke).toContain('REVOKE ALL ON TABLE public.%I FROM anon, authenticated, service_role, PUBLIC');
+    for (const table of COMMERCIAL_TABLES) {
+      expect(revoke).toContain(`'${table}'`);
+    }
+    expect(revoke).toContain('commercial_audit is still granted to an API role');
+    expect(revoke).toContain('commercial_runtime can truncate commercial_audit');
+    expect(revoke).not.toMatch(/\bdelete\s+from\b/i);
+    expect(revoke).not.toMatch(/\btruncate\s+(table\s+)?public\./i);
+    expect(revoke).not.toMatch(/\bdrop\s+table\b/i);
+    expect(revoke).not.toMatch(/alter\s+role\s+commercial_runtime/i);
+    expect(revoke).not.toMatch(/password/i);
+  });
 });
 
 describe('operational persistence', () => {

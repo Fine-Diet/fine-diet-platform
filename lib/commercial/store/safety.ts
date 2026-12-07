@@ -150,9 +150,10 @@ export const COMMERCIAL_TABLES = [
   'commercial_offers',
 ] as const;
 
-export function fixtureInitializationAllowed(rowCounts: Iterable<number>): boolean {
-  for (const count of rowCounts) {
-    if (count > 0) return false;
+export function fixtureInitializationAllowed(rowCounts: readonly number[]): boolean {
+  // Index walk: the platform target is ES5, which does not emit for-of over Iterable.
+  for (let index = 0; index < rowCounts.length; index += 1) {
+    if (rowCounts[index] > 0) return false;
   }
   return true;
 }
