@@ -33,6 +33,12 @@ export interface PlanningAssumptions {
   payoutFee: number;
   /** Excluded from contribution. Organic launch does not plan paid ads. */
   paidAds: number;
+  /**
+   * Month the cohort's first charge falls in the planning year.
+   * 0 is the first month. A prepaid term that crosses into the next
+   * calendar year stays entirely in the year of this charge date.
+   */
+  cohortStartMonth: number;
   baselineIncludedInPaid: boolean;
   baselineIncludedInTrial: boolean;
   quarterlyIsPrepaidRenewingTerm: boolean;
@@ -54,6 +60,18 @@ export interface RenewalSchedule {
   year2QuarterlyCash: number;
   year2Commission: number;
   fourQuarterComparison: number;
+  /** Quarterly renewal charges. Cash is assigned by charge date, never prorated. */
+  quarterlyCharges: QuarterlyRenewalCharge[];
+}
+
+export interface QuarterlyRenewalCharge {
+  index: number;
+  chargeMonth: number;
+  calendarYear: 1 | 2 | 3;
+  /** The three-month term includes a month in a later calendar year. The cash does not move. */
+  billingPeriodCrossesCalendarYear: boolean;
+  units: number;
+  cash: number;
 }
 
 export interface PlanningSuccess {
@@ -128,11 +146,38 @@ export function defaultPlanningAssumptions(): PlanningAssumptions {
     overhead: 0,
     payoutFee: 0,
     paidAds: 0,
+    cohortStartMonth: 0,
     baselineIncludedInPaid: true,
     baselineIncludedInTrial: false,
     quarterlyIsPrepaidRenewingTerm: true,
     acquisitionAllowanceCeiling: 24,
   };
+}
+
+/**
+ * Seven quarterly renewals cover every charge that can fall inside a
+ * two-year window when the cohort starts in month 0 through 11.
+ * The billing period is [chargeMonth, chargeMonth + 3). Cash stays on the charge date.
+ */
+function quarterlyRenewalCharges(
+  quarterlyUnits: number,
+  renewalRate: number,
+  price: number,
+  cohortStartMonth: number,
+): QuarterlyRenewalCharge[] {
+  return Array.from({ length: 7 }, (_, offset) => {
+    const index = offset + 1;
+    const chargeMonth = cohortStartMonth + 3 * index;
+    const units = quarterlyUnits * renewalRate ** index;
+    return {
+      index,
+      chargeMonth,
+      calendarYear: chargeMonth < 12 ? 1 : chargeMonth < 24 ? 2 : 3,
+      billingPeriodCrossesCalendarYear: Math.floor(chargeMonth / 12) !== Math.floor((chargeMonth + 2) / 12),
+      units,
+      cash: units * price,
+    };
+  });
 }
 
 function isRate(value: number): boolean {
@@ -192,6 +237,9 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
   if (!input.quarterlyIsPrepaidRenewingTerm) {
     reasons.push('Quarterly is a prepaid term that renews every three months, not an installment plan.');
   }
+  if (!Number.isInteger(input.cohortStartMonth) || input.cohortStartMonth < 0 || input.cohortStartMonth > 11) {
+    reasons.push('Cohort start month must be a whole number from 0 through 11.');
+  }
 
   if (reasons.length > 0) {
     return {
@@ -232,6 +280,40 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
   const payers = input.trials * input.trialToPaid;
   const annualUnits = payers * input.annualShare;
   const quarterlyUnits = payers - annualUnits;
+  const caaAnnual = input.discountPerPayer + input.standardAnnualCommission;
+  const caaQuarterly =
+    input.discountPerPayer +
+    input.standardQuarterlyStageOne +
+    input.standardQuarterlyStageTwo;
+  if (annualUnits > 0 && input.discountPerPayer > input.annualPrice) {
+    reasons.push('Discount is larger than the annual first charge.');
+  }
+  if (quarterlyUnits > 0 && input.discountPerPayer > input.quarterlyPrice) {
+    reasons.push('Discount is larger than the quarterly first charge.');
+  }
+  if (caaAnnual > input.acquisitionAllowanceCeiling) {
+    reasons.push('Annual acquisition allowance is over the ceiling. Discount plus annual commission must fit.');
+  }
+  if (caaQuarterly > input.acquisitionAllowanceCeiling) {
+    reasons.push('Quarterly acquisition allowance is over the ceiling. Discount plus both quarterly stages must fit.');
+  }
+  if (reasons.length > 0) {
+    return {
+      ok: false,
+      blocked: true,
+      reasons,
+      warnings,
+      contribution: null,
+      listCash: null,
+      netCash: null,
+      processing: null,
+      reserve: null,
+      payers: null,
+      stageOneCommission: null,
+      operatingMargin: null,
+    };
+  }
+
   const listCash = annualUnits * input.annualPrice + quarterlyUnits * input.quarterlyPrice;
   const discountDollars = payers * input.discountPerPayer;
   const netCash = listCash - discountDollars;
@@ -252,30 +334,28 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
     input.organicLabor -
     input.payoutFee;
 
-  const caaAnnual = input.discountPerPayer + input.standardAnnualCommission;
-  const caaQuarterly =
-    input.discountPerPayer +
-    input.standardQuarterlyStageOne +
-    input.standardQuarterlyStageTwo;
-  if (caaAnnual > input.acquisitionAllowanceCeiling) {
-    warnings.push('Annual acquisition allowance is over the $24 ceiling.');
-  }
-  if (caaQuarterly > input.acquisitionAllowanceCeiling) {
-    warnings.push('Quarterly acquisition allowance is over the $24 ceiling.');
-  }
-
-  const firstRenewalUnits = quarterlyUnits * input.quarterlyRenewalRate;
-  const firstRenewalCash = firstRenewalUnits * input.quarterlyPrice;
-  const secondRenewalUnits = firstRenewalUnits * input.quarterlyRenewalRate;
-  const secondRenewalCash = secondRenewalUnits * input.quarterlyPrice;
-  const thirdRenewalUnits = secondRenewalUnits * input.quarterlyRenewalRate;
-  const thirdRenewalCash = thirdRenewalUnits * input.quarterlyPrice;
-  const stageTwoCommission = firstRenewalUnits * input.standardQuarterlyStageTwo;
+  const quarterlyCharges = quarterlyRenewalCharges(
+    quarterlyUnits,
+    input.quarterlyRenewalRate,
+    input.quarterlyPrice,
+    input.cohortStartMonth,
+  );
+  const first = quarterlyCharges[0];
+  const second = quarterlyCharges[1];
+  const third = quarterlyCharges[2];
+  const year1RenewalCash = quarterlyCharges
+    .filter((charge) => charge.calendarYear === 1)
+    .reduce((sum, charge) => sum + charge.cash, 0);
+  const year2QuarterlyCash = quarterlyCharges
+    .filter((charge) => charge.calendarYear === 2)
+    .reduce((sum, charge) => sum + charge.cash, 0);
+  const stageTwoCommission = first.units * input.standardQuarterlyStageTwo;
   const laterCommission = 0;
-  const year1Cash = netCash + firstRenewalCash + secondRenewalCash + thirdRenewalCash;
+  const year1Cash = netCash + year1RenewalCash;
   const year1Commission = stageOneCommission + stageTwoCommission;
-  const year2AnnualRenewalCash = annualUnits * input.annualRenewalRate * input.annualPrice;
-  const year2QuarterlyCash = thirdRenewalUnits * input.quarterlyRenewalRate * input.quarterlyPrice;
+  const year2AnnualChargeMonth = input.cohortStartMonth + 12;
+  const year2AnnualRenewalCash =
+    year2AnnualChargeMonth < 24 ? annualUnits * input.annualRenewalRate * input.annualPrice : 0;
   const year2Commission = 0;
 
   return {
@@ -302,12 +382,12 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
     caaAnnual,
     caaQuarterly,
     renewal: {
-      firstRenewalUnits,
-      firstRenewalCash,
-      secondRenewalUnits,
-      secondRenewalCash,
-      thirdRenewalUnits,
-      thirdRenewalCash,
+      firstRenewalUnits: first.units,
+      firstRenewalCash: first.cash,
+      secondRenewalUnits: second.units,
+      secondRenewalCash: second.cash,
+      thirdRenewalUnits: third.units,
+      thirdRenewalCash: third.cash,
       stageTwoCommission,
       laterCommission,
       year1Cash,
@@ -316,6 +396,7 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
       year2QuarterlyCash,
       year2Commission,
       fourQuarterComparison: input.quarterlyPrice * 4,
+      quarterlyCharges,
     },
     display: {
       listCash: roundMoney(listCash),

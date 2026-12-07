@@ -89,6 +89,15 @@ describe('planning formulas', () => {
     expect(result.renewal.laterCommission).toBe(0);
     expect(result.renewal.fourQuarterComparison).toBeCloseTo(119.96, 2);
     expect(result.discountDollars).toBe(0);
+    const year2 = result.renewal.quarterlyCharges.filter((charge) => charge.calendarYear === 2);
+    expect(year2.map((charge) => charge.chargeMonth)).toEqual([12, 15, 18, 21]);
+    expect(result.renewal.year2QuarterlyCash).toBeCloseTo(118.404550656, 6);
+    expect(result.renewal.year2QuarterlyCash).toBeCloseTo(
+      year2.reduce((sum, charge) => sum + charge.cash, 0),
+      6,
+    );
+    expect(year2[0].cash).toBeGreaterThan(year2[3].cash);
+    expect(result.renewal.year2QuarterlyCash).not.toBeCloseTo(year2[0].cash, 2);
   });
 
   test('a percentage outside 0 to 1 blanks every money result', () => {
@@ -116,6 +125,38 @@ describe('planning formulas', () => {
     if (!result.ok) return;
     expect(result.warnings.some((warning) => warning.includes('60%'))).toBe(true);
     expect(result.contribution).not.toBeNull();
+  });
+
+  test('a charge that crosses 1 January stays in the year it was billed', () => {
+    const result = evaluatePlanning({ ...defaultPlanningAssumptions(), cohortStartMonth: 8 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const crossing = result.renewal.quarterlyCharges[0];
+    expect(crossing.chargeMonth).toBe(11);
+    expect(crossing.billingPeriodCrossesCalendarYear).toBe(true);
+    expect(crossing.calendarYear).toBe(1);
+    expect(result.renewal.year1Cash).toBeCloseTo(result.netCash + crossing.cash, 6);
+    const year2 = result.renewal.quarterlyCharges.filter((charge) => charge.calendarYear === 2);
+    expect(year2.every((charge) => charge.chargeMonth >= 12 && charge.chargeMonth < 24)).toBe(true);
+    expect(year2.some((charge) => charge.chargeMonth === crossing.chargeMonth)).toBe(false);
+    expect(result.listCash).toBeCloseTo(2099.65, 2);
+  });
+
+  test('a discount above the first charge or the allowance ceiling blocks every money result', () => {
+    const oversized = evaluatePlanning({ ...defaultPlanningAssumptions(), discountPerPayer: 70 });
+    expect(oversized.ok).toBe(false);
+    if (oversized.ok) return;
+    expect(oversized.contribution).toBeNull();
+    expect(oversized.netCash).toBeNull();
+    expect(oversized.reasons.some((reason) => reason.includes('quarterly first charge'))).toBe(true);
+    expect(oversized.reasons.some((reason) => reason.includes('acquisition allowance'))).toBe(true);
+
+    const allowance = evaluatePlanning({ ...defaultPlanningAssumptions(), discountPerPayer: 20 });
+    expect(allowance.ok).toBe(false);
+    if (allowance.ok) return;
+    expect(allowance.contribution).toBeNull();
+    expect(allowance.reasons.some((reason) => reason.includes('acquisition allowance'))).toBe(true);
+    expect(allowance.reasons.some((reason) => reason.includes('first charge'))).toBe(false);
   });
 
   test('discount is removed from cash once', () => {

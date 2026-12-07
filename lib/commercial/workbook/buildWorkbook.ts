@@ -20,7 +20,12 @@ interface Cell {
 interface Sheet {
   name: string;
   cells: Cell[];
-  validations?: string[];
+  validations?: Validation[];
+}
+
+interface Validation {
+  ref: string;
+  kind: 'rate' | 'start-month' | 'discount';
 }
 
 const GATE = 'Assumptions!B2="BLOCKED"';
@@ -31,9 +36,13 @@ function blank(formula: string): string {
 
 export function planningWorkbookSheets(): Sheet[] {
   const rateCheck = (cell: string) =>
-    `IF(OR(NOT(ISNUMBER(${cell})),${cell}<0,${cell}>1),"BLOCKED","OK")`;
+    `IFERROR(IF(OR(NOT(ISNUMBER(${cell})),${cell}<0,${cell}>1),"BLOCKED","OK"),"BLOCKED")`;
   const moneyCheck = (cell: string) =>
-    `IF(OR(NOT(ISNUMBER(${cell})),${cell}<0),"BLOCKED","OK")`;
+    `IFERROR(IF(OR(NOT(ISNUMBER(${cell})),${cell}<0),"BLOCKED","OK"),"BLOCKED")`;
+  const discountCheck =
+    'IFERROR(IF(OR(NOT(ISNUMBER(B8)),B8<0),"BLOCKED",IF(AND(B3*B4*B5>0,B8>B6),"BLOCKED",IF(AND(B3*B4*(1-B5)>0,B8>B7),"BLOCKED","OK"))),"BLOCKED")';
+  const allowanceCheck = (expression: string) =>
+    `IFERROR(IF(OR(NOT(ISNUMBER(B26)),${expression}>B26),"BLOCKED","OK"),"BLOCKED")`;
 
   const assumptions: Sheet = {
     name: 'Assumptions',
@@ -42,7 +51,7 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'A2', text: 'Calculation gate' },
       {
         ref: 'B2',
-        formula: 'IF(COUNTIF(C3:C27,"BLOCKED")>0,"BLOCKED","OK")',
+        formula: 'IFERROR(IF(COUNTIF(C3:C30,"OK")=28,"OK","BLOCKED"),"BLOCKED")',
       },
       { ref: 'A3', text: 'Trials' },
       { ref: 'B3', number: 100 },
@@ -59,9 +68,9 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'A7', text: 'Quarterly prepaid price' },
       { ref: 'B7', number: 29.99 },
       { ref: 'C7', formula: moneyCheck('B7') },
-      { ref: 'A8', text: 'Discount per payer (dollars, once)' },
+      { ref: 'A8', text: 'Discount per payer (dollars, once, not above the first charge)' },
       { ref: 'B8', number: 0 },
-      { ref: 'C8', formula: moneyCheck('B8') },
+      { ref: 'C8', formula: discountCheck },
       { ref: 'A9', text: 'Processing rate (assumption)' },
       { ref: 'B9', number: 0.036 },
       { ref: 'C9', formula: rateCheck('B9') },
@@ -106,25 +115,46 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'C22', formula: moneyCheck('B22') },
       { ref: 'A23', text: '21-Day Baseline included in paid subscription' },
       { ref: 'B23', bool: true },
-      { ref: 'C23', formula: 'IF(B23=TRUE,"OK","BLOCKED")' },
+      { ref: 'C23', formula: 'IFERROR(IF(B23=TRUE,"OK","BLOCKED"),"BLOCKED")' },
       { ref: 'A24', text: '21-Day Baseline included in free trial' },
       { ref: 'B24', bool: false },
-      { ref: 'C24', formula: 'IF(B24=FALSE,"OK","BLOCKED")' },
+      { ref: 'C24', formula: 'IFERROR(IF(B24=FALSE,"OK","BLOCKED"),"BLOCKED")' },
       { ref: 'A25', text: 'Quarterly is a prepaid renewing term' },
       { ref: 'B25', bool: true },
-      { ref: 'C25', formula: 'IF(B25=TRUE,"OK","BLOCKED")' },
+      { ref: 'C25', formula: 'IFERROR(IF(B25=TRUE,"OK","BLOCKED"),"BLOCKED")' },
       { ref: 'A26', text: 'Acquisition allowance ceiling' },
       { ref: 'B26', number: 24 },
       { ref: 'C26', formula: moneyCheck('B26') },
       { ref: 'A27', text: 'Paid ads (excluded from contribution)' },
       { ref: 'B27', number: 0 },
       { ref: 'C27', formula: moneyCheck('B27') },
+      { ref: 'A28', text: 'Cohort start month (0 through 11, 0 is the first month of the planning year)' },
+      { ref: 'B28', number: 0 },
       {
-        ref: 'A29',
-        text: 'Rates must be 0 to 1. Typing 35 instead of 35% stores 35 and blocks the workbook. Delivery, fees, and reserve are historical assumptions, not verified rates. Do not copy these cells into Stripe.',
+        ref: 'C28',
+        formula: 'IFERROR(IF(OR(NOT(ISNUMBER(B28)),B28<>INT(B28),B28<0,B28>11),"BLOCKED","OK"),"BLOCKED")',
+      },
+      { ref: 'A29', text: 'Annual acquisition allowance (discount plus annual commission)' },
+      { ref: 'B29', formula: 'B8+B15' },
+      { ref: 'C29', formula: allowanceCheck('B8+B15') },
+      { ref: 'A30', text: 'Quarterly acquisition allowance (discount plus both stages)' },
+      { ref: 'B30', formula: 'B8+B16+B17' },
+      { ref: 'C30', formula: allowanceCheck('B8+B16+B17') },
+      {
+        ref: 'A32',
+        text: 'Rates must be 0 to 1. Typing 35 instead of 35% stores 35 and blocks the workbook. A discount above a cohort\'s first charge, or an allowance above the ceiling, blocks the workbook. Delivery, fees, and reserve are historical assumptions, not verified rates. Do not copy these cells into Stripe.',
       },
     ],
-    validations: ['B4', 'B5', 'B9', 'B11', 'B18', 'B19'],
+    validations: [
+      { ref: 'B4', kind: 'rate' },
+      { ref: 'B5', kind: 'rate' },
+      { ref: 'B8', kind: 'discount' },
+      { ref: 'B9', kind: 'rate' },
+      { ref: 'B11', kind: 'rate' },
+      { ref: 'B18', kind: 'rate' },
+      { ref: 'B19', kind: 'rate' },
+      { ref: 'B28', kind: 'start-month' },
+    ],
   };
 
   const offer: Sheet = {
@@ -196,6 +226,17 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'B10', formula: blank('B8*Assumptions!B18') },
       { ref: 'A11', text: 'Third renewal cash' },
       { ref: 'B11', formula: blank('B10*Assumptions!B7') },
+      {
+        ref: 'A13',
+        text: 'Each row is one quarterly renewal cohort. The charge month is the cohort start plus three months times the renewal index. Cash is counted entirely in the planning year of the charge date. A prepaid term that runs across 1 January is not split.',
+      },
+      { ref: 'A14', text: 'Renewal index' },
+      { ref: 'C14', text: 'Charge month' },
+      { ref: 'D14', text: 'Planning year of the charge' },
+      { ref: 'E14', text: 'Units' },
+      { ref: 'F14', text: 'Cash' },
+      { ref: 'G14', text: 'Billing period across a calendar boundary' },
+      ...quarterlyChargeRows(),
     ],
   };
 
@@ -246,7 +287,7 @@ export function planningWorkbookSheets(): Sheet[] {
       { ref: 'A5', text: 'Q4 later quarterly renewal' },
       { ref: 'B5', formula: blank("'Subscription renewals'!B11") },
       { ref: 'C5', formula: blank('0') },
-      { ref: 'A6', text: 'Year 1 total' },
+      { ref: 'A6', text: 'First four billing events (not the calendar-year total)' },
       { ref: 'B6', formula: blank('B2+B3+B4+B5') },
       { ref: 'C6', formula: blank('C2+C3+C4+C5') },
     ],
@@ -255,14 +296,22 @@ export function planningWorkbookSheets(): Sheet[] {
   const annual: Sheet = {
     name: 'Annual plan',
     cells: [
-      { ref: 'A1', text: 'Year 1 cash' },
-      { ref: 'B1', formula: blank("'Quarterly plan'!B6") },
+      { ref: 'A1', text: 'Year 1 cash (acquisition plus quarterly renewals charged in year 1)' },
+      {
+        ref: 'B1',
+        formula: blank(
+          "'Offer economics'!B8+SUMIF('Subscription renewals'!D15:D21,1,'Subscription renewals'!F15:F21)",
+        ),
+      },
       { ref: 'A2', text: 'Year 1 commission allowance' },
       { ref: 'B2', formula: blank("'Quarterly plan'!C6") },
       { ref: 'A3', text: 'Year 2 annual renewal cash (no further annual commission)' },
       { ref: 'B3', formula: blank("'Offer economics'!B4*Assumptions!B19*Assumptions!B6") },
-      { ref: 'A4', text: 'Year 2 continuing quarterly cash' },
-      { ref: 'B4', formula: blank("'Subscription renewals'!B10*Assumptions!B18*Assumptions!B7") },
+      { ref: 'A4', text: 'Year 2 quarterly renewal cash (every charge dated in year 2)' },
+      {
+        ref: 'B4',
+        formula: blank("SUMIF('Subscription renewals'!D15:D21,2,'Subscription renewals'!F15:F21)"),
+      },
       { ref: 'A5', text: 'Year 2 commission' },
       { ref: 'B5', formula: blank('0') },
       {
@@ -346,6 +395,25 @@ export function planningWorkbookSheets(): Sheet[] {
   return [home, assumptions, offer, affiliate, renewals, costs, quarterly, annual, actuals, performance];
 }
 
+function quarterlyChargeRows(): Cell[] {
+  const rows: Cell[] = [];
+  for (let index = 1; index <= 7; index += 1) {
+    const row = 14 + index;
+    rows.push(
+      { ref: `A${row}`, number: index },
+      { ref: `C${row}`, formula: blank(`Assumptions!$B$28+3*A${row}`) },
+      { ref: `D${row}`, formula: blank(`IF(C${row}<12,1,IF(C${row}<24,2,3))`) },
+      { ref: `E${row}`, formula: blank(`'Offer economics'!$B$5*POWER(Assumptions!$B$18,A${row})`) },
+      { ref: `F${row}`, formula: blank(`E${row}*Assumptions!$B$7`) },
+      {
+        ref: `G${row}`,
+        formula: blank(`IF(INT(C${row}/12)<>INT((C${row}+2)/12),"CROSSES","SAME YEAR")`),
+      },
+    );
+  }
+  return rows;
+}
+
 function xmlEscape(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -359,6 +427,19 @@ function columnIndex(cell: string): number {
   let index = 0;
   for (const letter of letters) index = index * 26 + (letter.charCodeAt(0) - 64);
   return index;
+}
+
+function renderValidation(validation: Validation): string {
+  if (validation.kind === 'start-month') {
+    return `<dataValidation type="whole" operator="between" allowBlank="false" showErrorMessage="1" errorTitle="Invalid start month" error="Enter a whole month from 0 through 11. 0 is the first month of the planning year." sqref="${validation.ref}"><formula1>0</formula1><formula2>11</formula2></dataValidation>`;
+  }
+  if (validation.kind === 'discount') {
+    const formula = xmlEscape(
+      'AND(ISNUMBER(B8),B8>=0,OR(B3*B4*B5<=0,B8<=B6),OR(B3*B4*(1-B5)<=0,B8<=B7),B8+B15<=B26,B8+B16+B17<=B26)',
+    );
+    return `<dataValidation type="custom" allowBlank="false" showErrorMessage="1" errorTitle="Invalid discount" error="The discount must be zero or more, must not exceed a cohort's first charge, and must fit the acquisition allowance ceiling." sqref="${validation.ref}"><formula1>${formula}</formula1></dataValidation>`;
+  }
+  return `<dataValidation type="decimal" operator="between" allowBlank="false" showErrorMessage="1" errorTitle="Invalid percentage" error="Enter a value from 0 to 1. Values outside that range block every calculated sheet." sqref="${validation.ref}"><formula1>0</formula1><formula2>1</formula2></dataValidation>`;
 }
 
 function sheetXml(sheet: Sheet): string {
@@ -378,12 +459,7 @@ function sheetXml(sheet: Sheet): string {
     })
     .join('');
   const validationXml = sheet.validations
-    ? `<dataValidations count="${sheet.validations.length}">${sheet.validations
-        .map(
-          (ref) =>
-            `<dataValidation type="decimal" operator="between" allowBlank="false" showErrorMessage="1" errorTitle="Invalid percentage" error="Enter a value from 0 to 1. Values outside that range block every calculated sheet." sqref="${ref}"><formula1>0</formula1><formula2>1</formula2></dataValidation>`,
-        )
-        .join('')}</dataValidations>`
+    ? `<dataValidations count="${sheet.validations.length}">${sheet.validations.map(renderValidation).join('')}</dataValidations>`
     : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
