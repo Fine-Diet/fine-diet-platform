@@ -75,7 +75,7 @@ export const postgresStore = {
   async update<T extends { ok: boolean }>(change: (draft: CommercialState) => T): Promise<T> {
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       await assertSchema(client);
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
       await lockCommercialTables(client);
@@ -105,7 +105,7 @@ export const postgresStore = {
     assertSafeCommercialState(copy);
     const client = await getPool().connect();
     try {
-      await client.query('BEGIN');
+      await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
       await assertSchema(client);
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
       await lockCommercialTables(client);
@@ -127,16 +127,25 @@ async function lockCommercialTables(client: PoolClient): Promise<void> {
   );
 }
 
-async function commercialRowCount(client: PoolClient): Promise<number> {
-  const counts = await client.query<{ n: number }>(
-    `SELECT (${COMMERCIAL_TABLES.map((table) => `(SELECT COUNT(*) FROM public.${table})`).join(' + ')})::int AS n`,
-  );
-  return counts.rows[0]?.n ?? 0;
+const FIXTURE_PROBE_TABLES = [
+  'commercial_offers',
+  'commercial_audit',
+  ...COMMERCIAL_TABLES.filter((table) => table !== 'commercial_offers' && table !== 'commercial_audit'),
+];
+
+async function commercialTablesAreEmpty(client: PoolClient): Promise<boolean> {
+  for (const table of FIXTURE_PROBE_TABLES) {
+    const found = await client.query<{ present: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM public.${table}) AS present`,
+    );
+    if (found.rows[0]?.present) return false;
+  }
+  return true;
 }
 
 /** Fixture initialization is a write into an empty database. A later edit uses `update`. */
 async function assertFixtureTargetIsEmpty(client: PoolClient): Promise<void> {
-  if (!fixtureInitializationAllowed([await commercialRowCount(client)])) {
+  if (!fixtureInitializationAllowed([await commercialTablesAreEmpty(client) ? 0 : 1])) {
     throw new Error(
       'Fixture initialization will not overwrite stored facts or audit history. Nothing was overwritten.',
     );
@@ -144,7 +153,7 @@ async function assertFixtureTargetIsEmpty(client: PoolClient): Promise<void> {
 }
 
 async function readDraft(client: PoolClient): Promise<CommercialState> {
-  if (fixtureInitializationAllowed([await commercialRowCount(client)])) {
+  if (await commercialTablesAreEmpty(client)) {
     const fixture = createFixtureState();
     fixture.persistence = 'local_postgres';
     assertSafeCommercialState(fixture);

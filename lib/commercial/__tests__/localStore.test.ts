@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { describe, expect, test, afterAll } from '@jest/globals';
+import type { Client } from 'pg';
 
 import { createFixtureState } from '@/lib/commercial/fixtures';
 import { applyCommercialAction, getCommercialState } from '@/lib/commercial/workspace';
@@ -11,15 +12,15 @@ import { closeCommercialPostgresPool, postgresStore } from '@/lib/commercial/sto
 import { startLocalCluster, type LocalCluster } from '@/test/localdb/localPostgres';
 import { assertGuardedLocalTarget } from '@/test/localdb/localTargetGuard';
 
-async function requireRunOwnedDisposable(cluster: LocalCluster): Promise<void> {
+async function requireRunOwnedDisposable(cluster: LocalCluster, client?: Client): Promise<void> {
   assertDestructiveTestHost(cluster.socketDirectory);
   assertDestructiveTestHost(cluster.descriptor.host);
   expect(cluster.descriptor.host.startsWith('/')).toBe(true);
-  const client = await cluster.connect();
+  const session = client ?? (await cluster.connect());
   try {
-    await assertGuardedLocalTarget(client, cluster.descriptor);
+    await assertGuardedLocalTarget(session, cluster.descriptor);
   } finally {
-    await client.end();
+    if (!client) await session.end();
   }
 }
 
@@ -50,6 +51,7 @@ describe('disposable local postgres store', () => {
     await requireRunOwnedDisposable(cluster);
     const client = await cluster.connect();
     try {
+      await requireRunOwnedDisposable(cluster, client);
       const root = path.join(process.cwd(), 'scripts/sql/commercial');
       await client.query(fs.readFileSync(path.join(root, '001_draft_commercial_management.sql'), 'utf8'));
       const tooEarly = await client.query('SELECT to_regclass($1) AS name', ['public.commercial_renewal_facts']);
@@ -69,6 +71,7 @@ describe('disposable local postgres store', () => {
 
     const probe = await cluster.connect();
     try {
+      await requireRunOwnedDisposable(cluster, probe);
       await probe.query(
         `INSERT INTO public.commercial_audit (id, at, actor, action, detail)
          VALUES ('audit-stored-probe', '2026-01-15T00:00:00Z', 'stored-writer', 'record_fact', 'kept')`,
@@ -135,9 +138,9 @@ describe('disposable local postgres store', () => {
     );
     expect(afterWrite.subscriptions.map((row) => row.id)).toEqual(['snapshot-1']);
 
-    await requireRunOwnedDisposable(cluster);
     const clearer = await cluster.connect();
     try {
+      await requireRunOwnedDisposable(cluster, clearer);
       await clearer.query(`TRUNCATE ${COMMERCIAL_TABLES.map((table) => `public.${table}`).join(', ')}`);
     } finally {
       await clearer.end();
@@ -218,10 +221,11 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
 
     const reader = await cluster.connect();
     try {
+      await requireRunOwnedDisposable(cluster, reader);
       await expect(
         reader.query(`UPDATE public.commercial_price_versions SET stripe_price_id = 'price_live' WHERE id = 'price-nos-annual-v1'`),
       ).rejects.toThrow(/commercial_prices_not_activated/);
-      await requireRunOwnedDisposable(cluster);
+      await requireRunOwnedDisposable(cluster, reader);
       const rollback = fs.readFileSync(path.join(process.cwd(), 'scripts/sql/commercial/099_rollback_draft.sql'), 'utf8');
       await reader.query(rollback);
       const left = await reader.query(

@@ -427,7 +427,18 @@ export function partnerDeskHttpStatus(desk: PartnerDeskSlice): 200 | 403 | 409 |
   return 200;
 }
 
+function viewerMayReadPartnerDesk(viewer: PartnerViewer): boolean {
+  if (viewer.role === 'admin' && viewer.previewPartnerId) return true;
+  return viewer.role === 'user' && Boolean(viewer.authUserId);
+}
+
 export async function partnerDesk(viewer: PartnerViewer): Promise<PartnerDeskSlice> {
+  if (!viewerMayReadPartnerDesk(viewer)) {
+    return closedDesk(
+      'unauthorized',
+      'This sign-in cannot read a partner desk. No partner records were returned.',
+    );
+  }
   const loaded = await loadCommercialState();
   if (!loaded.ok) {
     return closedDesk(

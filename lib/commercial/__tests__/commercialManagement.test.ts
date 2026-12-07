@@ -593,6 +593,11 @@ describe('synthetic store sharing and reset', () => {
     expect(JSON.stringify(failed)).not.toContain('Harbor');
     expect(JSON.stringify(failed)).not.toContain('agr-nw-v1');
     expect(partnerDeskHttpStatus(failed)).toBe(503);
+    const editorWhileDown = await partnerDesk({ role: 'editor', authUserId: 'auth_synthetic_harbor' });
+    expect(editorWhileDown.closed).toBe('unauthorized');
+    expect(editorWhileDown.partner).toBeNull();
+    expect(JSON.stringify(editorWhileDown)).not.toContain('Harbor');
+    expect(partnerDeskHttpStatus(editorWhileDown)).toBe(403);
   });
 
   test('a stored audit id is not reused for the next edit', async () => {
