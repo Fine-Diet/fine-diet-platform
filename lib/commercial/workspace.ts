@@ -162,8 +162,6 @@ const CATEGORIES: CommercialCategory[] = [
   'Affiliate, Commerce & Partnerships',
 ];
 
-const BLOCKED_PRICE_CATEGORIES = new Set<CommercialCategory>(['Integrative Care']);
-
 export async function applyCommercialAction(
   action: CommercialAction,
   nowIso = new Date().toISOString(),
@@ -263,13 +261,6 @@ function reduceCommercialAction(
   if (action.type === 'add_price_version') {
     const offer = findOffer(action.offerId);
     if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found.' };
-    if (BLOCKED_PRICE_CATEGORIES.has(offer.category)) {
-      return {
-        ok: false,
-        code: 'CARE_COMPENSATION_OUT_OF_SCOPE',
-        message: 'Care and clinical compensation stay out of this milestone.',
-      };
-    }
     if (!Number.isInteger(action.amountCents) || action.amountCents < 0) {
       return { ok: false, code: 'AMOUNT_INVALID', message: 'Amount must be zero or more cents.' };
     }

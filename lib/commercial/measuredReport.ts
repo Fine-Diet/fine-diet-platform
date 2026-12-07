@@ -141,6 +141,18 @@ function peopleMetric(input: MeasuredInputs): MeasuredMetric {
 }
 
 function waitlistMetric(input: MeasuredInputs): MeasuredMetric {
+  if (input.queried && input.waitlist == null) {
+    return {
+      label: 'Waitlist rows',
+      value: null,
+      state: 'unavailable',
+      source: 'public.waitlist',
+      writer: WAITLIST_READER,
+      columns: 'source, created_at',
+      limitation:
+        'public.waitlist is not installed. This checkout has no canonical waitlist migration. The admin reader cannot be queried. This is not a measured zero.',
+    };
+  }
   return sumMetric(
     'Waitlist rows',
     input.waitlist,

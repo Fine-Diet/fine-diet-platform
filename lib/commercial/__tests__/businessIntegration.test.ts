@@ -182,6 +182,7 @@ describe('business integration', () => {
     expect(sql).toContain('006 refuses a staging database other than postgres');
     expect(sql).toContain('practitioner_replacement');
     expect(sql).toContain('006 skipped CMS grants because public.offers is not installed on this database');
+    expect(sql).toContain('006 skipped waitlist grants because public.waitlist is not installed and this checkout has no canonical waitlist migration');
     expect(sql).toContain('GRANT SELECT (offer_key, name, is_active, billing_model, trial_period_days)');
     expect(sql).not.toContain('GRANT INSERT, UPDATE, DELETE ON TABLE public.offers');
     expect(sql).toContain('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.commercial_audit FROM commercial_runtime');

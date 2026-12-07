@@ -115,9 +115,12 @@ export async function readMeasuredInputs(): Promise<MeasuredInputs> {
   const peopleEvents = await grouped(
     `SELECT event_type AS key, count(event_type)::int AS n FROM public.people_events GROUP BY event_type`,
   );
-  const waitlist = await grouped(
-    `SELECT source AS key, count(source)::int AS n FROM public.waitlist GROUP BY source`,
+  const waitlistPresent = await queryOperational<{ present: boolean }>(
+    `SELECT to_regclass('public.waitlist') IS NOT NULL AS present`,
   );
+  const waitlist = waitlistPresent[0]?.present
+    ? await grouped(`SELECT source AS key, count(source)::int AS n FROM public.waitlist GROUP BY source`)
+    : null;
   const entitlements = await grouped(
     `SELECT entitlement_key AS key, count(entitlement_key)::int AS n
      FROM public.person_entitlements

@@ -353,7 +353,7 @@ describe('workspace actions', () => {
     expect((await listOffers('2026-12-06T18:00:00.000Z'))[0].live).toBe('not_live');
   });
 
-  test('care compensation cannot be priced and sign-off is auditable', async () => {
+  test('integrative care can hold a planning price and sign-off is auditable', async () => {
     await act({
       type: 'create_offer',
       name: 'Care consult',
@@ -362,17 +362,27 @@ describe('workspace actions', () => {
     const care = (await getCommercialState()).offers.find((offer) => offer.name === 'Care consult');
     expect(care).toBeTruthy();
     expect(
-      (
-        await act({
-          type: 'add_price_version',
-          offerId: care!.id,
-          name: 'Care',
-          interval: 'quarterly',
-          amountCents: 7900,
-          trialDays: 0,
-        })
-      ).ok,
-    ).toBe(false);
+      await act({
+        type: 'add_price_version',
+        offerId: care!.id,
+        name: 'Care',
+        interval: 'quarterly',
+        amountCents: 7900,
+        trialDays: 0,
+      }),
+    ).toMatchObject({ ok: true, code: 'applied' });
+    const stored = (await getCommercialState()).offers.find((offer) => offer.id === care!.id);
+    expect(stored?.liveActivationAuthorized).toBe(false);
+    expect(stored?.prices[0]).toMatchObject({
+      interval: 'quarterly',
+      billingShape: 'recurring',
+      amountCents: 7900,
+      stripePriceId: null,
+    });
+    expect(await act({ type: 'activate_live_price', offerId: care!.id })).toMatchObject({
+      ok: false,
+      code: 'PRICE_ACTIVATION_BLOCKED',
+    });
     const version = (await getCommercialState()).agreements[0];
     const hash = agreementSha256(version.body);
     const signed = await act({

@@ -212,6 +212,17 @@ BEGIN
   REVOKE ALL ON FUNCTION public.commercial_offer_price_presence(text) FROM PUBLIC;
   GRANT EXECUTE ON FUNCTION public.commercial_offer_price_presence(text) TO commercial_runtime;
 
+  IF to_regclass('public.price_options') IS NULL
+    OR to_regclass('public.offer_entitlements') IS NULL
+    OR to_regclass('public.start_pages') IS NULL
+    OR to_regclass('public.checkout_events') IS NULL
+    OR to_regclass('public.assessment_sessions') IS NULL
+    OR to_regclass('public.stripe_offer_instances') IS NULL
+    OR to_regclass('public.people_events') IS NULL
+    OR to_regclass('public.person_entitlements') IS NULL THEN
+    RAISE EXCEPTION '006 staging grants require the canonical CMS tables';
+  END IF;
+
   REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE
     public.offers,
     public.price_options,
@@ -221,7 +232,6 @@ BEGIN
     public.assessment_sessions,
     public.stripe_offer_instances,
     public.people_events,
-    public.waitlist,
     public.person_entitlements
   FROM commercial_runtime;
 
@@ -241,10 +251,15 @@ BEGIN
     ON public.stripe_offer_instances TO commercial_runtime;
   GRANT SELECT (event_type, created_at)
     ON public.people_events TO commercial_runtime;
-  GRANT SELECT (source, created_at)
-    ON public.waitlist TO commercial_runtime;
   GRANT SELECT (entitlement_key, is_active, starts_at, ends_at)
     ON public.person_entitlements TO commercial_runtime;
+
+  IF to_regclass('public.waitlist') IS NULL THEN
+    RAISE NOTICE '006 skipped waitlist grants because public.waitlist is not installed and this checkout has no canonical waitlist migration';
+  ELSE
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.waitlist FROM commercial_runtime;
+    GRANT SELECT (source, created_at) ON public.waitlist TO commercial_runtime;
+  END IF;
 END
 $catalog$;
 
