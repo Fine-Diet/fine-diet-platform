@@ -567,19 +567,60 @@ describe('synthetic store sharing and reset', () => {
     expect(unnamed.partner).toBeNull();
     expect(partnerDeskHttpStatus(unnamed)).toBe(403);
 
+    const preview = await partnerDesk({
+      role: 'admin',
+      authUserId: 'admin',
+      previewPartnerId: 'partner-northwind',
+    });
+    expect(preview.closed).toBeNull();
+    expect(preview.agreements.some((agreement) => agreement.id === 'agr-nw-v1')).toBe(true);
+
     process.env.COMMERCIAL_STORE = 'local_postgres';
     process.env.COMMERCIAL_PGHOST = '/tmp/commercial-partner-unreadable-socket';
     process.env.COMMERCIAL_PGUSER = 'nobody';
     process.env.COMMERCIAL_PGDATABASE = 'none';
     await closeCommercialPostgresPool();
-    const failed = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_northwind' });
+    const failed = await partnerDesk({
+      role: 'admin',
+      authUserId: 'admin',
+      previewPartnerId: 'partner-northwind',
+    });
     expect(failed.closed).toBe('unsuccessful');
     expect(failed.partner).toBeNull();
     expect(failed.agreements).toEqual([]);
     expect(JSON.stringify(failed)).not.toContain('partner-harbor');
     expect(JSON.stringify(failed)).not.toContain('Northwind');
     expect(JSON.stringify(failed)).not.toContain('Harbor');
+    expect(JSON.stringify(failed)).not.toContain('agr-nw-v1');
     expect(partnerDeskHttpStatus(failed)).toBe(503);
+  });
+
+  test('a stored audit id is not reused for the next edit', async () => {
+    await resetCommercialWorkspace();
+    const host = globalThis as typeof globalThis & { [SYNTHETIC_STORE_SLOT]?: { state: CommercialState } };
+    const slot = host[SYNTHETIC_STORE_SLOT];
+    const copy = structuredClone(slot!.state);
+    copy.offers = [];
+    copy.audit = [
+      {
+        id: 'audit-2',
+        at: '2026-01-15T00:00:00.000Z',
+        actor: 'stored-writer',
+        action: 'record_fact',
+        detail: 'kept',
+      },
+    ];
+    slot!.state = copy;
+    const saved = await applyCommercialAction(
+      { type: 'create_offer', name: 'After history', category: 'Nutrition OS', actor: 'admin' },
+      '2026-12-06T21:00:00.000Z',
+    );
+    expect(saved.ok).toBe(true);
+    const state = await getCommercialState();
+    const ids = state.audit.map((event) => event.id);
+    expect(ids).toContain('audit-2');
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(state.offers.map((offer) => offer.name)).toEqual(['After history']);
   });
 
   test('fixture initialization is refused once any stored row exists', () => {

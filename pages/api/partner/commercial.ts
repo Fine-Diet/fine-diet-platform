@@ -1,7 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
 import { getCurrentUserWithRoleFromApi } from '@/lib/authServer';
-import { commercialPersistence, partnerDesk, partnerDeskHttpStatus } from '@/lib/commercial/workspace';
+import { commercialStore } from '@/lib/commercial/store';
+import { partnerDesk, partnerDeskHttpStatus } from '@/lib/commercial/workspace';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -26,9 +27,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       desk,
     });
   }
-  const persistence = await commercialPersistence();
   return res.status(200).json({
-    persistence: persistence.kind,
+    persistence: commercialStore().kind,
     localFile: false,
     productionWrite: false,
     hostedDatabaseWrite: false,

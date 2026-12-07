@@ -499,13 +499,14 @@ function findOffer(id: string): CommercialOffer | undefined {
 }
 
 function audit(at: string, actor: string, action: string, detail: string): void {
-  state.audit.push({
-    id: `audit-${state.audit.length + 1}`,
-    at,
-    actor,
-    action,
-    detail,
-  });
+  const used = new Set(state.audit.map((event) => event.id));
+  let n = state.audit.length + 1;
+  let id = `audit-${n}`;
+  while (used.has(id)) {
+    n += 1;
+    id = `audit-${n}`;
+  }
+  state.audit.push({ id, at, actor, action, detail });
 }
 
 function slug(value: string): string {

@@ -78,6 +78,7 @@ export const postgresStore = {
       await client.query('BEGIN');
       await assertSchema(client);
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
+      await lockCommercialTables(client);
       const draft = await readDraft(client);
       const result = change(draft);
       if (result.ok) {
@@ -107,6 +108,7 @@ export const postgresStore = {
       await client.query('BEGIN');
       await assertSchema(client);
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
+      await lockCommercialTables(client);
       await assertFixtureTargetIsEmpty(client);
       await replaceState(client, copy);
       await client.query('COMMIT');
@@ -118,6 +120,12 @@ export const postgresStore = {
     }
   },
 };
+
+async function lockCommercialTables(client: PoolClient): Promise<void> {
+  await client.query(
+    `LOCK TABLE ${COMMERCIAL_TABLES.map((table) => `public.${table}`).join(', ')} IN SHARE ROW EXCLUSIVE MODE`,
+  );
+}
 
 async function commercialRowCount(client: PoolClient): Promise<number> {
   const counts = await client.query<{ n: number }>(
