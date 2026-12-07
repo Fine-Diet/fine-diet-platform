@@ -188,9 +188,14 @@ export const postgresStore = {
 };
 
 async function lockCommercialTables(client: PoolClient): Promise<void> {
+  const mutable = COMMERCIAL_TABLES.filter((table) => table !== 'commercial_audit');
   await client.query(
-    `LOCK TABLE ${COMMERCIAL_TABLES.map((table) => `public.${table}`).join(', ')} IN SHARE ROW EXCLUSIVE MODE`,
+    `LOCK TABLE ${mutable.map((table) => `public.${table}`).join(', ')} IN SHARE ROW EXCLUSIVE MODE`,
   );
+  // Append-only audit grants INSERT, not UPDATE, DELETE, or TRUNCATE.
+  // SHARE ROW EXCLUSIVE asks for one of those. ROW EXCLUSIVE is the insert lock
+  // and still conflicts with truncate and schema changes.
+  await client.query('LOCK TABLE public.commercial_audit IN ROW EXCLUSIVE MODE');
 }
 
 async function commercialTablesAreEmpty(client: PoolClient): Promise<boolean> {
