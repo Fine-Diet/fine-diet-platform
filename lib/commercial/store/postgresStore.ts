@@ -134,13 +134,9 @@ const FIXTURE_PROBE_TABLES = [
 ];
 
 async function commercialTablesAreEmpty(client: PoolClient): Promise<boolean> {
-  for (const table of FIXTURE_PROBE_TABLES) {
-    const found = await client.query<{ present: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM public.${table}) AS present`,
-    );
-    if (found.rows[0]?.present) return false;
-  }
-  return true;
+  const present = FIXTURE_PROBE_TABLES.map((table) => `EXISTS (SELECT 1 FROM public.${table})`).join(' OR ');
+  const found = await client.query<{ present: boolean }>(`SELECT (${present}) AS present`);
+  return !found.rows[0]?.present;
 }
 
 /** Fixture initialization is a write into an empty database. A later edit uses `update`. */
