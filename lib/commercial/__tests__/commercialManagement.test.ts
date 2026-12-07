@@ -15,12 +15,16 @@ import {
   insertAssessmentEventsAcceptingEitherShape,
 } from '@/lib/commercial/assessmentEvents';
 import { parseCommercialAction, type CommercialAction, type CommercialActor } from '@/lib/commercial/actionSchema';
-import { assertOperationalFineDietTarget } from '@/lib/commercial/store/operationalTarget';
+import {
+  assertOperationalFineDietTarget,
+  FINE_DIET_SUPAVISOR_HOST,
+} from '@/lib/commercial/store/operationalTarget';
+import { planScopedCommercialWrite } from '@/lib/commercial/store/scopedWrite';
 import { closeCommercialPostgresPool, postgresStore } from '@/lib/commercial/store/postgresStore';
 import { assertDestructiveTestHost, COMMERCIAL_TABLES, fixtureInitializationAllowed } from '@/lib/commercial/store/safety';
 import { SYNTHETIC_STORE_SLOT } from '@/lib/commercial/store/syntheticStore';
 import type { CommercialState } from '@/lib/commercial/types';
-import { createFixtureState } from '@/lib/commercial/fixtures';
+import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
 import {
   agreementSha256,
   applyCommercialAction,
@@ -806,20 +810,88 @@ describe('operational persistence', () => {
     expect(postgresStore.kind).toBe('fine_diet');
     const target = assertOperationalFineDietTarget({
       NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
-      SUPABASE_DB_URL: 'postgres://app_role:local-not-a-secret@db.example.supabase.co:5432/postgres',
+      SUPABASE_DB_URL: 'postgres://commercial_runtime:local-not-a-secret@db.example.supabase.co:5432/postgres',
     });
     expect(target).toMatchObject({
       projectRef: 'example',
       database: 'postgres',
-      role: 'app_role',
+      role: 'commercial_runtime',
       sqlHost: 'db.example.supabase.co',
+      transport: 'direct',
+    });
+    const pooler = assertOperationalFineDietTarget({
+      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_DB_URL: `postgres://commercial_runtime.example:local-not-a-secret@${FINE_DIET_SUPAVISOR_HOST}:6543/postgres`,
+    });
+    expect(pooler).toMatchObject({
+      projectRef: 'example',
+      role: 'commercial_runtime.example',
+      sqlHost: FINE_DIET_SUPAVISOR_HOST,
+      port: 6543,
+      transport: 'supavisor',
     });
     expect(() =>
       assertOperationalFineDietTarget({
         NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
-        SUPABASE_DB_URL: 'postgres://app_role:local-not-a-secret@db.other.supabase.co:5432/postgres',
+        SUPABASE_DB_URL: 'postgres://commercial_runtime:local-not-a-secret@db.other.supabase.co:5432/postgres',
       }),
     ).toThrow(/outside the existing Fine Diet project/);
+  });
+
+  test('the pooler guard rejects a mismatched project, an unauthorized role, and an untrusted endpoint', () => {
+    const api = { NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co' };
+    const reject = (url: string, pattern: RegExp) => {
+      expect(() => assertOperationalFineDietTarget({ ...api, SUPABASE_DB_URL: url })).toThrow(pattern);
+    };
+    reject(
+      'postgres://commercial_runtime.other:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com:6543/postgres',
+      /outside the existing Fine Diet project/,
+    );
+    reject(
+      'postgres://commercial_runtime:local-not-a-secret@notdb.example.supabase.co:5432/postgres',
+      /untrusted SQL endpoint/,
+    );
+    reject(
+      'postgres://app_role:local-not-a-secret@db.example.supabase.co:5432/postgres',
+      /unauthorized database role/,
+    );
+    reject(
+      'postgres://postgres:local-not-a-secret@db.example.supabase.co:5432/postgres',
+      /unauthorized database role/,
+    );
+    reject(
+      'postgres://commercial_runtime:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com:6543/postgres',
+      /unauthorized database role/,
+    );
+    reject(
+      'postgres://postgres.example:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com:6543/postgres',
+      /unauthorized database role/,
+    );
+    reject(
+      'postgres://commercial_runtime.example:local-not-a-secret@db.example.supabase.co:5432/postgres',
+      /unauthorized database role/,
+    );
+    reject('postgres://commercial_runtime:local-not-a-secret@evil.example:5432/postgres', /untrusted SQL endpoint/);
+    reject(
+      'postgres://commercial_runtime.example:local-not-a-secret@aws-0-us-east-2.pooler.supabase.com:6543/postgres',
+      /untrusted SQL endpoint/,
+    );
+    reject(
+      'postgres://commercial_runtime.example:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com.evil.example:6543/postgres',
+      /untrusted SQL endpoint/,
+    );
+    reject(
+      'postgres://commercial_runtime.example:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com:5432/postgres',
+      /untrusted SQL endpoint/,
+    );
+    reject(
+      'postgres://commercial_runtime:local-not-a-secret@db.example.supabase.co:6543/postgres',
+      /untrusted SQL endpoint/,
+    );
+    reject(
+      'postgres://commercial_runtime.example:local-not-a-secret@aws-1-us-east-2.pooler.supabase.com:6543/postgres?sslmode=disable',
+      /untrusted SQL endpoint/,
+    );
   });
 
   test('a failed operational read stays empty when the module started on the fixture', async () => {
@@ -852,5 +924,218 @@ describe('operational persistence', () => {
     expect(persistence.kind).toBe('fine_diet');
     expect(persistence.durable).toBe(false);
     expect(persistence.blocked).toMatch(/No fixture was written/);
+  });
+});
+
+describe('scoped commercial writes', () => {
+  function base(): CommercialState {
+    const state = createEmptyOperationalState();
+    state.offers = [
+      {
+        id: 'offer-kept',
+        offerKey: 'kept',
+        name: 'Kept',
+        category: 'Nutrition OS',
+        acceptance: 'draft',
+        deployment: 'not_deployed',
+        channelAvailable: false,
+        waitlistOnly: true,
+        liveActivationAuthorized: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        prices: [
+          {
+            id: 'price-kept',
+            offerId: 'offer-kept',
+            version: 1,
+            name: 'Annual',
+            interval: 'annual',
+            termMonths: 12,
+            amountCents: 100,
+            trialDays: 0,
+            currency: 'usd',
+            classification: 'standard',
+            includesBaseline: true,
+            baselineDuringTrial: false,
+            stripePriceId: null,
+            effectiveFrom: null,
+            effectiveTo: null,
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        targets: [],
+      },
+      {
+        id: 'offer-drop',
+        offerKey: 'drop',
+        name: 'Drop',
+        category: 'Nutrition OS',
+        acceptance: 'draft',
+        deployment: 'not_deployed',
+        channelAvailable: false,
+        waitlistOnly: true,
+        liveActivationAuthorized: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        prices: [
+          {
+            id: 'price-drop',
+            offerId: 'offer-drop',
+            version: 1,
+            name: 'Annual',
+            interval: 'annual',
+            termMonths: 12,
+            amountCents: 100,
+            trialDays: 0,
+            currency: 'usd',
+            classification: 'standard',
+            includesBaseline: true,
+            baselineDuringTrial: false,
+            stripePriceId: null,
+            effectiveFrom: null,
+            effectiveTo: null,
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        targets: [
+          {
+            id: 'target-drop',
+            label: 'Starts',
+            comparator: 'at_least',
+            low: 1,
+            high: null,
+            unit: 'count',
+            actual: null,
+            actualSource: null,
+          },
+        ],
+      },
+    ];
+    state.checkouts = [
+      {
+        id: 'checkout-kept',
+        sessionId: 'sess-kept',
+        eventType: 'checkout_started',
+        occurredAt: '2026-12-02T00:00:00.000Z',
+        offerKey: 'kept',
+        priceOptionKey: null,
+        acquisitionSource: 'organic',
+        accessChannel: 'web',
+        placement: null,
+        journey: 'direct',
+      },
+    ];
+    state.audit = [
+      {
+        id: 'audit-kept',
+        at: '2026-12-02T00:00:00.000Z',
+        actor: 'person-admin',
+        action: 'seed',
+        detail: 'existing history',
+      },
+    ];
+    return state;
+  }
+
+  test('a scoped write leaves unrelated facts and only appends audit', () => {
+    const previous = base();
+    const next = structuredClone(previous);
+    const renamed = next.offers.find((offer) => offer.id === 'offer-kept');
+    if (!renamed) throw new Error('missing kept offer');
+    renamed.name = 'Kept renamed';
+    next.offers = next.offers.filter((offer) => offer.id !== 'offer-drop');
+    next.audit.push({
+      id: 'audit-new',
+      at: '2026-12-07T15:00:00.000Z',
+      actor: 'person-admin',
+      action: 'rename',
+      detail: 'kept offer renamed',
+    });
+
+    const plan = planScopedCommercialWrite(previous, next);
+    expect(plan.filter((change) => change.action === 'delete').map((change) => change.id)).toEqual([
+      'target-drop',
+      'price-drop',
+      'offer-drop',
+    ]);
+    expect(plan).toContainEqual({ table: 'commercial_offers', id: 'offer-kept', action: 'update' });
+    expect(plan).toContainEqual({ table: 'commercial_audit', id: 'audit-new', action: 'insert' });
+    expect(plan.some((change) => change.id === 'checkout-kept' || change.id === 'price-kept' || change.id === 'audit-kept')).toBe(
+      false,
+    );
+    expect(plan.some((change) => change.table === 'commercial_audit' && change.action !== 'insert')).toBe(false);
+    const priceDelete = plan.findIndex((change) => change.id === 'price-drop');
+    const offerDelete = plan.findIndex((change) => change.id === 'offer-drop');
+    expect(offerDelete).toBeGreaterThan(priceDelete);
+  });
+
+  test('audit history cannot be removed or rewritten', () => {
+    const previous = base();
+    const removed = structuredClone(previous);
+    removed.audit = [];
+    expect(() => planScopedCommercialWrite(previous, removed)).toThrow(/audit history cannot be removed/);
+
+    const rewritten = structuredClone(previous);
+    rewritten.audit[0].detail = 'changed';
+    expect(() => planScopedCommercialWrite(previous, rewritten)).toThrow(/audit history cannot be rewritten/);
+  });
+
+  test('a later writer planned after the first commit keeps the first writer’s rows', () => {
+    const previous = base();
+    const afterFirst = structuredClone(previous);
+    afterFirst.offers.push({
+      id: 'offer-first',
+      offerKey: 'first',
+      name: 'First',
+      category: 'Nutrition OS',
+      acceptance: 'draft',
+      deployment: 'not_deployed',
+      channelAvailable: false,
+      waitlistOnly: true,
+      liveActivationAuthorized: false,
+      createdAt: '2026-12-07T15:01:00.000Z',
+      prices: [],
+      targets: [],
+    });
+    afterFirst.audit.push({
+      id: 'audit-first',
+      at: '2026-12-07T15:01:00.000Z',
+      actor: 'person-admin',
+      action: 'create_offer',
+      detail: 'first writer',
+    });
+    const firstPlan = planScopedCommercialWrite(previous, afterFirst);
+    expect(firstPlan.filter((change) => change.action === 'delete')).toEqual([]);
+    expect(firstPlan).toEqual([
+      { table: 'commercial_offers', id: 'offer-first', action: 'insert' },
+      { table: 'commercial_audit', id: 'audit-first', action: 'insert' },
+    ]);
+
+    const afterSecond = structuredClone(afterFirst);
+    afterSecond.checkouts.push({
+      id: 'checkout-second',
+      sessionId: 'sess-second',
+      eventType: 'checkout_completed',
+      occurredAt: '2026-12-07T15:02:00.000Z',
+      offerKey: 'kept',
+      priceOptionKey: null,
+      acquisitionSource: 'direct',
+      accessChannel: 'web',
+      placement: null,
+      journey: 'direct',
+    });
+    afterSecond.audit.push({
+      id: 'audit-second',
+      at: '2026-12-07T15:02:00.000Z',
+      actor: 'person-admin',
+      action: 'record_checkout',
+      detail: 'second writer',
+    });
+    const secondPlan = planScopedCommercialWrite(afterFirst, afterSecond);
+    expect(secondPlan.some((change) => change.id === 'offer-first' || change.id === 'offer-kept' || change.id === 'checkout-kept')).toBe(
+      false,
+    );
+    expect(secondPlan).toEqual([
+      { table: 'commercial_checkout_facts', id: 'checkout-second', action: 'insert' },
+      { table: 'commercial_audit', id: 'audit-second', action: 'insert' },
+    ]);
   });
 });
