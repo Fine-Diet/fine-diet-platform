@@ -8,7 +8,7 @@ import {
 import { deriveLive } from '@/lib/commercial/liveStatus';
 import { commissionVisibility } from '@/lib/commercial/reconciliation';
 import { visiblePartnerIds, type PartnerViewer } from '@/lib/commercial/permissions';
-import { createFixtureState } from '@/lib/commercial/fixtures';
+import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
 import { commercialStore } from '@/lib/commercial/store';
 import { isOperationalCommercialEnvironment } from '@/lib/commercial/store/operationalTarget';
 import { resetSyntheticStore } from '@/lib/commercial/store/syntheticStore';
@@ -29,7 +29,9 @@ import type {
  * This module does not import Supabase, Stripe, or mail, and it does not write a hosted database.
  */
 
-let state: CommercialState = createFixtureState();
+let state: CommercialState = isOperationalCommercialEnvironment()
+  ? createEmptyOperationalState()
+  : createFixtureState();
 let persistenceBlockedReason: string | null = null;
 
 async function loadCommercialState(): Promise<{ ok: true; state: CommercialState } | { ok: false; message: string }> {

@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'fs';
+import path from 'path';
+
 import { Pool, type PoolClient } from 'pg';
 
 import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
@@ -45,7 +48,7 @@ function connectionConfig() {
       database: target.database,
       password: target.password,
       port: target.port,
-      ssl: { rejectUnauthorized: true as const },
+      ssl: operationalSsl(target.sqlHost),
     };
   }
   const host = process.env.COMMERCIAL_PGHOST?.trim() ?? '';
@@ -57,6 +60,20 @@ function connectionConfig() {
     throw new Error('Commercial Postgres user and database are required for a local store.');
   }
   return { host, user, database, password };
+}
+
+/**
+ * Supabase presents a private root. Node's default trust store rejects that
+ * chain, and a rejected read must not be papered over by disabling verification.
+ * The public Supabase root is used only for a `*.supabase.co` host.
+ */
+function operationalSsl(host: string): { rejectUnauthorized: true; ca?: string } {
+  if (!host.endsWith('.supabase.co')) return { rejectUnauthorized: true };
+  const configured = process.env.SUPABASE_DB_SSL_CERT?.trim();
+  const bundled = path.resolve(process.cwd(), 'certs/supabase-root-2021.crt');
+  const caPath = configured && existsSync(configured) ? configured : existsSync(bundled) ? bundled : '';
+  if (!caPath) return { rejectUnauthorized: true };
+  return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8') };
 }
 
 function storedPersistence(): 'local_postgres' | 'fine_diet' {
