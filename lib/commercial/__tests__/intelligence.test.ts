@@ -2,6 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 
 import { createEmptyOperationalState } from '@/lib/commercial/fixtures';
 import { buildCommercialIntelligence } from '@/lib/commercial/intelligence';
+import { calendarDayFromDriver } from '@/lib/commercial/reportingPeriod';
 import type { CommercialOffer, CommercialState, CostLine } from '@/lib/commercial/types';
 
 const NOVEMBER = { from: '2026-11-01', to: '2026-11-30' };
@@ -182,16 +183,21 @@ describe('commercial intelligence', () => {
     expect(row(report, 'Landing conversion').limitation).toContain('Not public site traffic');
     expect(row(report, 'Landing conversion').value).toBe(1);
     expect(row(report, 'Assessment conversion')).toMatchObject({ state: 'measured', value: 1 });
-    expect(row(report, 'Charges')).toMatchObject({ state: 'measured', value: 10000 });
+    expect(row(report, 'Gross charges')).toMatchObject({ state: 'measured', value: 10000 });
     expect(row(report, 'Refunds')).toMatchObject({ state: 'measured', value: 500 });
     expect(row(report, 'Disputes')).toMatchObject({ state: 'measured', value: 200 });
     expect(row(report, 'Collected cash')).toMatchObject({ state: 'measured', value: 10000 });
+    expect(row(report, 'Net cash')).toMatchObject({ state: 'measured', value: 9300 });
+    expect(row(report, 'Revenue')).toMatchObject({ state: 'unavailable', value: null });
     expect(row(report, 'Renewal rate')).toMatchObject({ state: 'measured', value: 1 });
     expect(row(report, 'Processing')).toMatchObject({ value: 300 });
     expect(row(report, 'Delivery')).toMatchObject({ value: 400 });
     expect(row(report, 'Practitioner replacement')).toMatchObject({ value: 2500 });
     expect(row(report, 'Practitioner replacement score')).toMatchObject({ state: 'measured', value: 2500 });
-    expect(row(report, 'Contribution')).toMatchObject({ state: 'measured', value: 6800 });
+    expect(row(report, 'Partial contribution')).toMatchObject({ state: 'measured', value: 6100 });
+    expect(row(report, 'Fully reconciled contribution')).toMatchObject({ state: 'measured', value: 6100 });
+    expect(row(report, 'Gross charges').scope).toContain('2026-11-01 through 2026-11-30');
+    expect(row(report, 'Processing').scope).toContain('Costs are company totals');
     expect(row(report, 'Operating margin')).toMatchObject({ state: 'unavailable', value: null });
     expect(report.partnerAttribution).toBeNull();
     const seasonal = report.offers.find((item) => item.offerKey === 'seasonal-programs');
@@ -222,12 +228,15 @@ describe('commercial intelligence', () => {
   test('December excludes November cash and leaves contribution unavailable', () => {
     const report = buildCommercialIntelligence(proofState(), DECEMBER);
     expect(row(report, 'Collected cash')).toMatchObject({ state: 'measured', value: 7000 });
-    expect(row(report, 'Charges')).toMatchObject({ value: 7000 });
-    expect(row(report, 'Refunds').state).toBe('unavailable');
+    expect(row(report, 'Gross charges')).toMatchObject({ value: 7000 });
+    expect(row(report, 'Net cash')).toMatchObject({ state: 'unavailable', value: null });
+    expect(row(report, 'Refunds').state).toBe('no_records');
     expect(row(report, 'Refunds').value).toBeNull();
     expect(row(report, 'Disputes').value).toBeNull();
     expect(row(report, 'Processing')).toMatchObject({ value: 999 });
-    expect(row(report, 'Contribution')).toMatchObject({ state: 'unavailable', value: null });
+    expect(row(report, 'Partial contribution')).toMatchObject({ state: 'measured', value: 6001 });
+    expect(row(report, 'Fully reconciled contribution')).toMatchObject({ state: 'unavailable', value: null });
+    expect(row(report, 'Revenue').value).toBeNull();
     expect(row(report, 'Operating margin').value).toBeNull();
     expect(row(report, 'Renewal rate')).toMatchObject({ state: 'measured', value: 0 });
     const seasonal = report.offers.find((item) => item.offerKey === 'seasonal-programs');
@@ -242,8 +251,21 @@ describe('commercial intelligence', () => {
     expect(row(report, 'Checkout completed')).toMatchObject({ state: 'no_records', value: null });
     expect(row(report, 'Assessment conversion')).toMatchObject({ state: 'no_records', value: null });
     expect(row(report, 'Collected cash').value).toBeNull();
-    expect(row(report, 'Contribution').value).toBeNull();
+    expect(row(report, 'Net cash').value).toBeNull();
+    expect(row(report, 'Fully reconciled contribution').value).toBeNull();
+    expect(row(report, 'Partial contribution').value).toBeNull();
     expect(row(report, 'Practitioner replacement score').value).toBeNull();
     expect(report.offers.every((item) => item.contributionCents === null)).toBe(true);
+  });
+
+  test('governed costs in one period are summed and a driver date keeps its calendar day', () => {
+    const state = proofState();
+    state.costs.push(cost('cost-proc-nov-extra', 'processing', 50, '2026-11-20'));
+    const report = buildCommercialIntelligence(state, NOVEMBER);
+    expect(row(report, 'Processing').value).toBe(350);
+    expect(row(report, 'Fully reconciled contribution').value).toBe(6050);
+    expect(calendarDayFromDriver(new Date(Date.UTC(2026, 10, 15)))).toBe('2026-11-15');
+    expect(calendarDayFromDriver(new Date(2026, 10, 15))).toBe('2026-11-15');
+    expect(calendarDayFromDriver('2026-12-16')).toBe('2026-12-16');
   });
 });

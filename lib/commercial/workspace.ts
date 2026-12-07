@@ -347,6 +347,15 @@ function reduceCommercialAction(
           message: 'A KPI version needs a new id. The previous version stays.',
         };
       }
+      if (target.comparator === 'at_least' && target.low == null) {
+        return { ok: false, code: 'KPI_BOUND_REQUIRED', message: 'An at-least target needs a lower bound. Nothing was written.' };
+      }
+      if (target.comparator === 'below' && target.high == null) {
+        return { ok: false, code: 'KPI_BOUND_REQUIRED', message: 'A below target needs an upper bound. Nothing was written.' };
+      }
+      if (target.comparator === 'between' && (target.low == null || target.high == null || target.low > target.high)) {
+        return { ok: false, code: 'KPI_BOUND_REQUIRED', message: 'A between target needs a lower and an upper bound, with the lower bound first. Nothing was written.' };
+      }
       additions.push({
         id: target.id,
         version: nextVersion,

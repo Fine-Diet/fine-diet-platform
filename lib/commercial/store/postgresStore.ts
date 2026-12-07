@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool, type PoolClient } from 'pg';
 
 import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
+import { calendarDayFromDriver } from '@/lib/commercial/reportingPeriod';
 import {
   assertOperationalFineDietTarget,
   FINE_DIET_SUPAVISOR_HOST,
@@ -301,7 +302,9 @@ async function readState(client: PoolClient): Promise<CommercialState> {
     `SELECT id, status, count FROM public.commercial_subscription_counts`,
   );
   const costs = await client.query<CostRow>(
-    `SELECT id, kind, amount_cents, source, note, entered_by, effective_on FROM public.commercial_cost_lines`,
+    `SELECT id, kind, amount_cents, source, note, entered_by, effective_on
+     FROM public.commercial_cost_lines
+     ORDER BY effective_on NULLS LAST, id`,
   );
   const renewals = await client.query<RenewalRow>(
     `SELECT id, offer_key, term_started_at, renewed FROM public.commercial_renewal_facts`,
@@ -1043,9 +1046,7 @@ function iso(value: Date | string | null): string | null {
 }
 
 function dayText(value: Date | string | null): string | null {
-  if (value == null) return null;
-  if (typeof value === 'string') return value.slice(0, 10);
-  return value.toISOString().slice(0, 10);
+  return calendarDayFromDriver(value);
 }
 
 function offerFrom(row: OfferRow, prices: PriceRow[], targets: TargetRow[]): CommercialOffer {

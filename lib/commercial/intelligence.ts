@@ -1,7 +1,7 @@
-import { contributionReport } from '@/lib/commercial/contribution';
+import { contributionReport, sumGoverned } from '@/lib/commercial/contribution';
 import { inPeriod, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
-import { buildTrafficReport, type TrafficFilters } from '@/lib/commercial/traffic';
+import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
 import type { CommercialState, CostLine, KpiTarget } from '@/lib/commercial/types';
 
 export type ReportState = 'measured' | 'measured_zero' | 'no_records' | 'unavailable' | 'not_instrumented';
@@ -23,6 +23,8 @@ export interface IntelligenceRow {
   source: string;
   writer: string;
   limitation: string;
+  /** The filters that selected this value. */
+  scope: string;
 }
 
 export interface OfferIntelligence {
@@ -53,6 +55,7 @@ export interface TargetActual {
   actual: number | null;
   actualSource: string | null;
   met: boolean | null;
+  scope: string;
 }
 
 export interface CommercialIntelligence {
@@ -80,9 +83,7 @@ export function buildCommercialIntelligence(
   const period = { from: filters.from, to: filters.to };
   const traffic = buildTrafficReport(state.checkouts, state.pageViews, state.landings, state.assessments, filters);
   const reconciliation = reconcileCheckout(
-    state.checkouts.filter(
-      (row) => matchesOffer(row.offerKey, filters.offerKey) && inPeriod(row.occurredAt, filters),
-    ),
+    state.checkouts.filter((row) => matchesCheckout(row, filters)),
     state.amounts,
     filters,
   );
@@ -94,8 +95,17 @@ export function buildCommercialIntelligence(
     filters,
   );
   const costs = costsInPeriod(state.costs, period);
-  const contribution = contributionReport(reconciliation.collectedCashCents, costs);
-  const practitioner = latestGoverned(costs, 'practitioner_replacement');
+  const grossReady = reconciliation.completedSessions > 0 && reconciliation.unreconciledCompletedSessions.length === 0;
+  const grossCharges = grossReady ? reconciliation.confirmedChargeCents : null;
+  const refunds = reconciliation.confirmedRefundCents;
+  const disputes = reconciliation.confirmedDisputeCents;
+  const netCash = grossCharges != null && refunds != null && disputes != null ? grossCharges - refunds - disputes : null;
+  const contributionBase = netCash != null ? netCash : grossCharges;
+  const fullContribution = contributionReport(netCash, costs);
+  const partialContribution = contributionReport(contributionBase, costs);
+  const practitioner = sumGoverned(costs, 'practitioner_replacement');
+  const processing = sumGoverned(costs, 'processing');
+  const delivery = sumGoverned(costs, 'delivery');
   const renewals = state.renewals.filter((row) => {
     if (filters.offerKey && row.offerKey !== filters.offerKey) return false;
     return dayInPeriod(row.termStartedAt, period);
@@ -108,6 +118,7 @@ export function buildCommercialIntelligence(
       source: 'No public page-view writer',
       writer: 'No page-view writer was found in checkout',
       limitation: 'commercial_page_views is not site traffic. A blank is not zero visits.',
+      scope: metricScope('Site visits', filters),
     },
     countRow(
       'Checkout started',
@@ -116,6 +127,7 @@ export function buildCommercialIntelligence(
       'public.commercial_checkout_facts',
       CHECKOUT_WRITER,
       'Distinct session ids with checkout_started in the period. Not a visitor count.',
+      filters,
     ),
     countRow(
       'Checkout completed',
@@ -124,6 +136,7 @@ export function buildCommercialIntelligence(
       'public.commercial_checkout_facts',
       CHECKOUT_WRITER,
       'Distinct session ids with checkout_completed. Retries are not extra sales.',
+      filters,
     ),
     ratioRow(
       'Checkout completion',
@@ -132,24 +145,52 @@ export function buildCommercialIntelligence(
       'public.commercial_checkout_facts',
       CHECKOUT_WRITER,
       'Completed divided by started. This is not a visitor conversion rate.',
+      filters,
     ),
-    landingRow(traffic),
-    assessmentRow(traffic),
-    moneyRow('Charges', reconciliation.confirmedChargeCents, reconciliation.completedSessions > 0 && reconciliation.unreconciledCompletedSessions.length === 0, state.amounts.some((row) => row.kind === 'charge'), 'kind = charge', 'Confirmed charges for completed sessions in the period.'),
-    moneyRow('Refunds', reconciliation.confirmedRefundCents, reconciliation.confirmedRefundCents != null, state.amounts.some((row) => row.kind === 'refund'), 'kind = refund', 'No refund fact in this period is not a measured zero.'),
-    moneyRow('Disputes', reconciliation.confirmedDisputeCents, reconciliation.confirmedDisputeCents != null, state.amounts.some((row) => row.kind === 'dispute'), 'kind = dispute', 'No dispute fact in this period is not a measured zero.'),
-    moneyRow('Collected cash', reconciliation.collectedCashCents, reconciliation.collectedCashCents != null, state.amounts.some((row) => row.kind === 'charge'), 'reconciled charges', 'Unavailable until every completed session in the period has a stored charge. List prices are not summed.'),
-    renewalRow(renewals),
-    costRow('Processing', costs, 'processing'),
-    costRow('Delivery', costs, 'delivery'),
-    costRow('Practitioner replacement', costs, 'practitioner_replacement'),
+    landingRow(traffic, filters),
+    assessmentRow(traffic, filters),
+    moneyRow('Gross charges', grossCharges, grossReady, reconciliation.completedSessions > 0, 'kind = charge', 'Sum of confirmed charges for completed sessions in this filter. List prices are not summed.', filters),
+    moneyRow('Refunds', refunds, refunds != null, refunds != null, 'kind = refund', 'No refund fact in this filter is not a measured zero and is not subtracted.', filters),
+    moneyRow('Disputes', disputes, disputes != null, disputes != null, 'kind = dispute', 'No dispute fact in this filter is not a measured zero and is not subtracted.', filters),
+    moneyRow('Collected cash', reconciliation.collectedCashCents, reconciliation.collectedCashCents != null, reconciliation.completedSessions > 0, 'reconciled charges', 'Reconciled charges only. Refunds and disputes do not reduce this number. It is not net cash and it is not revenue.', filters),
+    moneyRow('Net cash', netCash, netCash != null, grossCharges != null, 'charges minus refunds minus disputes', 'Net cash requires a measured refund total and a measured dispute total in this filter. A missing side is not zero.', filters),
     {
-      topic: 'Contribution',
-      state: contribution.contributionCents == null ? 'unavailable' : 'measured',
-      value: contribution.contributionCents,
-      source: 'Collected cash minus period-matched processing, delivery, and practitioner replacement',
+      topic: 'Revenue',
+      state: 'unavailable',
+      value: null,
+      source: 'No revenue-recognition writer',
+      writer: 'No revenue writer',
+      limitation: 'Gross charges, collected cash, and net cash are not revenue.',
+      scope: metricScope('Revenue', filters),
+    },
+    renewalRow(renewals, filters),
+    costRow('Processing', processing, filters),
+    costRow('Delivery', delivery, filters),
+    costRow('Practitioner replacement', practitioner, filters),
+    {
+      topic: 'Partial contribution',
+      state: partialContribution.partialContributionCents == null ? 'unavailable' : 'measured',
+      value: partialContribution.partialContributionCents,
+      source: netCash == null
+        ? 'Gross charges minus the required cost kinds stored in this period'
+        : 'Net cash minus the required cost kinds stored in this period',
       writer: COST_WRITER,
-      limitation: contribution.limitation,
+      limitation: [
+        netCash == null ? 'Net cash is not measured in this filter, so unknown refunds and disputes are not subtracted and are not treated as zero.' : 'Refunds and disputes in this filter are included in the cash base.',
+        partialContribution.missing.filter((item) => item !== 'collected_cash').length === 0
+          ? 'Every required cost kind is present.'
+          : `Missing costs: ${partialContribution.missing.filter((item) => item !== 'collected_cash').join(', ')}. Those amounts are not treated as zero.`,
+      ].join(' '),
+      scope: metricScope('Partial contribution', filters),
+    },
+    {
+      topic: 'Fully reconciled contribution',
+      state: fullContribution.contributionCents == null ? 'unavailable' : 'measured',
+      value: fullContribution.contributionCents,
+      source: 'Net cash minus every required governed cost kind',
+      writer: COST_WRITER,
+      limitation: fullContribution.limitation,
+      scope: metricScope('Fully reconciled contribution', filters),
     },
     {
       topic: 'Operating margin',
@@ -158,16 +199,18 @@ export function buildCommercialIntelligence(
       source: 'Not stored',
       writer: 'No company operating-margin writer',
       limitation: 'Contribution is not company operating margin.',
+      scope: metricScope('Operating margin', filters),
     },
   ];
-  if (practitioner && practitioner.amountCents != null) {
+  if (practitioner.cents != null) {
     rows.push({
       topic: 'Practitioner replacement score',
       state: 'measured',
-      value: practitioner.amountCents,
-      source: `governed_input ${practitioner.effectiveOn ?? 'undated'} entered by ${practitioner.enteredBy ?? 'unknown'}`,
+      value: practitioner.cents,
+      source: `sum of ${practitioner.ids.join(', ')}`,
       writer: COST_WRITER,
-      limitation: 'This is the governed replacement amount used in contribution. It is not a clinical score and it is not commission.',
+      limitation: 'Sum of governed practitioner replacement amounts in this period. It is not a clinical score and it is not commission.',
+      scope: metricScope('Practitioner replacement score', filters),
     });
   } else {
     rows.push({
@@ -177,6 +220,7 @@ export function buildCommercialIntelligence(
       source: 'public.commercial_cost_lines',
       writer: COST_WRITER,
       limitation: 'No governed practitioner replacement amount is stored for this period. This is not zero.',
+      scope: metricScope('Practitioner replacement score', filters),
     });
   }
   return {
@@ -207,7 +251,7 @@ function offerIntelligence(
     scopedFilters,
   );
   const reconciliation = reconcileCheckout(
-    state.checkouts.filter((row) => row.offerKey === offerKey && inPeriod(row.occurredAt, scopedFilters)),
+    state.checkouts.filter((row) => matchesCheckout(row, scopedFilters)),
     state.amounts,
     scopedFilters,
   );
@@ -215,9 +259,7 @@ function offerIntelligence(
     (row) => row.offerKey === offerKey && dayInPeriod(row.termStartedAt, scopedFilters),
   );
   const landing = traffic.landings.find((page) => page.viewSource === 'commercial_page_views') ?? null;
-  const periodHasCheckout = state.checkouts.some(
-    (row) => row.offerKey === offerKey && inPeriod(row.occurredAt, scopedFilters),
-  );
+  const periodHasCheckout = state.checkouts.some((row) => matchesCheckout(row, scopedFilters));
   return {
     offerKey,
     name,
@@ -240,10 +282,10 @@ function comparisons(state: CommercialState, filters: TrafficFilters): TargetAct
   for (let offerIndex = 0; offerIndex < state.offers.length; offerIndex += 1) {
     const offer = state.offers[offerIndex];
     const offerView = offerIntelligence(state, offer.offerKey, offer.name, filters);
-    const practitionerCents = latestGoverned(
+    const practitionerCents = sumGoverned(
       costsInPeriod(state.costs, { from: filters.from, to: filters.to }),
       'practitioner_replacement',
-    )?.amountCents ?? null;
+    ).cents;
     for (let index = 0; index < offer.targets.length; index += 1) {
       const target = offer.targets[index];
       const actual = actualFor(target.actualSource, offerView, practitionerCents);
@@ -259,6 +301,9 @@ function comparisons(state: CommercialState, filters: TrafficFilters): TargetAct
         actual,
         actualSource: target.actualSource,
         met: actual == null ? null : meets(target, actual),
+        scope: target.actualSource === 'practitioner_replacement_cents'
+          ? metricScope('Practitioner replacement', filters)
+          : metricScope(target.label, { ...filters, offerKey: offer.offerKey }),
       });
     }
   }
@@ -306,15 +351,6 @@ function costsInPeriod(costs: CostLine[], period: PeriodFilter): CostLine[] {
   return matched;
 }
 
-function latestGoverned(costs: CostLine[], kind: CostLine['kind']): CostLine | null {
-  let found: CostLine | null = null;
-  for (let index = 0; index < costs.length; index += 1) {
-    const cost = costs[index];
-    if (cost.kind === kind && cost.source === 'governed_input' && cost.amountCents != null) found = cost;
-  }
-  return found;
-}
-
 function dayInPeriod(isoOrDay: string, period: PeriodFilter): boolean {
   if (/^\d{4}-\d{2}-\d{2}$/.test(isoOrDay)) {
     if (period.from && isoOrDay < period.from) return false;
@@ -329,6 +365,36 @@ function periodText(period: PeriodFilter): string {
   return `${period.from ?? 'open'} through ${period.to ?? 'open'}, America/Chicago. Days outside this range are excluded. Missing days are not filled with zero.`;
 }
 
+function metricScope(topic: string, filters: TrafficFilters): string {
+  const period = !filters.from && !filters.to
+    ? 'all stored days, America/Chicago'
+    : `${filters.from ?? 'open'} through ${filters.to ?? 'open'}, America/Chicago`;
+  const offer = filters.offerKey ? `offer ${filters.offerKey}` : 'all offers';
+  const source = filters.source ? `source ${filters.source}` : 'all sources';
+  const channel = filters.channel ? `channel ${filters.channel}` : 'all channels';
+  const route = filters.route ? `route ${filters.route}` : 'all routes';
+  if (topic === 'Site visits' || topic === 'Operating margin' || topic === 'Revenue') {
+    return `${period}. No writer is filtered. A blank is not zero.`;
+  }
+  if (
+    topic === 'Processing'
+    || topic === 'Delivery'
+    || topic === 'Practitioner replacement'
+    || topic === 'Practitioner replacement score'
+    || topic === 'Partial contribution'
+    || topic === 'Fully reconciled contribution'
+  ) {
+    return `${period}. Costs are company totals for this period. Offer, source, channel, and route filters do not select costs. Cash in contribution follows ${offer}; ${source}; ${channel}; ${route}.`;
+  }
+  if (topic === 'Renewal rate') {
+    return `${period}; ${offer}. Renewal facts do not store source, channel, or route.`;
+  }
+  if (topic === 'Assessment conversion') {
+    return `${period}. Assessment observations do not store offer, source, channel, or route.`;
+  }
+  return `${period}; ${offer}; ${source}; ${channel}; ${route}.`;
+}
+
 function countRow(
   topic: string,
   value: number,
@@ -336,7 +402,9 @@ function countRow(
   source: string,
   writer: string,
   limitation: string,
+  filters: TrafficFilters,
 ): IntelligenceRow {
+  const scope = metricScope(topic, filters);
   if (!tableHasRows || value === 0) {
     return {
       topic,
@@ -344,10 +412,11 @@ function countRow(
       value: null,
       source,
       writer,
-      limitation: `${limitation} No stored rows in this period. This is not a measured zero.`,
+      limitation: `${limitation} No stored rows in this filter. This is not a measured zero.`,
+      scope,
     };
   }
-  return { topic, state: 'measured', value, source, writer, limitation };
+  return { topic, state: 'measured', value, source, writer, limitation, scope };
 }
 
 function ratioRow(
@@ -357,14 +426,16 @@ function ratioRow(
   source: string,
   writer: string,
   limitation: string,
+  filters: TrafficFilters,
 ): IntelligenceRow {
+  const scope = metricScope(topic, filters);
   if (!ready || value == null) {
-    return { topic, state: 'unavailable', value: null, source, writer, limitation };
+    return { topic, state: 'unavailable', value: null, source, writer, limitation, scope };
   }
-  return { topic, state: 'measured', value, source, writer, limitation };
+  return { topic, state: 'measured', value, source, writer, limitation, scope };
 }
 
-function landingRow(traffic: ReturnType<typeof buildTrafficReport>): IntelligenceRow {
+function landingRow(traffic: ReturnType<typeof buildTrafficReport>, filters: TrafficFilters): IntelligenceRow {
   const page = traffic.landings.find((item) => item.viewSource === 'commercial_page_views');
   if (!page || page.views == null) {
     return {
@@ -373,7 +444,8 @@ function landingRow(traffic: ReturnType<typeof buildTrafficReport>): Intelligenc
       value: null,
       source: 'public.commercial_page_views',
       writer: VIEW_WRITER,
-      limitation: 'No commercial page view is stored for a landing in this period. Site visits stay uninstrumented. This is not zero conversion.',
+      limitation: 'No commercial page view is stored for a landing in this filter. Site visits stay uninstrumented. This is not zero conversion.',
+      scope: metricScope('Landing conversion', filters),
     };
   }
   return {
@@ -383,10 +455,11 @@ function landingRow(traffic: ReturnType<typeof buildTrafficReport>): Intelligenc
     source: `${page.route} via commercial_page_views`,
     writer: VIEW_WRITER,
     limitation: 'Completed checkouts placed on this route, divided by stored commercial page views. Not public site traffic.',
+    scope: metricScope('Landing conversion', filters),
   };
 }
 
-function assessmentRow(traffic: ReturnType<typeof buildTrafficReport>): IntelligenceRow {
+function assessmentRow(traffic: ReturnType<typeof buildTrafficReport>, filters: TrafficFilters): IntelligenceRow {
   const completed = traffic.assessment.completed;
   const abandoned = traffic.assessment.abandoned;
   if (completed + abandoned === 0) {
@@ -396,7 +469,8 @@ function assessmentRow(traffic: ReturnType<typeof buildTrafficReport>): Intellig
       value: null,
       source: 'public.commercial_assessment_observations',
       writer: ASSESSMENT_WRITER,
-      limitation: 'No assessment observation is stored in this period. This is not a measured zero. Answers are not read.',
+      limitation: 'No assessment observation is stored in this filter. This is not a measured zero. Question text is not read.',
+      scope: metricScope('Assessment conversion', filters),
     };
   }
   return {
@@ -405,7 +479,8 @@ function assessmentRow(traffic: ReturnType<typeof buildTrafficReport>): Intellig
     value: traffic.assessment.completionRate,
     source: 'public.commercial_assessment_observations',
     writer: ASSESSMENT_WRITER,
-      limitation: 'Completed observations divided by completed plus abandoned. Question text is not stored.',
+    limitation: 'Completed observations divided by completed plus abandoned. Question text is not stored.',
+    scope: metricScope('Assessment conversion', filters),
   };
 }
 
@@ -416,7 +491,9 @@ function moneyRow(
   anyStored: boolean,
   columns: string,
   limitation: string,
+  filters: TrafficFilters,
 ): IntelligenceRow {
+  const scope = metricScope(topic, filters);
   if (!anyStored || !ready || value == null) {
     return {
       topic,
@@ -425,6 +502,7 @@ function moneyRow(
       source: 'public.commercial_amount_facts',
       writer: AMOUNT_WRITER,
       limitation,
+      scope,
     };
   }
   return {
@@ -434,10 +512,11 @@ function moneyRow(
     source: `public.commercial_amount_facts ${columns}`,
     writer: AMOUNT_WRITER,
     limitation,
+    scope,
   };
 }
 
-function renewalRow(renewals: CommercialState['renewals']): IntelligenceRow {
+function renewalRow(renewals: CommercialState['renewals'], filters: TrafficFilters): IntelligenceRow {
   if (renewals.length === 0) {
     return {
       topic: 'Renewal rate',
@@ -445,7 +524,8 @@ function renewalRow(renewals: CommercialState['renewals']): IntelligenceRow {
       value: null,
       source: 'public.commercial_renewal_facts',
       writer: RENEWAL_WRITER,
-      limitation: 'No stored renewal fact in this period. An empty set does not produce a rate.',
+      limitation: 'No stored renewal fact in this filter. An empty set does not produce a rate.',
+      scope: metricScope('Renewal rate', filters),
     };
   }
   const renewed = renewals.filter((row) => row.renewed).length;
@@ -455,28 +535,34 @@ function renewalRow(renewals: CommercialState['renewals']): IntelligenceRow {
     value: renewed / renewals.length,
     source: 'public.commercial_renewal_facts',
     writer: RENEWAL_WRITER,
-    limitation: `${renewed} renewed of ${renewals.length} stored facts whose term started in the period.`,
+    limitation: `${renewed} renewed of ${renewals.length} stored facts whose term started in the filter.`,
+    scope: metricScope('Renewal rate', filters),
   };
 }
 
-function costRow(topic: string, costs: CostLine[], kind: CostLine['kind']): IntelligenceRow {
-  const row = latestGoverned(costs, kind);
-  if (!row || row.amountCents == null) {
+function costRow(
+  topic: string,
+  sum: { cents: number | null; ids: string[] },
+  filters: TrafficFilters,
+): IntelligenceRow {
+  if (sum.cents == null) {
     return {
       topic,
       state: 'unavailable',
       value: null,
       source: 'public.commercial_cost_lines',
       writer: COST_WRITER,
-      limitation: 'No governed amount with an effective day in this period. An undated cost is not matched to a filtered period. This is not zero.',
+      limitation: 'No governed amount with an effective day in this period. An undated cost is excluded. This is not zero.',
+      scope: metricScope(topic, filters),
     };
   }
   return {
     topic,
     state: 'measured',
-    value: row.amountCents,
-    source: `public.commercial_cost_lines ${row.effectiveOn ?? 'undated'}`,
+    value: sum.cents,
+    source: `public.commercial_cost_lines ${sum.ids.join(', ')}`,
     writer: COST_WRITER,
-    limitation: 'Latest governed input in the period. Not a workbook assumption.',
+    limitation: 'Sum of every governed input in this period. Row order does not change the total. Not a workbook assumption.',
+    scope: metricScope(topic, filters),
   };
 }

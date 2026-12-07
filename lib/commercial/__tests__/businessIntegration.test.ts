@@ -112,6 +112,30 @@ describe('business integration', () => {
       .find((offer) => offer.offerKey === 'fine-diet-method')
       ?.targets.map((target) => target.version);
     expect(versions).toEqual([1, 2]);
+    const below = await applyCommercialAction(
+      {
+        type: 'set_kpi_targets',
+        offerId: after.offers.find((offer) => offer.offerKey === 'fine-diet-method')?.id ?? '',
+        targets: [{ id: 'kpi-below', label: 'Refund rate', comparator: 'below', low: null, high: null, unit: 'ratio' }],
+      },
+      '2026-12-07T18:04:30.000Z',
+      actor,
+    );
+    expect(below).toMatchObject({ ok: false, code: 'KPI_BOUND_REQUIRED' });
+    const bounded = await applyCommercialAction(
+      {
+        type: 'set_kpi_targets',
+        offerId: after.offers.find((offer) => offer.offerKey === 'fine-diet-method')?.id ?? '',
+        targets: [{ id: 'kpi-below-v3', label: 'Refund rate', comparator: 'below', low: null, high: 0.05, unit: 'ratio', metric: 'refund_rate' }],
+      },
+      '2026-12-07T18:04:40.000Z',
+      actor,
+    );
+    expect(bounded.ok).toBe(true);
+    const stored = (await getCommercialState()).offers
+      .find((offer) => offer.offerKey === 'fine-diet-method')
+      ?.targets.find((target) => target.id === 'kpi-below-v3');
+    expect(stored).toMatchObject({ low: null, high: 0.05, actual: null, actualSource: 'refund_rate' });
   });
 
   test('contribution stays unavailable without practitioner replacement and is not operating margin', async () => {
@@ -201,6 +225,8 @@ describe('business integration', () => {
     const production = fs.readFileSync(path.join(root, '007_production_business_completion.sql'), 'utf8');
     const rollback = fs.readFileSync(path.join(root, '007_production_rollback.sql'), 'utf8');
     const staging = fs.readFileSync(path.join(root, '008_business_completion.sql'), 'utf8');
+    const rehearsal = fs.readFileSync(path.join(root, '009_staging_forward_rehearsal.sql'), 'utf8');
+    const routine = fs.readFileSync(path.join(root, '010_routine_rollback.sql'), 'utf8');
     expect(production).toContain("IF expected <> 'tssvlflebugqhtogqdfs'");
     expect(production).toContain('007 refuses staging and disposable project ref');
     expect(production).not.toContain('DELETE FROM');
@@ -208,7 +234,16 @@ describe('business integration', () => {
     expect(production).toContain('commercial_audit is append-only');
     expect(production).toContain('ADD COLUMN IF NOT EXISTS effective_on');
     expect(production).toContain('ADD COLUMN IF NOT EXISTS assigned_offer_key');
+    expect(rollback).toContain('This file is not the routine production rollback');
     expect(rollback).toContain('This file is not 099_rollback_draft.sql');
+    expect(rehearsal).toContain('009 refuses production project tssvlflebugqhtogqdfs');
+    expect(rehearsal).not.toContain('DELETE FROM');
+    expect(rehearsal).not.toContain('DROP TABLE');
+    expect(routine).toContain('007_production_rollback.sql is not the routine rollback');
+    expect(routine).not.toContain('DELETE FROM');
+    expect(routine).not.toContain('DROP TABLE');
+    expect(routine).not.toContain('DROP COLUMN');
+    expect(routine).toContain('No rows were deleted.');
     expect(rollback).toContain('007 rollback refuses flexible prices. No rows were deleted.');
     expect(rollback).toContain('007 rollback refuses governed or practitioner replacement costs. No rows were deleted.');
     expect(rollback).not.toContain('DROP TABLE');

@@ -1,3 +1,9 @@
+-- This file is not the routine production rollback.
+-- Use scripts/sql/commercial/010_routine_rollback.sql for a routine rollback.
+-- That routine file keeps audit rows, KPI version history, and commercial records.
+-- This file can drop the KPI version column and restore UPDATE and DELETE on
+-- commercial_audit. Do not run it as the way back from a normal release.
+--
 -- Data-preserving rollback for 007_production_business_completion.sql.
 -- This file is not 099_rollback_draft.sql. It does not drop commercial tables
 -- and it does not delete commercial rows.

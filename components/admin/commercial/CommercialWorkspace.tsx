@@ -204,12 +204,12 @@ function Overview({ view }: { view: OperationalView }) {
       <Card title="Commercial intelligence">
         <p className="mb-2 text-sm">{view.intelligence.periodLabel}</p>
         <SimpleTable
-          headers={['Topic', 'State', 'Value', 'Source']}
+          headers={['Topic', 'State', 'Value', 'Scope']}
           rows={view.intelligence.rows.map((row) => [
             row.topic,
             row.state,
             moneyOrCount(row),
-            row.source,
+            row.scope,
           ])}
         />
         <p className="mt-2 text-xs text-brand-700">{view.intelligence.partnerAttributionReason}</p>
@@ -498,12 +498,15 @@ function Financial({ view }: { view: OperationalView }) {
         />
         <GovernedCostForm />
       </Card>
-      <Card title="Contribution">
-        <p className="text-sm">
-          {view.contribution.contributionCents == null ? 'Unavailable' : formatCents(view.contribution.contributionCents)}
-        </p>
-        <p className="mt-2 text-sm">{view.contribution.limitation}</p>
-        <p className="mt-2 text-sm">Company operating margin: Unavailable. Contribution is not operating margin.</p>
+      <Card title="Cash, revenue, and contribution">
+        <SimpleTable
+          headers={['Measure', 'State', 'Value', 'Scope']}
+          rows={['Gross charges', 'Net cash', 'Revenue', 'Partial contribution', 'Fully reconciled contribution'].map((topic) => {
+            const row = view.intelligence.rows.find((item) => item.topic === topic);
+            return [topic, row?.state ?? 'unavailable', row ? moneyOrCount(row) : 'Unavailable', row?.scope ?? ''];
+          })}
+        />
+        <p className="mt-2 text-sm">Company operating margin: Unavailable. Contribution is not operating margin. Revenue is not cash.</p>
         {view.contribution.missing.length > 0 ? (
           <p className="mt-2 text-xs text-brand-700">Missing: {view.contribution.missing.join(', ')}</p>
         ) : null}
@@ -599,14 +602,16 @@ function Targets({ view }: { view: OperationalView }) {
       <h3 className="mt-4 font-medium">Stored offer targets</h3>
       <p className="mb-2 text-sm">{view.intelligence.periodLabel}</p>
       <SimpleTable
-        headers={['Offer', 'Version', 'Target', 'Comparator', 'Actual', 'Met']}
+        headers={['Offer', 'Version', 'Target', 'Lower', 'Upper', 'Actual', 'Met', 'Scope']}
         rows={view.intelligence.comparisons.map((row) => [
           row.offerKey,
           row.version,
-          row.label,
-          row.comparator,
+          `${row.label} (${row.comparator})`,
+          row.low == null ? '—' : String(row.low),
+          row.high == null ? '—' : String(row.high),
           row.actual == null ? 'Unavailable' : String(row.actual),
           row.met == null ? 'Unavailable' : row.met ? 'Met' : 'Not met',
+          row.scope,
         ])}
       />
       <p className="mt-2 text-xs text-brand-700">
@@ -850,6 +855,7 @@ function KpiForm({ offers }: { offers: Array<{ id: string; name: string }> }) {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         const low = data.get('low');
+        const high = data.get('high');
         void submit({
           type: 'set_kpi_targets',
           offerId: String(data.get('offerId') || ''),
@@ -859,7 +865,7 @@ function KpiForm({ offers }: { offers: Array<{ id: string; name: string }> }) {
               label: String(data.get('label') || ''),
               comparator: String(data.get('comparator') || 'at_least'),
               low: low == null || String(low) === '' ? null : Number(low),
-              high: null,
+              high: high == null || String(high) === '' ? null : Number(high),
               unit: String(data.get('unit') || 'ratio'),
               metric: String(data.get('metric') || ''),
             },
@@ -890,7 +896,8 @@ function KpiForm({ offers }: { offers: Array<{ id: string; name: string }> }) {
         <option value="usd">US dollars, stored as cents for cash metrics</option>
         <option value="count">Count</option>
       </select>
-      <input name="low" type="number" step="any" placeholder="Low bound" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="low" type="number" step="any" placeholder="Lower bound" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="high" type="number" step="any" placeholder="Upper bound" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save target version</button>
       {message && <p>{message}</p>}
     </form>
