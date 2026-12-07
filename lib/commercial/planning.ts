@@ -154,6 +154,10 @@ export function defaultPlanningAssumptions(): PlanningAssumptions {
   };
 }
 
+function cents(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100);
+}
+
 /**
  * Seven quarterly renewals cover every charge that can fall inside a
  * two-year window when the cohort starts in month 0 through 11.
@@ -285,16 +289,16 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
     input.discountPerPayer +
     input.standardQuarterlyStageOne +
     input.standardQuarterlyStageTwo;
-  if (annualUnits > 0 && input.discountPerPayer > input.annualPrice) {
+  if (annualUnits > 0 && cents(input.discountPerPayer) > cents(input.annualPrice)) {
     reasons.push('Discount is larger than the annual first charge.');
   }
-  if (quarterlyUnits > 0 && input.discountPerPayer > input.quarterlyPrice) {
+  if (quarterlyUnits > 0 && cents(input.discountPerPayer) > cents(input.quarterlyPrice)) {
     reasons.push('Discount is larger than the quarterly first charge.');
   }
-  if (caaAnnual > input.acquisitionAllowanceCeiling) {
+  if (cents(caaAnnual) > cents(input.acquisitionAllowanceCeiling)) {
     reasons.push('Annual acquisition allowance is over the ceiling. Discount plus annual commission must fit.');
   }
-  if (caaQuarterly > input.acquisitionAllowanceCeiling) {
+  if (cents(caaQuarterly) > cents(input.acquisitionAllowanceCeiling)) {
     reasons.push('Quarterly acquisition allowance is over the ceiling. Discount plus both quarterly stages must fit.');
   }
   if (reasons.length > 0) {
@@ -352,11 +356,12 @@ export function evaluatePlanning(input: PlanningAssumptions): PlanningResult {
   const stageTwoCommission = first.units * input.standardQuarterlyStageTwo;
   const laterCommission = 0;
   const year1Cash = netCash + year1RenewalCash;
-  const year1Commission = stageOneCommission + stageTwoCommission;
+  const stageTwoInYear1 = first.calendarYear === 1 ? stageTwoCommission : 0;
+  const year1Commission = stageOneCommission + stageTwoInYear1;
   const year2AnnualChargeMonth = input.cohortStartMonth + 12;
   const year2AnnualRenewalCash =
     year2AnnualChargeMonth < 24 ? annualUnits * input.annualRenewalRate * input.annualPrice : 0;
-  const year2Commission = 0;
+  const year2Commission = first.calendarYear === 2 ? stageTwoCommission : 0;
 
   return {
     ok: true,

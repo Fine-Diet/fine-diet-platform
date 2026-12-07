@@ -142,6 +142,28 @@ describe('planning formulas', () => {
     expect(result.listCash).toBeCloseTo(2099.65, 2);
   });
 
+  test('stage-two commission follows the first renewal into year 2', () => {
+    const result = evaluatePlanning({ ...defaultPlanningAssumptions(), cohortStartMonth: 9 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.renewal.quarterlyCharges[0].calendarYear).toBe(2);
+    expect(result.renewal.year2Commission).toBeCloseTo(50.4, 6);
+    expect(result.renewal.year1Commission).toBeCloseTo(336, 6);
+    expect(result.contribution).toBeCloseTo(779.5731, 3);
+  });
+
+  test('an allowance that lands on the ceiling still calculates', () => {
+    const result = evaluatePlanning({
+      ...defaultPlanningAssumptions(),
+      discountPerPayer: 11.88,
+      standardQuarterlyStageTwo: 6.12,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.caaQuarterly).toBeCloseTo(24, 2);
+    expect(result.listCash).not.toBeNull();
+  });
+
   test('a discount above the first charge or the allowance ceiling blocks every money result', () => {
     const oversized = evaluatePlanning({ ...defaultPlanningAssumptions(), discountPerPayer: 70 });
     expect(oversized.ok).toBe(false);

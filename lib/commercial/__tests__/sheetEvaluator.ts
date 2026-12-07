@@ -422,6 +422,14 @@ export function evaluateWorkbook(sheets: EvalSheet[]): (sheet: string, ref: stri
       }
       return name === 'OR' ? bits.some(Boolean) : bits.every(Boolean);
     }
+    if (name === 'ROUND') {
+      const value = numberOf(evalExpr(args[0], sheet));
+      const digits = numberOf(evalExpr(args[1], sheet));
+      if (isError(value)) return value;
+      if (isError(digits)) return digits;
+      const factor = 10 ** digits;
+      return Math.round(value * factor) / factor;
+    }
     if (name === 'INT') {
       const value = numberOf(evalExpr(args[0], sheet));
       if (isError(value)) return value;

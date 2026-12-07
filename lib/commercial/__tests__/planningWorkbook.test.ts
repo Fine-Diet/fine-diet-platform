@@ -1,8 +1,3 @@
-import { spawnSync } from 'child_process';
-import fs from 'fs';
-import os from 'os';
-import path from 'path';
-
 import { describe, expect, test } from '@jest/globals';
 
 import { evaluateWorkbook, SheetError } from '@/lib/commercial/__tests__/sheetEvaluator';
@@ -64,15 +59,10 @@ describe('commercial planning workbook', () => {
   test('the workbook file is a spreadsheet package and its formulas match the accepted scenario', () => {
     const buffer = buildPlanningWorkbook();
     expect(buffer.subarray(0, 2).toString('utf8')).toBe('PK');
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'commercial-workbook-'));
-    const file = path.join(directory, 'fine-diet-commercial-planning-workbook.xlsx');
-    fs.writeFileSync(file, buffer);
-    const imported = spawnSync(
-      'python3',
-      ['-c', 'import zipfile,sys; bad=zipfile.ZipFile(sys.argv[1]).testzip(); sys.exit(0 if bad is None else 1)', file],
-      { encoding: 'utf8' },
-    );
-    expect(imported.status).toBe(0);
+    const packaged = unzipStore(buffer);
+    expect(packaged.get('[Content_Types].xml')).toContain('spreadsheetml.sheet.main+xml');
+    expect(packaged.get('xl/workbook.xml')).toContain('Annual plan');
+    expect(packaged.get('xl/worksheets/sheet8.xml')).toContain('SUMIF');
 
     const value = evaluateWorkbook(planningWorkbookSheets());
     expect(value('Assumptions', 'B2')).toBe('OK');
@@ -98,6 +88,23 @@ describe('commercial planning workbook', () => {
       (crossing('Offer economics', 'B8') as number) + (crossingCash as number),
       6,
     );
+    expect(crossing('Annual plan', 'B5')).toBe(0);
+
+    const late = evaluateWorkbook(withAssumption('B28', 9));
+    expect(late('Assumptions', 'B2')).toBe('OK');
+    expect(late('Subscription renewals', 'D15')).toBe(2);
+    expect(late('Annual plan', 'B2')).toBeCloseTo(336, 6);
+    expect(late('Annual plan', 'B5')).toBeCloseTo(50.4, 6);
+
+    const sheets = withAssumption('B8', 11.88);
+    const stageTwoCell = sheets.find((sheet) => sheet.name === 'Assumptions')?.cells.find((cell) => cell.ref === 'B17');
+    if (!stageTwoCell) throw new Error('Missing stage-two commission');
+    stageTwoCell.number = 6.12;
+    const onCeiling = evaluateWorkbook(sheets);
+    expect(onCeiling('Assumptions', 'C30')).toBe('OK');
+    expect(onCeiling('Assumptions', 'B2')).toBe('OK');
+    expect(onCeiling('Offer economics', 'B6')).toBeCloseTo(2099.65, 2);
+    expect(onCeiling('Offer economics', 'B8')).toBeCloseTo(2099.65 - 35 * 11.88, 2);
 
     const oversized = evaluateWorkbook(withAssumption('B8', 70));
     expect(oversized('Assumptions', 'C8')).toBe('BLOCKED');

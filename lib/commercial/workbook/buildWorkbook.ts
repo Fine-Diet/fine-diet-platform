@@ -40,9 +40,9 @@ export function planningWorkbookSheets(): Sheet[] {
   const moneyCheck = (cell: string) =>
     `IFERROR(IF(OR(NOT(ISNUMBER(${cell})),${cell}<0),"BLOCKED","OK"),"BLOCKED")`;
   const discountCheck =
-    'IFERROR(IF(OR(NOT(ISNUMBER(B8)),B8<0),"BLOCKED",IF(AND(B3*B4*B5>0,B8>B6),"BLOCKED",IF(AND(B3*B4*(1-B5)>0,B8>B7),"BLOCKED","OK"))),"BLOCKED")';
+    'IFERROR(IF(OR(NOT(ISNUMBER(B8)),B8<0),"BLOCKED",IF(AND(B3*B4*B5>0,ROUND(B8*100,0)>ROUND(B6*100,0)),"BLOCKED",IF(AND(B3*B4*(1-B5)>0,ROUND(B8*100,0)>ROUND(B7*100,0)),"BLOCKED","OK"))),"BLOCKED")';
   const allowanceCheck = (expression: string) =>
-    `IFERROR(IF(OR(NOT(ISNUMBER(B26)),${expression}>B26),"BLOCKED","OK"),"BLOCKED")`;
+    `IFERROR(IF(OR(NOT(ISNUMBER(B26)),ROUND((${expression})*100,0)>ROUND(B26*100,0)),"BLOCKED","OK"),"BLOCKED")`;
 
   const assumptions: Sheet = {
     name: 'Assumptions',
@@ -303,8 +303,13 @@ export function planningWorkbookSheets(): Sheet[] {
           "'Offer economics'!B8+SUMIF('Subscription renewals'!D15:D21,1,'Subscription renewals'!F15:F21)",
         ),
       },
-      { ref: 'A2', text: 'Year 1 commission allowance' },
-      { ref: 'B2', formula: blank("'Quarterly plan'!C6") },
+      { ref: 'A2', text: 'Year 1 commission allowance (acquisition, plus stage two when that renewal is charged in year 1)' },
+      {
+        ref: 'B2',
+        formula: blank(
+          "'Affiliate economics'!B3+IF('Subscription renewals'!D15=1,'Subscription renewals'!B6,0)",
+        ),
+      },
       { ref: 'A3', text: 'Year 2 annual renewal cash (no further annual commission)' },
       { ref: 'B3', formula: blank("'Offer economics'!B4*Assumptions!B19*Assumptions!B6") },
       { ref: 'A4', text: 'Year 2 quarterly renewal cash (every charge dated in year 2)' },
@@ -312,8 +317,11 @@ export function planningWorkbookSheets(): Sheet[] {
         ref: 'B4',
         formula: blank("SUMIF('Subscription renewals'!D15:D21,2,'Subscription renewals'!F15:F21)"),
       },
-      { ref: 'A5', text: 'Year 2 commission' },
-      { ref: 'B5', formula: blank('0') },
+      { ref: 'A5', text: 'Year 2 commission (stage two when the first renewal is charged in year 2)' },
+      {
+        ref: 'B5',
+        formula: blank("IF('Subscription renewals'!D15=2,'Subscription renewals'!B6,0)"),
+      },
       {
         ref: 'A7',
         text: 'Annual buyers do not pay again in year 1. A later annual renewal is not a second commission.',
@@ -435,7 +443,7 @@ function renderValidation(validation: Validation): string {
   }
   if (validation.kind === 'discount') {
     const formula = xmlEscape(
-      'AND(ISNUMBER(B8),B8>=0,OR(B3*B4*B5<=0,B8<=B6),OR(B3*B4*(1-B5)<=0,B8<=B7),B8+B15<=B26,B8+B16+B17<=B26)',
+      'AND(ISNUMBER(B8),B8>=0,OR(B3*B4*B5<=0,ROUND(B8*100,0)<=ROUND(B6*100,0)),OR(B3*B4*(1-B5)<=0,ROUND(B8*100,0)<=ROUND(B7*100,0)),ROUND((B8+B15)*100,0)<=ROUND(B26*100,0),ROUND((B8+B16+B17)*100,0)<=ROUND(B26*100,0))',
     );
     return `<dataValidation type="custom" allowBlank="false" showErrorMessage="1" errorTitle="Invalid discount" error="The discount must be zero or more, must not exceed a cohort's first charge, and must fit the acquisition allowance ceiling." sqref="${validation.ref}"><formula1>${formula}</formula1></dataValidation>`;
   }
