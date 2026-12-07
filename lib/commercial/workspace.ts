@@ -44,6 +44,7 @@ async function loadCommercialState(): Promise<{ ok: true; state: CommercialState
     const message =
       error instanceof Error ? error.message : 'The commercial store could not be read. It was not overwritten.';
     persistenceBlockedReason = message;
+    if (isOperationalCommercialEnvironment()) state = createEmptyOperationalState();
     return { ok: false, message };
   }
 }

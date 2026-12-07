@@ -806,4 +806,36 @@ describe('operational persistence', () => {
       }),
     ).toThrow(/outside the existing Fine Diet project/);
   });
+
+  test('a failed operational read stays empty when the module started on the fixture', async () => {
+    delete process.env.COMMERCIAL_PERSISTENCE;
+    await resetCommercialWorkspace();
+    const fixture = await getCommercialState();
+    expect(fixture.amounts.some((row) => row.amountCents === 7999)).toBe(true);
+
+    process.env.COMMERCIAL_PERSISTENCE = 'fine_diet';
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    delete process.env.SUPABASE_DB_URL;
+
+    const desk = await partnerDesk({ role: 'user', authUserId: 'fd-staging-member', previewPartnerId: null });
+    expect(desk.closed).toBe('unsuccessful');
+    expect(desk.partner).toBeNull();
+    expect(desk.agreements).toEqual([]);
+
+    const emptied = await getCommercialState();
+    expect(emptied.persistence).toBe('fine_diet');
+    expect(emptied.offers).toEqual([]);
+    expect(emptied.checkouts).toEqual([]);
+    expect(emptied.amounts).toEqual([]);
+    expect(emptied.amounts.some((row) => row.amountCents === 7999)).toBe(false);
+
+    const view = await buildOperationalView({}, '2026-12-06T18:00:00.000Z');
+    expect(view.reconciliation.confirmedChargeCents).toBe(0);
+    expect(view.reconciliation.collectedCashCents).toBeNull();
+    expect(view.reconciliation.usesListPrice).toBe(false);
+    const persistence = await commercialPersistence();
+    expect(persistence.kind).toBe('fine_diet');
+    expect(persistence.durable).toBe(false);
+    expect(persistence.blocked).toMatch(/No fixture was written/);
+  });
 });
