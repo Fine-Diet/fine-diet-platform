@@ -71,6 +71,7 @@ describe('commercial planning workbook', () => {
     expect(value('Offer economics', 'B6')).toBeCloseTo(2099.65, 2);
     expect(value('Affiliate economics', 'B3')).toBeCloseTo(336, 2);
     expect(value('Operating costs', 'B10')).toBeCloseTo(779.5731, 3);
+    expect(value('Operating costs', 'B10')).toBeGreaterThan(0);
     expect(value('Annual plan', 'B4')).toBeCloseTo(118.404550656, 6);
     expect([18, 19, 20, 21].map((row) => value('Subscription renewals', `C${row}`))).toEqual([12, 15, 18, 21]);
     expect([18, 19, 20, 21].map((row) => value('Subscription renewals', `D${row}`))).toEqual([2, 2, 2, 2]);

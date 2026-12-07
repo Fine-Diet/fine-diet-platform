@@ -15,6 +15,11 @@ import {
   insertAssessmentEventsAcceptingEitherShape,
 } from '@/lib/commercial/assessmentEvents';
 import { closeCommercialPostgresPool } from '@/lib/commercial/store/postgresStore';
+import {
+  assertDestructiveTestHost,
+  fixtureInitializationAllowed,
+  missingStoredIds,
+} from '@/lib/commercial/store/safety';
 import { SYNTHETIC_STORE_SLOT } from '@/lib/commercial/store/syntheticStore';
 import type { CommercialState } from '@/lib/commercial/types';
 import { createFixtureState } from '@/lib/commercial/fixtures';
@@ -25,6 +30,7 @@ import {
   getCommercialState,
   listOffers,
   partnerDesk,
+  partnerDeskHttpStatus,
   reloadCommercialWorkspace,
   resetCommercialWorkspace,
 } from '@/lib/commercial/workspace';
@@ -84,7 +90,9 @@ describe('planning formulas', () => {
     expect(result.delivery).toBeCloseTo(735, 2);
     expect(result.trialCost).toBeCloseTo(100, 2);
     expect(result.contribution).toBeCloseTo(779.5731, 3);
+    expect(result.contribution).toBeGreaterThan(0);
     expect(result.display.contribution).toBe(779.57);
+    expect(result.display.contribution).toBeGreaterThan(0);
     expect(result.operatingMargin).toBeNull();
     expect(result.renewal.laterCommission).toBe(0);
     expect(result.renewal.fourQuarterComparison).toBeCloseTo(119.96, 2);
@@ -270,11 +278,21 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(canManageCommercial('admin')).toBe(true);
     expect(canManageCommercial('editor')).toBe(false);
     const partners = fixture.partners;
-    expect(visiblePartnerIds(partners, { role: 'editor', authUserId: 'auth_synthetic_harbor' }).ids).toEqual([]);
+    expect(visiblePartnerIds(partners, { role: 'editor', authUserId: 'auth_synthetic_harbor' })).toEqual({
+      mode: 'unauthorized',
+      ids: [],
+    });
     expect(
       visiblePartnerIds(partners, { role: 'user', authUserId: 'auth_synthetic_harbor' }).ids,
     ).toEqual(['partner-harbor']);
+    const editor = await partnerDesk({ role: 'editor', authUserId: 'auth_synthetic_harbor' });
+    expect(editor.closed).toBe('unauthorized');
+    expect(editor.partner).toBeNull();
+    expect(editor.agreements).toEqual([]);
+    expect(JSON.stringify(editor)).not.toContain('Harbor');
+    expect(partnerDeskHttpStatus(editor)).toBe(403);
     const harbor = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_harbor' });
+    expect(harbor.closed).toBeNull();
     expect(harbor.partner?.id).toBe('partner-harbor');
     expect(harbor.agreements).toHaveLength(0);
     expect(harbor.payments.owedCents).toBeNull();
@@ -284,6 +302,7 @@ describe('reconciliation, traffic, and partner access', () => {
       authUserId: 'admin',
       previewPartnerId: 'partner-northwind',
     });
+    expect(northwind.closed).toBeNull();
     expect(northwind.mode).toBe('admin_preview');
     expect(northwind.partner?.id).toBe('partner-northwind');
     expect(northwind.performance.attributedCheckouts).toBeNull();
@@ -524,6 +543,58 @@ describe('synthetic store sharing and reset', () => {
     process.env.NEXT_RUNTIME = 'edge';
     await expect(resetCommercialWorkspace()).rejects.toThrow(/refused/);
     delete process.env.NEXT_RUNTIME;
+  });
+
+  test('an ambiguous link or a failed read returns no partner records', async () => {
+    await resetCommercialWorkspace();
+    const harbor = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_harbor' });
+    expect(harbor.partner?.displayName).toContain('Harbor');
+
+    const host = globalThis as typeof globalThis & { [SYNTHETIC_STORE_SLOT]?: { state: CommercialState } };
+    const slot = host[SYNTHETIC_STORE_SLOT];
+    const copy = structuredClone(slot!.state);
+    const extra = structuredClone(copy.partners.find((partner) => partner.id === 'partner-harbor')!);
+    extra.id = 'partner-harbor-duplicate';
+    copy.partners.push(extra);
+    slot!.state = copy;
+
+    const ambiguous = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_harbor' });
+    expect(ambiguous.closed).toBe('ambiguous');
+    expect(ambiguous.partner).toBeNull();
+    expect(ambiguous.agreements).toEqual([]);
+    expect(ambiguous.resources).toEqual([]);
+    expect(JSON.stringify(ambiguous)).not.toContain('Harbor');
+    expect(partnerDeskHttpStatus(ambiguous)).toBe(409);
+
+    const unnamed = await partnerDesk({ role: 'admin', authUserId: 'admin' });
+    expect(unnamed.closed).toBe('unauthorized');
+    expect(unnamed.partner).toBeNull();
+    expect(partnerDeskHttpStatus(unnamed)).toBe(403);
+
+    process.env.COMMERCIAL_STORE = 'local_postgres';
+    process.env.COMMERCIAL_PGHOST = '/tmp/commercial-partner-unreadable-socket';
+    process.env.COMMERCIAL_PGUSER = 'nobody';
+    process.env.COMMERCIAL_PGDATABASE = 'none';
+    await closeCommercialPostgresPool();
+    const failed = await partnerDesk({ role: 'user', authUserId: 'auth_synthetic_northwind' });
+    expect(failed.closed).toBe('unsuccessful');
+    expect(failed.partner).toBeNull();
+    expect(failed.agreements).toEqual([]);
+    expect(JSON.stringify(failed)).not.toContain('partner-harbor');
+    expect(JSON.stringify(failed)).not.toContain('Northwind');
+    expect(JSON.stringify(failed)).not.toContain('Harbor');
+    expect(partnerDeskHttpStatus(failed)).toBe(503);
+  });
+
+  test('fixture initialization is refused once any stored row exists', () => {
+    expect(fixtureInitializationAllowed([0, 0, 0])).toBe(true);
+    expect(fixtureInitializationAllowed([0, 1])).toBe(false);
+    expect(missingStoredIds(['audit-stored-probe'], ['audit-seed'])).toEqual(['audit-stored-probe']);
+    expect(missingStoredIds(['audit-stored-probe'], ['audit-stored-probe', 'audit-2'])).toEqual([]);
+    expect(() => assertDestructiveTestHost('127.0.0.1')).toThrow(/loopback/);
+    expect(() => assertDestructiveTestHost('localhost')).toThrow(/loopback/);
+    expect(() => assertDestructiveTestHost('::1')).toThrow(/loopback/);
+    expect(() => assertDestructiveTestHost('/tmp/nds01a_abcdef0123456789/sock')).not.toThrow();
   });
 
   test('reset does not write fixtures when COMMERCIAL_PGHOST is exported', async () => {

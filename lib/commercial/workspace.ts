@@ -29,14 +29,22 @@ import type {
 let state: CommercialState = createFixtureState();
 let persistenceBlockedReason: string | null = null;
 
-async function refreshFromStore(): Promise<void> {
+async function loadCommercialState(): Promise<{ ok: true; state: CommercialState } | { ok: false; message: string }> {
   try {
-    state = await commercialStore().load();
+    const loaded = await commercialStore().load();
+    state = loaded;
     persistenceBlockedReason = null;
+    return { ok: true, state: loaded };
   } catch (error) {
-    persistenceBlockedReason =
+    const message =
       error instanceof Error ? error.message : 'The commercial store could not be read. It was not overwritten.';
+    persistenceBlockedReason = message;
+    return { ok: false, message };
   }
+}
+
+async function refreshFromStore(): Promise<void> {
+  await loadCommercialState();
 }
 
 export async function resetCommercialWorkspace(): Promise<void> {
@@ -392,13 +400,61 @@ export function agreementSha256(body: string): string {
   return sha256(body);
 }
 
+function closedDesk(
+  closed: 'unsuccessful' | 'ambiguous' | 'unauthorized',
+  reason: string,
+): PartnerDeskSlice {
+  return {
+    mode: 'unavailable',
+    closed,
+    closedReason: reason,
+    partner: null,
+    agreements: [],
+    signoffs: [],
+    resources: [],
+    performance: { attributedCheckouts: null, clicks: null, reason },
+    payments: commissionVisibility(null),
+    paymentHistory: [],
+    paymentHistoryReason: reason,
+    automations: [],
+  };
+}
+
+export function partnerDeskHttpStatus(desk: PartnerDeskSlice): 200 | 403 | 409 | 503 {
+  if (desk.closed === 'unauthorized') return 403;
+  if (desk.closed === 'ambiguous') return 409;
+  if (desk.closed === 'unsuccessful') return 503;
+  return 200;
+}
+
 export async function partnerDesk(viewer: PartnerViewer): Promise<PartnerDeskSlice> {
-  await refreshFromStore();
-  const visible = visiblePartnerIds(state.partners, viewer);
-  const partner = state.partners.find((item) => visible.ids.includes(item.id)) ?? null;
+  const loaded = await loadCommercialState();
+  if (!loaded.ok) {
+    return closedDesk(
+      'unsuccessful',
+      'The partner desk could not be read. No partner records were returned.',
+    );
+  }
+  const current = loaded.state;
+  const visible = visiblePartnerIds(current.partners, viewer);
+  if (visible.mode === 'unauthorized') {
+    return closedDesk(
+      'unauthorized',
+      'This sign-in cannot read a partner desk. No partner records were returned.',
+    );
+  }
+  if (visible.mode === 'ambiguous') {
+    return closedDesk(
+      'ambiguous',
+      'More than one partner matches this sign-in. No partner records were returned.',
+    );
+  }
+  const partner = current.partners.find((item) => visible.ids.includes(item.id)) ?? null;
   if (!partner) {
     return {
       mode: visible.mode === 'admin_preview' ? 'admin_preview' : 'none',
+      closed: null,
+      closedReason: null,
       partner: null,
       agreements: [],
       signoffs: [],
@@ -414,14 +470,16 @@ export async function partnerDesk(viewer: PartnerViewer): Promise<PartnerDeskSli
       automations: [],
     };
   }
-  const agreements = state.agreements.filter((item) => item.partnerId === partner.id);
+  const agreements = current.agreements.filter((item) => item.partnerId === partner.id);
   const agreementIds = new Set(agreements.map((item) => item.id));
   return {
     mode: visible.mode === 'admin_preview' ? 'admin_preview' : 'self',
+    closed: null,
+    closedReason: null,
     partner,
     agreements,
-    signoffs: state.signoffs.filter((item) => agreementIds.has(item.agreementVersionId)),
-    resources: state.resources.filter((item) => item.partnerId === partner.id),
+    signoffs: current.signoffs.filter((item) => agreementIds.has(item.agreementVersionId)),
+    resources: current.resources.filter((item) => item.partnerId === partner.id),
     performance: {
       attributedCheckouts: null,
       clicks: null,
@@ -432,7 +490,7 @@ export async function partnerDesk(viewer: PartnerViewer): Promise<PartnerDeskSli
     paymentHistory: [],
     paymentHistoryReason:
       'Affiliate Payout owns the ledger. This desk has no payout lines to list. Owed and paid stay blank until that ledger supplies a contract.',
-    automations: state.automations.filter((item) => item.delivery === 'disabled_this_milestone'),
+    automations: current.automations.filter((item) => item.delivery === 'disabled_this_milestone'),
   };
 }
 

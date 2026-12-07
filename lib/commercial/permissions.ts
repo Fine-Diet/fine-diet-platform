@@ -41,21 +41,25 @@ export interface PartnerViewer {
 }
 
 /**
- * A partner sees only rows linked to their auth user.
+ * A partner sees only the one row linked to their auth user.
  * An admin may preview one partner at a time. That preview is labeled.
- * Editors, staff, coaches, and other partners receive nothing.
+ * More than one match is ambiguous and returns no ids.
+ * Editors, staff, coaches, and unsigned viewers are unauthorized and receive no ids.
  */
 export function visiblePartnerIds(
   partners: Array<{ id: string; authUserId: string | null }>,
   viewer: PartnerViewer,
-): { mode: 'self' | 'admin_preview' | 'none'; ids: string[] } {
+): { mode: 'self' | 'admin_preview' | 'none' | 'ambiguous' | 'unauthorized'; ids: string[] } {
   if (viewer.role === 'admin' && viewer.previewPartnerId) {
     const match = partners.filter((partner) => partner.id === viewer.previewPartnerId);
+    if (match.length > 1) return { mode: 'ambiguous', ids: [] };
     return { mode: 'admin_preview', ids: match.map((partner) => partner.id) };
   }
   // Editors, staff, and coaches keep the CMS roles they already have.
   // A partner desk is only for a member account linked to that partner.
-  if (viewer.role !== 'user' || !viewer.authUserId) return { mode: 'none', ids: [] };
+  if (viewer.role !== 'user' || !viewer.authUserId) return { mode: 'unauthorized', ids: [] };
   const mine = partners.filter((partner) => partner.authUserId === viewer.authUserId);
-  return { mode: mine.length > 0 ? 'self' : 'none', ids: mine.map((partner) => partner.id) };
+  if (mine.length > 1) return { mode: 'ambiguous', ids: [] };
+  if (mine.length === 0) return { mode: 'none', ids: [] };
+  return { mode: 'self', ids: [mine[0].id] };
 }

@@ -4,10 +4,24 @@ import path from 'path';
 
 import { describe, expect, test, afterAll } from '@jest/globals';
 
+import { createFixtureState } from '@/lib/commercial/fixtures';
 import { applyCommercialAction, getCommercialState } from '@/lib/commercial/workspace';
-import { assertDisposablePostgresHost } from '@/lib/commercial/store/safety';
-import { closeCommercialPostgresPool } from '@/lib/commercial/store/postgresStore';
+import { assertDestructiveTestHost, assertDisposablePostgresHost, COMMERCIAL_TABLES } from '@/lib/commercial/store/safety';
+import { closeCommercialPostgresPool, postgresStore } from '@/lib/commercial/store/postgresStore';
 import { startLocalCluster, type LocalCluster } from '@/test/localdb/localPostgres';
+import { assertGuardedLocalTarget } from '@/test/localdb/localTargetGuard';
+
+async function requireRunOwnedDisposable(cluster: LocalCluster): Promise<void> {
+  assertDestructiveTestHost(cluster.socketDirectory);
+  assertDestructiveTestHost(cluster.descriptor.host);
+  expect(cluster.descriptor.host.startsWith('/')).toBe(true);
+  const client = await cluster.connect();
+  try {
+    await assertGuardedLocalTarget(client, cluster.descriptor);
+  } finally {
+    await client.end();
+  }
+}
 
 describe('disposable local postgres store', () => {
   let cluster: LocalCluster | null = null;
@@ -26,10 +40,14 @@ describe('disposable local postgres store', () => {
     expect(() => assertDisposablePostgresHost('https://example.supabase.co')).toThrow(/hosted/);
     expect(() => assertDisposablePostgresHost('postgresql://postgres:secret@db.example.com/postgres')).toThrow(/hosted/);
     expect(() => assertDisposablePostgresHost('db.internal.example')).toThrow(/loopback/);
+    expect(() => assertDisposablePostgresHost('127.0.0.1')).not.toThrow();
+    expect(() => assertDestructiveTestHost('127.0.0.1')).toThrow(/loopback/);
+    expect(() => assertDestructiveTestHost('localhost')).toThrow(/loopback/);
   });
 
   test('a second process reads the local database and no JSON file is written', async () => {
     cluster = await startLocalCluster();
+    await requireRunOwnedDisposable(cluster);
     const client = await cluster.connect();
     try {
       const root = path.join(process.cwd(), 'scripts/sql/commercial');
@@ -48,6 +66,56 @@ describe('disposable local postgres store', () => {
     process.env.COMMERCIAL_PGDATABASE = cluster.descriptor.database;
     delete process.env.COMMERCIAL_WORKSPACE_FILE;
     await closeCommercialPostgresPool();
+
+    const probe = await cluster.connect();
+    try {
+      await probe.query(
+        `INSERT INTO public.commercial_audit (id, at, actor, action, detail)
+         VALUES ('audit-stored-probe', '2026-01-15T00:00:00Z', 'stored-writer', 'record_fact', 'kept')`,
+      );
+      await probe.query(
+        `INSERT INTO public.commercial_renewal_facts (id, offer_key, term_started_at, renewed, source)
+         VALUES ('renewal-stored-probe', 'stored-offer', '2026-01-15T00:00:00Z', TRUE, 'stored_renewal_fact')`,
+      );
+    } finally {
+      await probe.end();
+    }
+
+    const preserved = await getCommercialState();
+    expect(preserved.offers.some((offer) => offer.id === 'offer-nutrition-os')).toBe(false);
+    expect(preserved.audit.map((event) => event.id)).toEqual(['audit-stored-probe']);
+    expect(preserved.renewals.map((renewal) => renewal.id)).toEqual(['renewal-stored-probe']);
+    const fixture = createFixtureState();
+    fixture.persistence = 'local_postgres';
+    await expect(postgresStore.save(fixture)).rejects.toThrow(/will not overwrite stored facts or audit history/);
+    const afterRefusal = await cluster.connect();
+    try {
+      const stillThere = await afterRefusal.query<{ id: string }>(
+        `SELECT id FROM public.commercial_audit WHERE id = 'audit-stored-probe'`,
+      );
+      expect(stillThere.rows.map((row) => row.id)).toEqual(['audit-stored-probe']);
+    } finally {
+      await afterRefusal.end();
+    }
+
+    const kept = await applyCommercialAction(
+      { type: 'create_offer', name: 'Preserve facts', category: 'Nutrition OS', actor: 'preserve' },
+      '2026-12-06T21:00:30.000Z',
+    );
+    expect(kept.ok).toBe(true);
+    const afterWrite = await getCommercialState();
+    expect(afterWrite.offers.map((offer) => offer.name)).toEqual(['Preserve facts']);
+    expect(afterWrite.audit.some((event) => event.id === 'audit-stored-probe')).toBe(true);
+    expect(afterWrite.renewals.some((renewal) => renewal.id === 'renewal-stored-probe')).toBe(true);
+    expect(afterWrite.audit.some((event) => event.id === 'audit-seed')).toBe(false);
+
+    await requireRunOwnedDisposable(cluster);
+    const clearer = await cluster.connect();
+    try {
+      await clearer.query(`TRUNCATE ${COMMERCIAL_TABLES.map((table) => `public.${table}`).join(', ')}`);
+    } finally {
+      await clearer.end();
+    }
 
     const saved = await applyCommercialAction(
       { type: 'create_offer', name: 'Local database check', category: 'Media & Sponsorships', actor: 'admin' },
@@ -127,6 +195,7 @@ main().catch((error) => { console.error(error); process.exit(2); });`,
       await expect(
         reader.query(`UPDATE public.commercial_price_versions SET stripe_price_id = 'price_live' WHERE id = 'price-nos-annual-v1'`),
       ).rejects.toThrow(/commercial_prices_not_activated/);
+      await requireRunOwnedDisposable(cluster);
       const rollback = fs.readFileSync(path.join(process.cwd(), 'scripts/sql/commercial/099_rollback_draft.sql'), 'utf8');
       await reader.query(rollback);
       const left = await reader.query(

@@ -32,18 +32,24 @@ export function PartnerDeskView({
         </nav>
       </header>
       <main className="mx-auto max-w-3xl px-6 py-8">
-        {desk.mode === 'admin_preview' && (
+        {desk.closed && (
+          <section>
+            <h1 className="text-3xl font-semibold">Partner desk unavailable</h1>
+            <p className="mt-3 text-brand-700">{desk.closedReason}</p>
+          </section>
+        )}
+        {!desk.closed && desk.mode === 'admin_preview' && (
           <p className="mb-4 rounded-md bg-neutral-900 px-4 py-3 text-sm text-brand-50">
             Admin preview of one partner. This is not that partner’s session.
           </p>
         )}
-        {!desk.partner && (
+        {!desk.closed && !desk.partner && (
           <section>
             <h1 className="text-3xl font-semibold">No partner profile</h1>
             <p className="mt-3 text-brand-700">This account is not linked to a partner record, so there is nothing to show. Other partners’ agreements and payments stay hidden.</p>
           </section>
         )}
-        {desk.partner && section === 'home' && (
+        {!desk.closed && desk.partner && section === 'home' && (
           <section className="space-y-4">
             <h1 className="text-3xl font-semibold">{desk.partner.displayName}</h1>
             <p>Relationship: {desk.partner.partnership === 'affiliate' ? 'Affiliate' : 'Non-commission partner'}.</p>
@@ -53,7 +59,7 @@ export function PartnerDeskView({
             <p className="text-sm text-brand-700">Notices are disabled. Nothing is sent from this desk.</p>
           </section>
         )}
-        {desk.partner && section === 'performance' && (
+        {!desk.closed && desk.partner && section === 'performance' && (
           <section className="space-y-3">
             <h1 className="text-3xl font-semibold">Performance</h1>
             <p>Attributed checkouts: unavailable.</p>
@@ -62,7 +68,7 @@ export function PartnerDeskView({
             <p className="text-sm text-brand-700">Company checkout totals are not shown here, including when this partner’s own attribution is unavailable.</p>
           </section>
         )}
-        {desk.partner && section === 'payments' && (
+        {!desk.closed && desk.partner && section === 'payments' && (
           <section className="space-y-3">
             <h1 className="text-3xl font-semibold">Payments</h1>
             <p>Amount owed: {desk.payments.owedCents == null ? 'unavailable' : desk.payments.owedCents}.</p>
@@ -75,7 +81,7 @@ export function PartnerDeskView({
             <button type="button" disabled className="rounded-md bg-brand-100 px-3 py-2 text-sm text-brand-700">Payout controls are not part of this desk</button>
           </section>
         )}
-        {desk.partner && section === 'agreement' && (
+        {!desk.closed && desk.partner && section === 'agreement' && (
           <section>
             <h1 className="text-3xl font-semibold">Agreement</h1>
             {desk.agreements.length === 0 ? (

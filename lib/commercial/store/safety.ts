@@ -63,7 +63,10 @@ export function assertSafeCommercialState(value: unknown): asserts value is Comm
 
 /**
  * Disposable local Postgres only.
- * A socket directory or loopback host is accepted. Hosted URLs and other hosts are refused.
+ * A socket directory or loopback host is accepted for an ordinary read.
+ * Hosted URLs and other hosts are refused.
+ * A loopback host is not enough for a destructive test. Those call
+ * `assertDestructiveTestHost` and then the run-owned cluster guard.
  */
 export function assertDisposablePostgresHost(host: string): void {
   const value = host.trim();
@@ -85,4 +88,62 @@ export function assertDisposablePostgresHost(host: string): void {
   if (!socket && !loopback) {
     throw new Error('Commercial persistence only accepts a local socket directory or a loopback host.');
   }
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
+
+/**
+ * Destructive tests drop or replace rows. A loopback address can be a tunnel
+ * or another database, so it is refused before any connection.
+ * The caller still has to prove the socket belongs to this run's cluster.
+ */
+export function assertDestructiveTestHost(host: string): void {
+  const value = host.trim();
+  const lower = value.toLowerCase();
+  const loopback = LOOPBACK_HOSTS.has(lower) || lower.startsWith('127.');
+  if (!value || loopback || value.includes('://') || value.includes(':')) {
+    throw new Error(
+      'A destructive commercial test refuses a loopback host. Verify this run’s disposable cluster before dropping or replacing rows.',
+    );
+  }
+  if (!value.startsWith('/')) {
+    throw new Error(
+      'A destructive commercial test requires the run-owned socket directory. A loopback host is not enough.',
+    );
+  }
+}
+
+/** Every commercial table `replaceState` deletes. Fixture init is allowed only when all are empty. */
+export const COMMERCIAL_TABLES = [
+  'commercial_signoffs',
+  'commercial_agreements',
+  'commercial_resources',
+  'commercial_audit',
+  'commercial_automation_specs',
+  'commercial_assessment_observations',
+  'commercial_page_views',
+  'commercial_landings',
+  'commercial_amount_facts',
+  'commercial_checkout_facts',
+  'commercial_renewal_facts',
+  'commercial_cost_lines',
+  'commercial_subscription_counts',
+  'commercial_customers',
+  'commercial_kpi_targets',
+  'commercial_price_versions',
+  'commercial_partners',
+  'commercial_offers',
+] as const;
+
+export function fixtureInitializationAllowed(rowCounts: Iterable<number>): boolean {
+  for (const count of rowCounts) {
+    if (count > 0) return false;
+  }
+  return true;
+}
+
+/** Stored fact and audit ids that a later save must still contain. */
+export function missingStoredIds(existingIds: readonly string[], incomingIds: readonly string[]): string[] {
+  const incoming = new Set(incomingIds);
+  return existingIds.filter((id) => !incoming.has(id));
 }

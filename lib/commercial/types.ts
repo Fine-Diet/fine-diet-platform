@@ -187,7 +187,10 @@ export interface CommercialState {
 }
 
 export interface PartnerDeskSlice {
-  mode: 'self' | 'admin_preview' | 'none';
+  mode: 'self' | 'admin_preview' | 'none' | 'unavailable';
+  /** Set when the read did not succeed. Partner rows stay empty. */
+  closed: null | 'unsuccessful' | 'ambiguous' | 'unauthorized';
+  closedReason: string | null;
   partner: PartnerRecord | null;
   agreements: AgreementVersion[];
   signoffs: SignoffRecord[];

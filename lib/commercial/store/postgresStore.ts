@@ -1,7 +1,13 @@
 import { Pool, type PoolClient } from 'pg';
 
 import { createFixtureState } from '@/lib/commercial/fixtures';
-import { assertDisposablePostgresHost, assertSafeCommercialState } from '@/lib/commercial/store/safety';
+import {
+  assertDisposablePostgresHost,
+  assertSafeCommercialState,
+  COMMERCIAL_TABLES,
+  fixtureInitializationAllowed,
+  missingStoredIds,
+} from '@/lib/commercial/store/safety';
 import type {
   AgreementVersion,
   AuditEvent,
@@ -114,8 +120,10 @@ export const postgresStore = {
 };
 
 async function readDraft(client: PoolClient): Promise<CommercialState> {
-  const count = await client.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM public.commercial_offers');
-  if ((count.rows[0]?.n ?? 0) === 0) {
+  const counts = await client.query<{ n: number }>(
+    `SELECT (${COMMERCIAL_TABLES.map((table) => `(SELECT COUNT(*) FROM public.${table})`).join(' + ')})::int AS n`,
+  );
+  if (fixtureInitializationAllowed([counts.rows[0]?.n ?? 0])) {
     const fixture = createFixtureState();
     fixture.persistence = 'local_postgres';
     assertSafeCommercialState(fixture);
@@ -231,28 +239,49 @@ async function readState(client: PoolClient): Promise<CommercialState> {
   return state;
 }
 
+const PROTECTED_ROWS: Array<{ table: string; ids: (state: CommercialState) => string[] }> = [
+  { table: 'commercial_offers', ids: (state) => state.offers.map((row) => row.id) },
+  { table: 'commercial_price_versions', ids: (state) => state.offers.flatMap((offer) => offer.prices.map((row) => row.id)) },
+  { table: 'commercial_partners', ids: (state) => state.partners.map((row) => row.id) },
+  { table: 'commercial_agreements', ids: (state) => state.agreements.map((row) => row.id) },
+  { table: 'commercial_signoffs', ids: (state) => state.signoffs.map((row) => row.id) },
+  { table: 'commercial_resources', ids: (state) => state.resources.map((row) => row.id) },
+  { table: 'commercial_automation_specs', ids: (state) => state.automations.map((row) => row.id) },
+  { table: 'commercial_audit', ids: (state) => state.audit.map((row) => row.id) },
+  { table: 'commercial_checkout_facts', ids: (state) => state.checkouts.map((row) => row.id) },
+  { table: 'commercial_amount_facts', ids: (state) => state.amounts.map((row) => row.id) },
+  { table: 'commercial_page_views', ids: (state) => state.pageViews.map((row) => row.id) },
+  { table: 'commercial_landings', ids: (state) => state.landings.map((row) => row.id) },
+  { table: 'commercial_assessment_observations', ids: (state) => state.assessments.map((row) => row.id) },
+  { table: 'commercial_customers', ids: (state) => state.customers.map((row) => row.id) },
+  { table: 'commercial_subscription_counts', ids: (state) => state.subscriptions.map((row) => `sub-${row.status}`) },
+  { table: 'commercial_cost_lines', ids: (state) => state.costs.map((row) => row.id) },
+  { table: 'commercial_renewal_facts', ids: (state) => state.renewals.map((row) => row.id) },
+];
+
+async function assertReplacementKeepsStoredFacts(client: PoolClient, state: CommercialState): Promise<void> {
+  const existing = await client.query<{ table_name: string; id: string }>(
+    PROTECTED_ROWS.map((item) => `SELECT '${item.table}' AS table_name, id FROM public.${item.table}`).join(
+      ' UNION ALL ',
+    ),
+  );
+  const missing: string[] = [];
+  for (const item of PROTECTED_ROWS) {
+    const stored = existing.rows.filter((row) => row.table_name === item.table).map((row) => row.id);
+    for (const id of missingStoredIds(stored, item.ids(state))) {
+      missing.push(`${item.table}:${id}`);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Fixture initialization will not overwrite stored facts or audit history (${missing.slice(0, 5).join(', ')}). Nothing was overwritten.`,
+    );
+  }
+}
+
 async function replaceState(client: PoolClient, state: CommercialState): Promise<void> {
-  const tables = [
-    'commercial_signoffs',
-    'commercial_agreements',
-    'commercial_resources',
-    'commercial_audit',
-    'commercial_automation_specs',
-    'commercial_assessment_observations',
-    'commercial_page_views',
-    'commercial_landings',
-    'commercial_amount_facts',
-    'commercial_checkout_facts',
-    'commercial_renewal_facts',
-    'commercial_cost_lines',
-    'commercial_subscription_counts',
-    'commercial_customers',
-    'commercial_kpi_targets',
-    'commercial_price_versions',
-    'commercial_partners',
-    'commercial_offers',
-  ];
-  for (const table of tables) {
+  await assertReplacementKeepsStoredFacts(client, state);
+  for (const table of COMMERCIAL_TABLES) {
     await client.query(`DELETE FROM public.${table}`);
   }
   for (const offer of state.offers) {
