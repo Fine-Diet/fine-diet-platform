@@ -141,9 +141,3 @@ export function fixtureInitializationAllowed(rowCounts: Iterable<number>): boole
   }
   return true;
 }
-
-/** Stored fact and audit ids that a later save must still contain. */
-export function missingStoredIds(existingIds: readonly string[], incomingIds: readonly string[]): string[] {
-  const incoming = new Set(incomingIds);
-  return existingIds.filter((id) => !incoming.has(id));
-}

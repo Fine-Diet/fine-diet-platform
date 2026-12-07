@@ -77,6 +77,22 @@ describe('disposable local postgres store', () => {
         `INSERT INTO public.commercial_renewal_facts (id, offer_key, term_started_at, renewed, source)
          VALUES ('renewal-stored-probe', 'stored-offer', '2026-01-15T00:00:00Z', TRUE, 'stored_renewal_fact')`,
       );
+      await probe.query(
+        `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, auth_user_id)
+         VALUES ('partner-stored', 'Stored Partner', 'organization', 'non_commission', 'active', NULL)`,
+      );
+      await probe.query(
+        `INSERT INTO public.commercial_agreements (
+           id, partner_id, title, version, status, effective_from, effective_to, body, created_at
+         ) VALUES (
+           'agr-stored', 'partner-stored', 'Stored terms', 1, 'draft', NULL, NULL, 'stored terms that must remain',
+           '2026-01-15T00:00:00Z'
+         )`,
+      );
+      await probe.query(
+        `INSERT INTO public.commercial_subscription_counts (id, status, count, source)
+         VALUES ('snapshot-1', 'active', 2, 'synthetic_stripe_offer_instances')`,
+      );
     } finally {
       await probe.end();
     }
@@ -90,10 +106,16 @@ describe('disposable local postgres store', () => {
     await expect(postgresStore.save(fixture)).rejects.toThrow(/will not overwrite stored facts or audit history/);
     const afterRefusal = await cluster.connect();
     try {
-      const stillThere = await afterRefusal.query<{ id: string }>(
-        `SELECT id FROM public.commercial_audit WHERE id = 'audit-stored-probe'`,
+      const stillThere = await afterRefusal.query<{ id: string; body: string; sub_id: string }>(
+        `SELECT audit.id, agreements.body, counts.id AS sub_id
+         FROM public.commercial_audit AS audit
+         JOIN public.commercial_agreements AS agreements ON agreements.id = 'agr-stored'
+         JOIN public.commercial_subscription_counts AS counts ON counts.id = 'snapshot-1'
+         WHERE audit.id = 'audit-stored-probe'`,
       );
-      expect(stillThere.rows.map((row) => row.id)).toEqual(['audit-stored-probe']);
+      expect(stillThere.rows).toEqual([
+        { id: 'audit-stored-probe', body: 'stored terms that must remain', sub_id: 'snapshot-1' },
+      ]);
     } finally {
       await afterRefusal.end();
     }
@@ -108,6 +130,10 @@ describe('disposable local postgres store', () => {
     expect(afterWrite.audit.some((event) => event.id === 'audit-stored-probe')).toBe(true);
     expect(afterWrite.renewals.some((renewal) => renewal.id === 'renewal-stored-probe')).toBe(true);
     expect(afterWrite.audit.some((event) => event.id === 'audit-seed')).toBe(false);
+    expect(afterWrite.agreements.find((agreement) => agreement.id === 'agr-stored')?.body).toBe(
+      'stored terms that must remain',
+    );
+    expect(afterWrite.subscriptions.map((row) => row.id)).toEqual(['snapshot-1']);
 
     await requireRunOwnedDisposable(cluster);
     const clearer = await cluster.connect();

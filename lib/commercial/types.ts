@@ -141,6 +141,7 @@ export interface SalesCustomer {
 }
 
 export interface SubscriptionCount {
+  id: string;
   status: 'pending' | 'active' | 'ended' | 'canceled';
   count: number;
   source: 'synthetic_stripe_offer_instances';

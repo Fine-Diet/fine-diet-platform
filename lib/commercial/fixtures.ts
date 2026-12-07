@@ -273,10 +273,10 @@ export function createFixtureState(): CommercialState {
       },
     ],
     subscriptions: [
-      { status: 'active', count: 1, source: 'synthetic_stripe_offer_instances' },
-      { status: 'pending', count: 1, source: 'synthetic_stripe_offer_instances' },
-      { status: 'ended', count: 0, source: 'synthetic_stripe_offer_instances' },
-      { status: 'canceled', count: 0, source: 'synthetic_stripe_offer_instances' },
+      { id: 'sub-active', status: 'active', count: 1, source: 'synthetic_stripe_offer_instances' },
+      { id: 'sub-pending', status: 'pending', count: 1, source: 'synthetic_stripe_offer_instances' },
+      { id: 'sub-ended', status: 'ended', count: 0, source: 'synthetic_stripe_offer_instances' },
+      { id: 'sub-canceled', status: 'canceled', count: 0, source: 'synthetic_stripe_offer_instances' },
     ],
     renewals: [],
     costs: [

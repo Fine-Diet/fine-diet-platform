@@ -6,7 +6,6 @@ import {
   assertSafeCommercialState,
   COMMERCIAL_TABLES,
   fixtureInitializationAllowed,
-  missingStoredIds,
 } from '@/lib/commercial/store/safety';
 import type {
   AgreementVersion,
@@ -108,6 +107,7 @@ export const postgresStore = {
       await client.query('BEGIN');
       await assertSchema(client);
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
+      await assertFixtureTargetIsEmpty(client);
       await replaceState(client, copy);
       await client.query('COMMIT');
     } catch (error) {
@@ -119,11 +119,24 @@ export const postgresStore = {
   },
 };
 
-async function readDraft(client: PoolClient): Promise<CommercialState> {
+async function commercialRowCount(client: PoolClient): Promise<number> {
   const counts = await client.query<{ n: number }>(
     `SELECT (${COMMERCIAL_TABLES.map((table) => `(SELECT COUNT(*) FROM public.${table})`).join(' + ')})::int AS n`,
   );
-  if (fixtureInitializationAllowed([counts.rows[0]?.n ?? 0])) {
+  return counts.rows[0]?.n ?? 0;
+}
+
+/** Fixture initialization is a write into an empty database. A later edit uses `update`. */
+async function assertFixtureTargetIsEmpty(client: PoolClient): Promise<void> {
+  if (!fixtureInitializationAllowed([await commercialRowCount(client)])) {
+    throw new Error(
+      'Fixture initialization will not overwrite stored facts or audit history. Nothing was overwritten.',
+    );
+  }
+}
+
+async function readDraft(client: PoolClient): Promise<CommercialState> {
+  if (fixtureInitializationAllowed([await commercialRowCount(client)])) {
     const fixture = createFixtureState();
     fixture.persistence = 'local_postgres';
     assertSafeCommercialState(fixture);
@@ -202,7 +215,7 @@ async function readState(client: PoolClient): Promise<CommercialState> {
     `SELECT id, display_name, person_status, entitlement_keys, offer_instance_status, acquisition_source FROM public.commercial_customers`,
   );
   const subscriptions = await client.query<SubscriptionRow>(
-    `SELECT status, count FROM public.commercial_subscription_counts`,
+    `SELECT id, status, count FROM public.commercial_subscription_counts`,
   );
   const costs = await client.query<CostRow>(`SELECT id, kind, note FROM public.commercial_cost_lines`);
   const renewals = await client.query<RenewalRow>(
@@ -239,48 +252,7 @@ async function readState(client: PoolClient): Promise<CommercialState> {
   return state;
 }
 
-const PROTECTED_ROWS: Array<{ table: string; ids: (state: CommercialState) => string[] }> = [
-  { table: 'commercial_offers', ids: (state) => state.offers.map((row) => row.id) },
-  { table: 'commercial_price_versions', ids: (state) => state.offers.flatMap((offer) => offer.prices.map((row) => row.id)) },
-  { table: 'commercial_partners', ids: (state) => state.partners.map((row) => row.id) },
-  { table: 'commercial_agreements', ids: (state) => state.agreements.map((row) => row.id) },
-  { table: 'commercial_signoffs', ids: (state) => state.signoffs.map((row) => row.id) },
-  { table: 'commercial_resources', ids: (state) => state.resources.map((row) => row.id) },
-  { table: 'commercial_automation_specs', ids: (state) => state.automations.map((row) => row.id) },
-  { table: 'commercial_audit', ids: (state) => state.audit.map((row) => row.id) },
-  { table: 'commercial_checkout_facts', ids: (state) => state.checkouts.map((row) => row.id) },
-  { table: 'commercial_amount_facts', ids: (state) => state.amounts.map((row) => row.id) },
-  { table: 'commercial_page_views', ids: (state) => state.pageViews.map((row) => row.id) },
-  { table: 'commercial_landings', ids: (state) => state.landings.map((row) => row.id) },
-  { table: 'commercial_assessment_observations', ids: (state) => state.assessments.map((row) => row.id) },
-  { table: 'commercial_customers', ids: (state) => state.customers.map((row) => row.id) },
-  { table: 'commercial_subscription_counts', ids: (state) => state.subscriptions.map((row) => `sub-${row.status}`) },
-  { table: 'commercial_cost_lines', ids: (state) => state.costs.map((row) => row.id) },
-  { table: 'commercial_renewal_facts', ids: (state) => state.renewals.map((row) => row.id) },
-];
-
-async function assertReplacementKeepsStoredFacts(client: PoolClient, state: CommercialState): Promise<void> {
-  const existing = await client.query<{ table_name: string; id: string }>(
-    PROTECTED_ROWS.map((item) => `SELECT '${item.table}' AS table_name, id FROM public.${item.table}`).join(
-      ' UNION ALL ',
-    ),
-  );
-  const missing: string[] = [];
-  for (const item of PROTECTED_ROWS) {
-    const stored = existing.rows.filter((row) => row.table_name === item.table).map((row) => row.id);
-    for (const id of missingStoredIds(stored, item.ids(state))) {
-      missing.push(`${item.table}:${id}`);
-    }
-  }
-  if (missing.length > 0) {
-    throw new Error(
-      `Fixture initialization will not overwrite stored facts or audit history (${missing.slice(0, 5).join(', ')}). Nothing was overwritten.`,
-    );
-  }
-}
-
 async function replaceState(client: PoolClient, state: CommercialState): Promise<void> {
-  await assertReplacementKeepsStoredFacts(client, state);
   for (const table of COMMERCIAL_TABLES) {
     await client.query(`DELETE FROM public.${table}`);
   }
@@ -453,7 +425,7 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
   for (const row of state.subscriptions) {
     await client.query(
       `INSERT INTO public.commercial_subscription_counts (id, status, count, source) VALUES ($1,$2,$3,$4)`,
-      [`sub-${row.status}`, row.status, row.count, row.source],
+      [row.id, row.status, row.count, row.source],
     );
   }
   for (const row of state.costs) {
@@ -678,7 +650,7 @@ function customerFrom(row: CustomerRow): SalesCustomer {
 }
 
 function subscriptionFrom(row: SubscriptionRow): SubscriptionCount {
-  return { status: row.status, count: row.count, source: 'synthetic_stripe_offer_instances' };
+  return { id: row.id, status: row.status, count: row.count, source: 'synthetic_stripe_offer_instances' };
 }
 
 function costFrom(row: CostRow): CostLine {
@@ -834,6 +806,7 @@ interface CustomerRow {
   acquisition_source: string;
 }
 interface SubscriptionRow {
+  id: string;
   status: SubscriptionCount['status'];
   count: number;
 }

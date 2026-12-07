@@ -15,11 +15,7 @@ import {
   insertAssessmentEventsAcceptingEitherShape,
 } from '@/lib/commercial/assessmentEvents';
 import { closeCommercialPostgresPool } from '@/lib/commercial/store/postgresStore';
-import {
-  assertDestructiveTestHost,
-  fixtureInitializationAllowed,
-  missingStoredIds,
-} from '@/lib/commercial/store/safety';
+import { assertDestructiveTestHost, fixtureInitializationAllowed } from '@/lib/commercial/store/safety';
 import { SYNTHETIC_STORE_SLOT } from '@/lib/commercial/store/syntheticStore';
 import type { CommercialState } from '@/lib/commercial/types';
 import { createFixtureState } from '@/lib/commercial/fixtures';
@@ -589,8 +585,6 @@ describe('synthetic store sharing and reset', () => {
   test('fixture initialization is refused once any stored row exists', () => {
     expect(fixtureInitializationAllowed([0, 0, 0])).toBe(true);
     expect(fixtureInitializationAllowed([0, 1])).toBe(false);
-    expect(missingStoredIds(['audit-stored-probe'], ['audit-seed'])).toEqual(['audit-stored-probe']);
-    expect(missingStoredIds(['audit-stored-probe'], ['audit-stored-probe', 'audit-2'])).toEqual([]);
     expect(() => assertDestructiveTestHost('127.0.0.1')).toThrow(/loopback/);
     expect(() => assertDestructiveTestHost('localhost')).toThrow(/loopback/);
     expect(() => assertDestructiveTestHost('::1')).toThrow(/loopback/);
