@@ -181,6 +181,7 @@ $runtime$;
 DO $catalog$
 DECLARE
   expected text := current_setting('commercial.expected_project_ref', true);
+  catalog_table text;
 BEGIN
   IF expected <> 'kifelefcrypszqmelokc' THEN
     RETURN;
@@ -254,11 +255,32 @@ BEGIN
   GRANT SELECT (entitlement_key, is_active, starts_at, ends_at)
     ON public.person_entitlements TO commercial_runtime;
 
+  FOREACH catalog_table IN ARRAY ARRAY[
+    'offers',
+    'price_options',
+    'offer_entitlements',
+    'start_pages',
+    'checkout_events',
+    'assessment_sessions',
+    'stripe_offer_instances',
+    'people_events',
+    'person_entitlements'
+  ]
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS commercial_runtime_catalog_read ON public.%I', catalog_table);
+    EXECUTE format(
+      'CREATE POLICY commercial_runtime_catalog_read ON public.%I FOR SELECT TO commercial_runtime USING (true)',
+      catalog_table
+    );
+  END LOOP;
+
   IF to_regclass('public.waitlist') IS NULL THEN
     RAISE NOTICE '006 skipped waitlist grants because public.waitlist is not installed and this checkout has no canonical waitlist migration';
   ELSE
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.waitlist FROM commercial_runtime;
     GRANT SELECT (source, created_at) ON public.waitlist TO commercial_runtime;
+    EXECUTE 'DROP POLICY IF EXISTS commercial_runtime_catalog_read ON public.waitlist';
+    EXECUTE 'CREATE POLICY commercial_runtime_catalog_read ON public.waitlist FOR SELECT TO commercial_runtime USING (true)';
   END IF;
 END
 $catalog$;
