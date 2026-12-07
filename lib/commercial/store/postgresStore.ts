@@ -6,8 +6,10 @@ import { Pool, type PoolClient } from 'pg';
 import { createEmptyOperationalState, createFixtureState } from '@/lib/commercial/fixtures';
 import {
   assertOperationalFineDietTarget,
+  FINE_DIET_SUPAVISOR_HOST,
   isOperationalCommercialEnvironment,
 } from '@/lib/commercial/store/operationalTarget';
+import { planScopedCommercialWrite, type ScopedChange, type ScopedTable } from '@/lib/commercial/store/scopedWrite';
 import {
   assertDisposablePostgresHost,
   assertSafeCommercialState,
@@ -65,15 +67,23 @@ function connectionConfig() {
 /**
  * Supabase presents a private root. Node's default trust store rejects that
  * chain, and a rejected read must not be papered over by disabling verification.
- * The public Supabase root is used only for a `*.supabase.co` host.
+ * The same public root verifies the direct host and the verified Supavisor host.
+ * `servername` is the exact hostname we dialed, so a certificate for another
+ * name does not match.
  */
-function operationalSsl(host: string): { rejectUnauthorized: true; ca?: string } {
-  if (!host.endsWith('.supabase.co')) return { rejectUnauthorized: true };
+function operationalSsl(host: string): { rejectUnauthorized: true; ca: string; servername: string } {
+  const direct = /^db\.[a-z0-9]+\.supabase\.co$/.test(host);
+  const pooler = host === FINE_DIET_SUPAVISOR_HOST;
+  if (!direct && !pooler) {
+    throw new Error('Commercial persistence refuses an untrusted SQL endpoint. Nothing was written.');
+  }
   const configured = process.env.SUPABASE_DB_SSL_CERT?.trim();
   const bundled = path.resolve(process.cwd(), 'certs/supabase-root-2021.crt');
   const caPath = configured && existsSync(configured) ? configured : existsSync(bundled) ? bundled : '';
-  if (!caPath) return { rejectUnauthorized: true };
-  return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8') };
+  if (!caPath) {
+    throw new Error('Commercial persistence has no Supabase root to verify. Nothing was written.');
+  }
+  return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8'), servername: host };
 }
 
 function storedPersistence(): 'local_postgres' | 'fine_diet' {
@@ -118,13 +128,14 @@ export const postgresStore = {
       await client.query(`SELECT pg_advisory_xact_lock(hashtext('fine-diet-commercial-store'))`);
       await lockCommercialTables(client);
       const draft = await readDraft(client);
+      const previous = structuredClone(draft);
       const result = change(draft);
       if (result.ok) {
         draft.persistence = storedPersistence();
         draft.productionWrite = false;
         draft.liveActivationAuthorized = false;
         assertSafeCommercialState(draft);
-        await replaceState(client, draft);
+        await applyScopedState(client, previous, draft);
       }
       await client.query('COMMIT');
       return result;
@@ -307,7 +318,480 @@ async function readState(client: PoolClient): Promise<CommercialState> {
   return state;
 }
 
+async function applyScopedState(
+  client: PoolClient,
+  previous: CommercialState,
+  next: CommercialState,
+): Promise<void> {
+  const plan = planScopedCommercialWrite(previous, next);
+  for (const change of plan) {
+    if (change.table === 'commercial_audit') {
+      if (change.action !== 'insert') {
+        throw new Error('Commercial audit history cannot be rewritten. Nothing was overwritten.');
+      }
+      const row = requireRow(next.audit, change.id, 'audit');
+      await queryOne(
+        client,
+        `INSERT INTO public.commercial_audit (id, at, actor, action, detail) VALUES ($1,$2,$3,$4,$5)`,
+        [row.id, row.at, row.actor, row.action, row.detail],
+        `Audit ${change.id} was not inserted.`,
+      );
+      continue;
+    }
+    if (change.action === 'delete') {
+      await deleteScoped(client, change.table, change.id);
+      continue;
+    }
+    await writeScoped(client, change, next);
+  }
+}
+
+async function deleteScoped(client: PoolClient, table: Exclude<ScopedTable, 'commercial_audit'>, id: string): Promise<void> {
+  const sql: Record<Exclude<ScopedTable, 'commercial_audit'>, string> = {
+    commercial_offers: 'DELETE FROM public.commercial_offers WHERE id = $1',
+    commercial_partners: 'DELETE FROM public.commercial_partners WHERE id = $1',
+    commercial_agreements: 'DELETE FROM public.commercial_agreements WHERE id = $1',
+    commercial_price_versions: 'DELETE FROM public.commercial_price_versions WHERE id = $1',
+    commercial_kpi_targets: 'DELETE FROM public.commercial_kpi_targets WHERE id = $1',
+    commercial_signoffs: 'DELETE FROM public.commercial_signoffs WHERE id = $1',
+    commercial_resources: 'DELETE FROM public.commercial_resources WHERE id = $1',
+    commercial_automation_specs: 'DELETE FROM public.commercial_automation_specs WHERE id = $1',
+    commercial_checkout_facts: 'DELETE FROM public.commercial_checkout_facts WHERE id = $1',
+    commercial_amount_facts: 'DELETE FROM public.commercial_amount_facts WHERE id = $1',
+    commercial_page_views: 'DELETE FROM public.commercial_page_views WHERE id = $1',
+    commercial_landings: 'DELETE FROM public.commercial_landings WHERE id = $1',
+    commercial_assessment_observations: 'DELETE FROM public.commercial_assessment_observations WHERE id = $1',
+    commercial_customers: 'DELETE FROM public.commercial_customers WHERE id = $1',
+    commercial_subscription_counts: 'DELETE FROM public.commercial_subscription_counts WHERE id = $1',
+    commercial_cost_lines: 'DELETE FROM public.commercial_cost_lines WHERE id = $1',
+    commercial_renewal_facts: 'DELETE FROM public.commercial_renewal_facts WHERE id = $1',
+  };
+  await queryOne(client, sql[table], [id], `${table} ${id} was not removed.`);
+}
+
+async function writeScoped(client: PoolClient, change: ScopedChange, state: CommercialState): Promise<void> {
+  const mode = change.action === 'insert' ? 'insert' : 'update';
+  switch (change.table) {
+    case 'commercial_offers':
+      return writeOffer(client, requireRow(state.offers, change.id, 'offer'), mode);
+    case 'commercial_price_versions':
+      return writePrice(client, requirePrice(state, change.id), mode);
+    case 'commercial_kpi_targets':
+      return writeTarget(client, requireTarget(state, change.id), mode);
+    case 'commercial_partners':
+      return writePartner(client, requireRow(state.partners, change.id, 'partner'), mode);
+    case 'commercial_agreements':
+      return writeAgreement(client, requireRow(state.agreements, change.id, 'agreement'), mode);
+    case 'commercial_signoffs':
+      return writeSignoff(client, requireRow(state.signoffs, change.id, 'signoff'), mode);
+    case 'commercial_resources':
+      return writeResource(client, requireRow(state.resources, change.id, 'resource'), mode);
+    case 'commercial_automation_specs':
+      return writeAutomation(client, requireRow(state.automations, change.id, 'automation'), mode);
+    case 'commercial_checkout_facts':
+      return writeCheckout(client, requireRow(state.checkouts, change.id, 'checkout'), mode);
+    case 'commercial_amount_facts':
+      return writeAmount(client, requireRow(state.amounts, change.id, 'amount'), mode);
+    case 'commercial_page_views':
+      return writePageView(client, requireRow(state.pageViews, change.id, 'page view'), mode);
+    case 'commercial_landings':
+      return writeLanding(client, requireRow(state.landings, change.id, 'landing'), mode);
+    case 'commercial_assessment_observations':
+      return writeAssessment(client, requireRow(state.assessments, change.id, 'assessment'), mode);
+    case 'commercial_customers':
+      return writeCustomer(client, requireRow(state.customers, change.id, 'customer'), mode);
+    case 'commercial_subscription_counts':
+      return writeSubscription(client, requireRow(state.subscriptions, change.id, 'subscription'), mode);
+    case 'commercial_cost_lines':
+      return writeCost(client, requireRow(state.costs, change.id, 'cost'), mode);
+    case 'commercial_renewal_facts':
+      return writeRenewal(client, requireRow(state.renewals, change.id, 'renewal'), mode);
+    case 'commercial_audit':
+      throw new Error('Commercial audit history cannot be rewritten. Nothing was overwritten.');
+    default: {
+      const unexpected: never = change.table;
+      throw new Error(`Commercial table ${unexpected} is not writable. Nothing was overwritten.`);
+    }
+  }
+}
+
+async function writeOffer(client: PoolClient, offer: CommercialOffer, mode: 'insert' | 'update'): Promise<void> {
+  const values = [
+    offer.id,
+    offer.offerKey,
+    offer.name,
+    offer.category,
+    offer.acceptance,
+    offer.deployment,
+    offer.channelAvailable,
+    offer.waitlistOnly,
+    offer.createdAt,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_offers (
+           id, offer_key, name, category, acceptance, deployment, channel_available, waitlist_only, live_activation_authorized, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,FALSE,$9)`
+      : `UPDATE public.commercial_offers
+         SET offer_key = $2, name = $3, category = $4, acceptance = $5, deployment = $6,
+             channel_available = $7, waitlist_only = $8, live_activation_authorized = FALSE, created_at = $9
+         WHERE id = $1`,
+    values,
+    `Offer ${offer.id} was not ${mode}ed.`,
+  );
+}
+
+async function writePrice(client: PoolClient, price: PriceVersion, mode: 'insert' | 'update'): Promise<void> {
+  const values = [
+    price.id,
+    price.offerId,
+    price.version,
+    price.name,
+    price.interval,
+    price.termMonths,
+    price.amountCents,
+    price.trialDays,
+    price.classification,
+    price.effectiveFrom,
+    price.effectiveTo,
+    price.createdAt,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_price_versions (
+           id, offer_id, version, name, interval, term_months, amount_cents, trial_days, currency, classification,
+           includes_baseline, baseline_during_trial, stripe_price_id, activation_authorized, effective_from, effective_to, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'usd',$9,TRUE,FALSE,NULL,FALSE,$10,$11,$12)`
+      : `UPDATE public.commercial_price_versions
+         SET offer_id = $2, version = $3, name = $4, interval = $5, term_months = $6, amount_cents = $7,
+             trial_days = $8, currency = 'usd', classification = $9, includes_baseline = TRUE,
+             baseline_during_trial = FALSE, stripe_price_id = NULL, activation_authorized = FALSE,
+             effective_from = $10, effective_to = $11, created_at = $12
+         WHERE id = $1`,
+    values,
+    `Price ${price.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeTarget(
+  client: PoolClient,
+  owned: { id: string; offerId: string; target: KpiTarget },
+  mode: 'insert' | 'update',
+): Promise<void> {
+  const values = [
+    owned.target.id,
+    owned.offerId,
+    owned.target.label,
+    owned.target.comparator,
+    owned.target.low,
+    owned.target.high,
+    owned.target.unit,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_kpi_targets (id, offer_id, label, comparator, low, high, unit, actual, actual_source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,NULL)`
+      : `UPDATE public.commercial_kpi_targets
+         SET offer_id = $2, label = $3, comparator = $4, low = $5, high = $6, unit = $7, actual = NULL, actual_source = NULL
+         WHERE id = $1`,
+    values,
+    `Target ${owned.id} was not ${mode}ed.`,
+  );
+}
+
+async function writePartner(client: PoolClient, partner: PartnerRecord, mode: 'insert' | 'update'): Promise<void> {
+  const values = [partner.id, partner.displayName, partner.kind, partner.partnership, partner.onboarding, partner.authUserId];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, auth_user_id)
+         VALUES ($1,$2,$3,$4,$5,$6)`
+      : `UPDATE public.commercial_partners
+         SET display_name = $2, kind = $3, partnership = $4, onboarding = $5, auth_user_id = $6
+         WHERE id = $1`,
+    values,
+    `Partner ${partner.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeAgreement(client: PoolClient, agreement: AgreementVersion, mode: 'insert' | 'update'): Promise<void> {
+  const values = [
+    agreement.id,
+    agreement.partnerId,
+    agreement.title,
+    agreement.version,
+    agreement.status,
+    agreement.effectiveFrom,
+    agreement.effectiveTo,
+    agreement.body,
+    agreement.createdAt,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_agreements (
+           id, partner_id, title, version, status, effective_from, effective_to, body, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+      : `UPDATE public.commercial_agreements
+         SET partner_id = $2, title = $3, version = $4, status = $5, effective_from = $6,
+             effective_to = $7, body = $8, created_at = $9
+         WHERE id = $1`,
+    values,
+    `Agreement ${agreement.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeSignoff(client: PoolClient, signoff: SignoffRecord, mode: 'insert' | 'update'): Promise<void> {
+  const values = [signoff.id, signoff.agreementVersionId, signoff.actorId, signoff.signedAt, signoff.documentSha256, signoff.note];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_signoffs (id, agreement_version_id, actor_id, signed_at, document_sha256, method, note)
+         VALUES ($1,$2,$3,$4,$5,'recorded_acknowledgement',$6)`
+      : `UPDATE public.commercial_signoffs
+         SET agreement_version_id = $2, actor_id = $3, signed_at = $4, document_sha256 = $5,
+             method = 'recorded_acknowledgement', note = $6
+         WHERE id = $1`,
+    values,
+    `Signoff ${signoff.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeResource(client: PoolClient, resource: PartnerResource, mode: 'insert' | 'update'): Promise<void> {
+  const values = [resource.id, resource.partnerId, resource.title, resource.kind];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_resources (id, partner_id, title, kind) VALUES ($1,$2,$3,$4)`
+      : `UPDATE public.commercial_resources SET partner_id = $2, title = $3, kind = $4 WHERE id = $1`,
+    values,
+    `Resource ${resource.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeAutomation(client: PoolClient, automation: AutomationSpec, mode: 'insert' | 'update'): Promise<void> {
+  const values = [automation.id, automation.key, automation.label, automation.idempotencyKey];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_automation_specs (id, key, label, status, delivery, idempotency_key)
+         VALUES ($1,$2,$3,'not_sent','disabled_this_milestone',$4)`
+      : `UPDATE public.commercial_automation_specs
+         SET key = $2, label = $3, status = 'not_sent', delivery = 'disabled_this_milestone', idempotency_key = $4
+         WHERE id = $1`,
+    values,
+    `Automation ${automation.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeCheckout(client: PoolClient, row: CommercialState['checkouts'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [
+    row.id,
+    row.sessionId,
+    row.eventType,
+    row.occurredAt,
+    row.offerKey,
+    row.priceOptionKey,
+    row.acquisitionSource,
+    row.accessChannel,
+    row.placement,
+    row.journey,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_checkout_facts (
+           id, session_id, event_type, occurred_at, offer_key, price_option_key, acquisition_source, access_channel, placement, journey
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+      : `UPDATE public.commercial_checkout_facts
+         SET session_id = $2, event_type = $3, occurred_at = $4, offer_key = $5, price_option_key = $6,
+             acquisition_source = $7, access_channel = $8, placement = $9, journey = $10
+         WHERE id = $1`,
+    values,
+    `Checkout ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeAmount(client: PoolClient, row: CommercialState['amounts'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [row.id, row.stripeObjectId, row.checkoutSessionId, row.kind, row.amountCents, row.occurredAt];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_amount_facts (
+           id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source
+         ) VALUES ($1,$2,$3,$4,$5,'usd',$6,'stripe_amount_ledger')`
+      : `UPDATE public.commercial_amount_facts
+         SET stripe_object_id = $2, checkout_session_id = $3, kind = $4, amount_cents = $5,
+             currency = 'usd', occurred_at = $6, source = 'stripe_amount_ledger'
+         WHERE id = $1`,
+    values,
+    `Amount ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writePageView(client: PoolClient, row: CommercialState['pageViews'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [row.id, row.route, row.occurredAt, row.acquisitionSource, row.accessChannel];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_page_views (id, route, occurred_at, acquisition_source, access_channel)
+         VALUES ($1,$2,$3,$4,$5)`
+      : `UPDATE public.commercial_page_views
+         SET route = $2, occurred_at = $3, acquisition_source = $4, access_channel = $5
+         WHERE id = $1`,
+    values,
+    `Page view ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeLanding(client: PoolClient, row: CommercialState['landings'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [
+    row.id,
+    row.route,
+    row.version,
+    row.classification,
+    row.publication,
+    row.offerKey,
+    row.primaryCta,
+    row.objective,
+    row.waitlistOnly,
+  ];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_landings (
+           id, route, version, classification, publication, offer_key, primary_cta, objective, waitlist_only
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+      : `UPDATE public.commercial_landings
+         SET route = $2, version = $3, classification = $4, publication = $5, offer_key = $6,
+             primary_cta = $7, objective = $8, waitlist_only = $9
+         WHERE id = $1`,
+    values,
+    `Landing ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeAssessment(
+  client: PoolClient,
+  row: CommercialState['assessments'][number],
+  mode: 'insert' | 'update',
+): Promise<void> {
+  const values = [row.id, row.occurredAt, row.status, row.questionIndex, row.version];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_assessment_observations (id, occurred_at, status, question_index, version)
+         VALUES ($1,$2,$3,$4,$5)`
+      : `UPDATE public.commercial_assessment_observations
+         SET occurred_at = $2, status = $3, question_index = $4, version = $5
+         WHERE id = $1`,
+    values,
+    `Assessment ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeCustomer(client: PoolClient, row: CommercialState['customers'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [row.id, row.displayName, row.personStatus, JSON.stringify(row.entitlementKeys), row.offerInstanceStatus, row.acquisitionSource];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_customers (
+           id, display_name, person_status, entitlement_keys, offer_instance_status, acquisition_source
+         ) VALUES ($1,$2,$3,$4,$5,$6)`
+      : `UPDATE public.commercial_customers
+         SET display_name = $2, person_status = $3, entitlement_keys = $4, offer_instance_status = $5, acquisition_source = $6
+         WHERE id = $1`,
+    values,
+    `Customer ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeSubscription(
+  client: PoolClient,
+  row: CommercialState['subscriptions'][number],
+  mode: 'insert' | 'update',
+): Promise<void> {
+  const values = [row.id, row.status, row.count, row.source];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_subscription_counts (id, status, count, source) VALUES ($1,$2,$3,$4)`
+      : `UPDATE public.commercial_subscription_counts SET status = $2, count = $3, source = $4 WHERE id = $1`,
+    values,
+    `Subscription ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeCost(client: PoolClient, row: CommercialState['costs'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [row.id, row.kind, row.note];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note) VALUES ($1,$2,NULL,'not_stored',$3)`
+      : `UPDATE public.commercial_cost_lines SET kind = $2, amount_cents = NULL, source = 'not_stored', note = $3 WHERE id = $1`,
+    values,
+    `Cost ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function writeRenewal(client: PoolClient, row: CommercialState['renewals'][number], mode: 'insert' | 'update'): Promise<void> {
+  const values = [row.id, row.offerKey, row.termStartedAt, row.renewed];
+  await queryOne(
+    client,
+    mode === 'insert'
+      ? `INSERT INTO public.commercial_renewal_facts (id, offer_key, term_started_at, renewed, source)
+         VALUES ($1,$2,$3,$4,'stored_renewal_fact')`
+      : `UPDATE public.commercial_renewal_facts
+         SET offer_key = $2, term_started_at = $3, renewed = $4, source = 'stored_renewal_fact'
+         WHERE id = $1`,
+    values,
+    `Renewal ${row.id} was not ${mode}ed.`,
+  );
+}
+
+async function queryOne(client: PoolClient, sql: string, values: unknown[], failure: string): Promise<void> {
+  const result = await client.query(sql, values);
+  if (result.rowCount !== 1) {
+    throw new Error(`${failure} Nothing was overwritten.`);
+  }
+}
+
+function requireRow<T extends { id: string }>(rows: readonly T[], id: string, label: string): T {
+  const row = rows.find((item) => item.id === id);
+  if (!row) throw new Error(`Commercial ${label} ${id} is missing. Nothing was overwritten.`);
+  return row;
+}
+
+function requirePrice(state: CommercialState, id: string): PriceVersion {
+  for (const offer of state.offers) {
+    const price = offer.prices.find((item) => item.id === id);
+    if (price) return price;
+  }
+  throw new Error(`Commercial price ${id} is missing. Nothing was overwritten.`);
+}
+
+function requireTarget(state: CommercialState, id: string): { id: string; offerId: string; target: KpiTarget } {
+  for (const offer of state.offers) {
+    const target = offer.targets.find((item) => item.id === id);
+    if (target) return { id: target.id, offerId: offer.id, target };
+  }
+  throw new Error(`Commercial target ${id} is missing. Nothing was overwritten.`);
+}
+
+/**
+ * Disposable-local fixture initialization only. `save` already refuses an
+ * operational environment and requires every commercial table to be empty.
+ * Operational edits use `applyScopedState` and never call this.
+ */
 async function replaceState(client: PoolClient, state: CommercialState): Promise<void> {
+  if (isOperationalCommercialEnvironment()) {
+    throw new Error(
+      'Destructive replacement is refused in an operational environment. Nothing was overwritten.',
+    );
+  }
   for (const table of COMMERCIAL_TABLES) {
     await client.query(`DELETE FROM public.${table}`);
   }
