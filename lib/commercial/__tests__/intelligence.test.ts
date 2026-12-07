@@ -63,13 +63,24 @@ function proofState(): CommercialState {
       {
         id: 'kpi-season-unknown',
         version: 1,
-        label: 'Unmapped',
+        label: 'Renewal rate',
         comparator: 'at_least',
         low: 1,
         high: null,
         unit: 'count',
         actual: null,
         actualSource: 'not_a_metric',
+      },
+      {
+        id: 'kpi-season-renewal',
+        version: 1,
+        label: 'Revenue',
+        comparator: 'at_least',
+        low: 0,
+        high: null,
+        unit: 'ratio',
+        actual: null,
+        actualSource: 'renewal_rate',
       },
     ]),
     offer('integrative-care', 'Integrative Care', 'Integrative Care'),
@@ -181,6 +192,7 @@ describe('commercial intelligence', () => {
     expect(row(report, 'Checkout completed')).toMatchObject({ state: 'measured', value: 1 });
     expect(row(report, 'Checkout completion')).toMatchObject({ state: 'measured', value: 0.5 });
     expect(row(report, 'Landing conversion').limitation).toContain('Not public site traffic');
+    expect(row(report, 'Landing conversion').scope).toContain('Page views do not store an offer');
     expect(row(report, 'Landing conversion').value).toBe(1);
     expect(row(report, 'Assessment conversion')).toMatchObject({ state: 'measured', value: 1 });
     expect(row(report, 'Gross charges')).toMatchObject({ state: 'measured', value: 10000 });
@@ -218,10 +230,16 @@ describe('commercial intelligence', () => {
       met: true,
       actualSource: 'checkout_completion',
     });
+    expect(report.comparisons.find((item) => item.targetId === 'kpi-season-completion')?.scope).toContain('offer seasonal-programs');
     expect(report.comparisons.find((item) => item.targetId === 'kpi-season-unknown')).toMatchObject({
       actual: null,
       met: null,
     });
+    expect(report.comparisons.find((item) => item.targetId === 'kpi-season-unknown')?.scope).toContain('not a recognized metric');
+    expect(report.comparisons.find((item) => item.targetId === 'kpi-season-unknown')?.scope).not.toContain('Renewal facts');
+    expect(report.comparisons.find((item) => item.targetId === 'kpi-season-renewal')?.scope).toContain('Renewal facts do not store source');
+    const offered = buildCommercialIntelligence(proofState(), { ...NOVEMBER, offerKey: 'seasonal-programs' });
+    expect(row(offered, 'Landing conversion').scope).toContain('selects completed checkouts only');
     expect(report.attribution.find((item) => item.source === 'email')).toMatchObject({ started: 2, completed: 1 });
   });
 

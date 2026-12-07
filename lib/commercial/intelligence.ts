@@ -301,9 +301,7 @@ function comparisons(state: CommercialState, filters: TrafficFilters): TargetAct
         actual,
         actualSource: target.actualSource,
         met: actual == null ? null : meets(target, actual),
-        scope: target.actualSource === 'practitioner_replacement_cents'
-          ? metricScope('Practitioner replacement', filters)
-          : metricScope(target.label, { ...filters, offerKey: offer.offerKey }),
+        scope: comparisonScope(target.actualSource, filters, offer.offerKey),
       });
     }
   }
@@ -392,7 +390,27 @@ function metricScope(topic: string, filters: TrafficFilters): string {
   if (topic === 'Assessment conversion') {
     return `${period}. Assessment observations do not store offer, source, channel, or route.`;
   }
+  if (topic === 'Landing conversion') {
+    const offerLimit = filters.offerKey
+      ? `Offer ${filters.offerKey} selects completed checkouts only. Page views do not store an offer, so this offer filter does not reduce the view count.`
+      : 'No offer filter is applied. Page views do not store an offer.';
+    return `${period}; ${source}; ${channel}; ${route}. ${offerLimit}`;
+  }
   return `${period}; ${offer}; ${source}; ${channel}; ${route}.`;
+}
+
+function comparisonScope(source: string | null, filters: TrafficFilters, offerKey: string): string {
+  const period = !filters.from && !filters.to
+    ? 'all stored days, America/Chicago'
+    : `${filters.from ?? 'open'} through ${filters.to ?? 'open'}, America/Chicago`;
+  if (source === 'checkout_completion' || source === 'collected_cash_cents' || source === 'refund_rate') {
+    return metricScope('Checkout completion', { ...filters, offerKey });
+  }
+  if (source === 'renewal_rate') return metricScope('Renewal rate', { ...filters, offerKey });
+  if (source === 'practitioner_replacement_cents') {
+    return `${period}. This actual is the company total for the period. The target offer and the offer, source, channel, and route filters do not select it.`;
+  }
+  return `${period}. The actual source is not a recognized metric. The target label is not a filter. A blank is not zero.`;
 }
 
 function countRow(
