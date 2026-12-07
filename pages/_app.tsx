@@ -90,6 +90,7 @@ function MyApp({ Component, pageProps, navigation, footerContent, globalContent 
 
   // Check if current route is an admin route
   const isAdminRoute = router.pathname.startsWith('/admin') || router.asPath.startsWith('/admin');
+  const isPartnerRoute = router.pathname.startsWith('/partner') || router.asPath.startsWith('/partner');
   
   // Check if current route is an assessment/results flow route.
   // Includes both the legacy /gut-check alias and the canonical /assessments/ family,
@@ -121,6 +122,14 @@ function MyApp({ Component, pageProps, navigation, footerContent, globalContent 
       <AdminLayout>
         <Component {...pageProps} />
       </AdminLayout>
+    );
+  }
+
+  if (isPartnerRoute) {
+    return (
+      <main className="bg-brand-50 min-h-screen">
+        <Component {...pageProps} />
+      </main>
     );
   }
 

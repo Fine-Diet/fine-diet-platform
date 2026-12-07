@@ -1,0 +1,262 @@
+import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
+import { reconcileCheckout } from '@/lib/commercial/reconciliation';
+import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
+import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
+import type { CommercialState, OfferView } from '@/lib/commercial/types';
+
+export interface MetricView {
+  label: string;
+  display: string;
+  source: string;
+  meaning: 'value' | 'unknown' | 'zero' | 'blank';
+}
+
+export interface OperationalView {
+  persistence: CommercialState['persistence'];
+  productionWrite: false;
+  reportingZone: 'America/Chicago';
+  banner: string;
+  offers: OfferView[];
+  traffic: ReturnType<typeof buildTrafficReport>;
+  reconciliation: ReturnType<typeof reconcileCheckout>;
+  customers: CommercialState['customers'];
+  subscriptions: CommercialState['subscriptions'];
+  costs: CommercialState['costs'];
+  renewals: CommercialState['renewals'];
+  partners: CommercialState['partners'];
+  funnel: Array<{ step: string; count: number | null; rate: number | null; meaning: 'value' | 'unavailable' }>;
+  perOffer: Array<{
+    offerKey: string;
+    name: string;
+    live: OfferView['live'];
+    started: number;
+    completed: number;
+    completionRatio: number | null;
+    landingConversion: number | null;
+    customers: number;
+    confirmedChargeCents: number;
+    collectedCashCents: number | null;
+    refundCents: number | null;
+    renewalRate: number | null;
+  }>;
+  agreements: Array<CommercialState['agreements'][number] & { documentSha256: string }>;
+  signoffs: CommercialState['signoffs'];
+  resources: CommercialState['resources'];
+  automations: CommercialState['automations'];
+  audit: CommercialState['audit'];
+  companyTargets: MetricView[];
+  overview: MetricView[];
+}
+
+export function formatCount(value: number | null, unknownLabel = '—'): string {
+  if (value == null) return unknownLabel;
+  return String(value);
+}
+
+export function formatRatio(value: number | null): string {
+  if (value == null) return '—';
+  return `${Math.round(value * 1000) / 10}%`;
+}
+
+export function formatCents(cents: number | null, meaning: 'unknown' | 'blank' = 'unknown'): string {
+  if (cents == null) return meaning === 'blank' ? '' : '—';
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+export async function buildOperationalView(filters: TrafficFilters, nowIso: string): Promise<OperationalView> {
+  const state = await getCommercialState();
+  const traffic = buildTrafficReport(
+    state.checkouts,
+    state.pageViews,
+    state.landings,
+    state.assessments,
+    filters,
+  );
+  const scopedCheckouts = state.checkouts.filter((row) => matchesCheckout(row, filters));
+  const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
+  const offers = await listOffers(nowIso);
+  const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
+  const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
+
+  const overview: MetricView[] = [
+    {
+      label: 'Checkout started',
+      display: formatCount(traffic.started),
+      source: 'Synthetic checkout sessions, deduped by session id. Not a visitor count.',
+      meaning: traffic.started === 0 ? 'zero' : 'value',
+    },
+    {
+      label: 'Checkout completed',
+      display: formatCount(traffic.completed),
+      source: 'Synthetic checkout_completed rows, one per Stripe session. Retries are not extra sales.',
+      meaning: traffic.completed === 0 ? 'zero' : 'value',
+    },
+    {
+      label: 'Collected cash',
+      display: formatCents(reconciliation.collectedCashCents),
+      source: 'Blank until every completed session has a stored charge amount. List prices are not summed.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'Commission owed',
+      display: '',
+      source: 'Affiliate Payout ledger. No contract is connected, so the amount stays blank.',
+      meaning: 'blank',
+    },
+  ];
+
+  const companyTargets: MetricView[] = [
+    {
+      label: 'Paying customers',
+      display: `${STRATEGIC_TARGETS.payingCustomersMin}–${STRATEGIC_TARGETS.payingCustomersMax}`,
+      source: 'Strategic target. Actual is not measured in this fixture.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'Trial to paid',
+      display: '30–40%',
+      source: 'Strategic target. No trial object is joined to a charge.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'Annual share',
+      display: 'At least 60%',
+      source: 'Strategic target. Nutrition OS price options are not live.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'First quarterly renewal',
+      display: 'At least 60%',
+      source: 'Strategic target. Renewal facts are not stored.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'Refund rate',
+      display: 'Below 5%',
+      source: 'Strategic target. Refund amounts are not stored.',
+      meaning: 'unknown',
+    },
+    {
+      label: 'Company operating margin',
+      display: '40% target',
+      source: 'Company-wide target. Not computed from contribution.',
+      meaning: 'unknown',
+    },
+  ];
+
+  return {
+    persistence: state.persistence,
+    productionWrite: false,
+    reportingZone: 'America/Chicago',
+    banner: await workspaceBanner(),
+    offers,
+    traffic,
+    reconciliation,
+    customers: state.customers.filter((person) => {
+      if (
+        filters.offerKey &&
+        !person.entitlementKeys.some((key) => key.startsWith(`${filters.offerKey}:`))
+      ) {
+        return false;
+      }
+      if (filters.source && person.acquisitionSource !== filters.source) return false;
+      return true;
+    }),
+    subscriptions: state.subscriptions,
+    costs: state.costs,
+    renewals: state.renewals,
+    partners: state.partners,
+    funnel: [
+      { step: 'Checkout started', count: traffic.started, rate: null, meaning: 'value' },
+      {
+        step: 'Checkout completed',
+        count: traffic.completed,
+        rate: traffic.completionRatio,
+        meaning: 'value',
+      },
+      {
+        step: 'Stored charge',
+        count: chargedSessions,
+        rate: traffic.completed === 0 ? null : chargedSessions / traffic.completed,
+        meaning: 'value',
+      },
+      {
+        step: 'Collected cash',
+        count: null,
+        rate: null,
+        meaning: 'unavailable',
+      },
+    ],
+    perOffer,
+    agreements: state.agreements.map((agreement) => ({
+      ...agreement,
+      documentSha256: agreementSha256(agreement.body),
+    })),
+    signoffs: state.signoffs,
+    resources: state.resources,
+    automations: state.automations,
+    audit: state.audit,
+    companyTargets,
+    overview,
+  };
+}
+
+async function workspaceBanner(): Promise<string> {
+  const persistence = await commercialPersistence();
+  if (persistence.blocked) {
+    return `The commercial store could not be read, so it was left unchanged. ${persistence.blocked}`;
+  }
+  const place =
+    persistence.kind === 'fine_diet'
+      ? 'The existing Fine Diet database is the server store. Fixture initialization and reset stay off.'
+      : persistence.kind === 'local_postgres'
+        ? 'Disposable local Postgres is the server store.'
+        : 'The synthetic server store is in this process.';
+  return `${place} No .local JSON file is used. Nothing here is a live result, a Stripe price, or a payout. Amounts stay unavailable where a fact was not stored.`;
+}
+
+function offerSlice(state: CommercialState, offer: OfferView, filters: TrafficFilters) {
+  const report = buildTrafficReport(
+    state.checkouts.filter((row) => row.offerKey === offer.offerKey && matchesCheckout(row, filters)),
+    state.pageViews,
+    state.landings.filter((page) => page.offerKey === offer.offerKey),
+    state.assessments,
+    filters,
+  );
+  const offerCheckouts = state.checkouts.filter(
+    (row) => row.offerKey === offer.offerKey && matchesCheckout(row, filters),
+  );
+  const reconciliation = reconcileCheckout(offerCheckouts, state.amounts, filters);
+  const landing = report.landings.find((page) => page.viewSource === 'commercial_page_views') ?? null;
+  const renewals = state.renewals.filter((row) => row.offerKey === offer.offerKey);
+  return {
+    offerKey: offer.offerKey,
+    name: offer.name,
+    live: offer.live,
+    started: report.started,
+    completed: report.completed,
+    completionRatio: report.completionRatio,
+    landingConversion: landing?.conversion ?? null,
+    customers: state.customers.filter((person) =>
+      person.entitlementKeys.some((key) => key.startsWith(`${offer.offerKey}:`)),
+    ).length,
+    confirmedChargeCents: reconciliation.confirmedChargeCents,
+    collectedCashCents: reconciliation.collectedCashCents,
+    refundCents: reconciliation.confirmedRefundCents,
+    renewalRate: renewals.length === 0 ? null : renewals.filter((row) => row.renewed).length / renewals.length,
+  };
+}
+
+export function offerReport(view: OperationalView, offerKey: string) {
+  const offer = view.offers.find((item) => item.offerKey === offerKey) ?? null;
+  const completed = view.traffic.completed;
+  const started = view.traffic.started;
+  return {
+    offer,
+    started,
+    completed,
+    completionRatio: view.traffic.completionRatio,
+    collected: view.reconciliation.collectedCashCents,
+    trialToPaid: null as null,
+  };
+}

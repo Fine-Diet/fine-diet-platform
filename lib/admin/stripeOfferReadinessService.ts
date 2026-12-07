@@ -15,6 +15,8 @@ import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import type { OfferReadinessEntitlementMapping } from '@/lib/access/offerReadinessAudit';
 import {
   buildStripeOfferReadinessReport,
+  type PriceOptionReadinessInput,
+  type ReadinessCoverage,
   type StripeOfferReadinessReport,
   type StripeReadinessOfferInput,
 } from '@/lib/admin/stripeOfferReadinessReport';
@@ -71,5 +73,23 @@ export async function getStripeOfferReadinessReport(): Promise<StripeOfferReadin
     is_active: Boolean(m.is_active),
   }));
 
-  return buildStripeOfferReadinessReport(offerInputs, mappingInputs);
+  const coverage = await loadPriceOptionCoverage();
+  return buildStripeOfferReadinessReport(offerInputs, mappingInputs, new Date().toISOString(), coverage);
+}
+
+async function loadPriceOptionCoverage(): Promise<ReadinessCoverage> {
+  const { data, error } = await supabaseAdmin
+    .from('price_options')
+    .select('price_option_key, offer_key, is_active, billing_model, stripe_price_id');
+  if (error) {
+    return { priceOptionsUnreadable: true };
+  }
+  const priceOptions: PriceOptionReadinessInput[] = (data ?? []).map((row) => ({
+    price_option_key: row.price_option_key,
+    offer_key: row.offer_key,
+    is_active: Boolean(row.is_active),
+    billing_model: row.billing_model ?? null,
+    stripe_price_id: row.stripe_price_id ?? null,
+  }));
+  return { priceOptions };
 }

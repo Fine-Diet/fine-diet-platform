@@ -102,6 +102,11 @@ const dashboardSections: DashboardCard[] = [
 
 const adminOnlySections: DashboardCard[] = [
   {
+    title: 'Commercial',
+    description: 'Pricing, traffic, sales, partner relationships, and financial performance. Admins only. Does not activate live prices or pay affiliates.',
+    href: '/admin/commercial',
+  },
+  {
     title: 'Programs Marketing',
     description: 'Create, edit, and publish Programs marketing pages (collections and programs). Manage composition and module content. Publishing is gated on both record and composition.',
     href: '/admin/programs-marketing',

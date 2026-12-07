@@ -51,6 +51,10 @@ function flushEvents(): void {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ events: eventsToSend }),
+  }).then((response) => {
+    if (!response.ok) {
+      throw new Error(`Assessment events were not stored (${response.status}).`);
+    }
   }).catch((error) => {
     console.error('Error sending events (non-blocking):', error);
     // Re-queue events on failure (up to a limit)

@@ -145,7 +145,7 @@ export async function middleware(request: NextRequest) {
         return NextResponse.redirect(url);
       }
 
-      if (pathname.startsWith('/admin/people')) {
+      if (pathname.startsWith('/admin/commercial') || pathname.startsWith('/admin/people')) {
         if (user.role !== 'admin') {
           if (process.env.NODE_ENV === 'development') {
             console.log('[Middleware] /admin/people requires admin role, user has:', user.role);
@@ -172,6 +172,25 @@ export async function middleware(request: NextRequest) {
       return NextResponse.next();
     } catch (err) {
       console.error('[Middleware] Admin check failed:', err);
+      url.pathname = '/login';
+      url.searchParams.set('redirect', pathname);
+      url.searchParams.set('ctx', 'generic');
+      return NextResponse.redirect(url);
+    }
+  }
+
+  if (pathname.startsWith('/partner')) {
+    try {
+      const user = await getCurrentUserWithRoleFromMiddleware(request);
+      if (!user) {
+        url.pathname = '/login';
+        url.searchParams.set('redirect', pathname);
+        url.searchParams.set('ctx', 'generic');
+        return NextResponse.redirect(url);
+      }
+      return NextResponse.next();
+    } catch (err) {
+      console.error('[Middleware] Partner check failed:', err);
       url.pathname = '/login';
       url.searchParams.set('redirect', pathname);
       url.searchParams.set('ctx', 'generic');
