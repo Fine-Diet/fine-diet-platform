@@ -280,7 +280,7 @@ async function readState(client: PoolClient): Promise<CommercialState> {
     `SELECT id, occurred_at, status, question_index, version FROM public.commercial_assessment_observations`,
   );
   const partners = await client.query<PartnerRow>(
-    `SELECT id, display_name, kind, partnership, onboarding, auth_user_id FROM public.commercial_partners`,
+    `SELECT id, display_name, kind, partnership, onboarding, assigned_offer_key, auth_user_id FROM public.commercial_partners`,
   );
   const agreements = await client.query<AgreementRow>(
     `SELECT id, partner_id, title, version, status, effective_from, effective_to, body, created_at FROM public.commercial_agreements`,
@@ -301,7 +301,7 @@ async function readState(client: PoolClient): Promise<CommercialState> {
     `SELECT id, status, count FROM public.commercial_subscription_counts`,
   );
   const costs = await client.query<CostRow>(
-    `SELECT id, kind, amount_cents, source, note, entered_by FROM public.commercial_cost_lines`,
+    `SELECT id, kind, amount_cents, source, note, entered_by, effective_on FROM public.commercial_cost_lines`,
   );
   const renewals = await client.query<RenewalRow>(
     `SELECT id, offer_key, term_started_at, renewed FROM public.commercial_renewal_facts`,
@@ -510,14 +510,15 @@ async function writeTarget(
     owned.target.low,
     owned.target.high,
     owned.target.unit,
+    owned.target.actualSource,
   ];
   await queryOne(
     client,
     mode === 'insert'
       ? `INSERT INTO public.commercial_kpi_targets (id, offer_id, version, label, comparator, low, high, unit, actual, actual_source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL)`
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`
       : `UPDATE public.commercial_kpi_targets
-         SET offer_id = $2, version = $3, label = $4, comparator = $5, low = $6, high = $7, unit = $8, actual = NULL, actual_source = NULL
+         SET offer_id = $2, version = $3, label = $4, comparator = $5, low = $6, high = $7, unit = $8, actual = NULL, actual_source = $9
          WHERE id = $1`,
     values,
     `Target ${owned.id} was not ${mode}ed.`,
@@ -525,14 +526,14 @@ async function writeTarget(
 }
 
 async function writePartner(client: PoolClient, partner: PartnerRecord, mode: 'insert' | 'update'): Promise<void> {
-  const values = [partner.id, partner.displayName, partner.kind, partner.partnership, partner.onboarding, partner.authUserId];
+  const values = [partner.id, partner.displayName, partner.kind, partner.partnership, partner.onboarding, partner.assignedOfferKey, partner.authUserId];
   await queryOne(
     client,
     mode === 'insert'
-      ? `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, auth_user_id)
-         VALUES ($1,$2,$3,$4,$5,$6)`
+      ? `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, assigned_offer_key, auth_user_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`
       : `UPDATE public.commercial_partners
-         SET display_name = $2, kind = $3, partnership = $4, onboarding = $5, auth_user_id = $6
+         SET display_name = $2, kind = $3, partnership = $4, onboarding = $5, assigned_offer_key = $6, auth_user_id = $7
          WHERE id = $1`,
     values,
     `Partner ${partner.id} was not ${mode}ed.`,
@@ -749,14 +750,14 @@ async function writeSubscription(
 
 async function writeCost(client: PoolClient, row: CommercialState['costs'][number], mode: 'insert' | 'update'): Promise<void> {
   const governed = row.source === 'governed_input';
-  const values = [row.id, row.kind, governed ? row.amountCents : null, row.source, row.note, governed ? row.enteredBy : null];
+  const values = [row.id, row.kind, governed ? row.amountCents : null, row.source, row.note, governed ? row.enteredBy : null, row.effectiveOn];
   await queryOne(
     client,
     mode === 'insert'
-      ? `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by)
-         VALUES ($1,$2,$3,$4,$5,$6)`
+      ? `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by, effective_on)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`
       : `UPDATE public.commercial_cost_lines
-         SET kind = $2, amount_cents = $3, source = $4, note = $5, entered_by = $6
+         SET kind = $2, amount_cents = $3, source = $4, note = $5, entered_by = $6, effective_on = $7
          WHERE id = $1`,
     values,
     `Cost ${row.id} was not ${mode}ed.`,
@@ -865,16 +866,16 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
     for (const target of offer.targets) {
       await client.query(
         `INSERT INTO public.commercial_kpi_targets (id, offer_id, version, label, comparator, low, high, unit, actual, actual_source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL)`,
-        [target.id, offer.id, target.version, target.label, target.comparator, target.low, target.high, target.unit],
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9)`,
+        [target.id, offer.id, target.version, target.label, target.comparator, target.low, target.high, target.unit, target.actualSource],
       );
     }
   }
   for (const partner of state.partners) {
     await client.query(
-      `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, auth_user_id)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-      [partner.id, partner.displayName, partner.kind, partner.partnership, partner.onboarding, partner.authUserId],
+      `INSERT INTO public.commercial_partners (id, display_name, kind, partnership, onboarding, assigned_offer_key, auth_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [partner.id, partner.displayName, partner.kind, partner.partnership, partner.onboarding, partner.assignedOfferKey, partner.authUserId],
     );
   }
   for (const agreement of state.agreements) {
@@ -997,8 +998,8 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
   }
   for (const row of state.costs) {
     await client.query(
-      `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+      `INSERT INTO public.commercial_cost_lines (id, kind, amount_cents, source, note, entered_by, effective_on)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
         row.id,
         row.kind,
@@ -1006,6 +1007,7 @@ async function replaceState(client: PoolClient, state: CommercialState): Promise
         row.source,
         row.note,
         row.source === 'governed_input' ? row.enteredBy : null,
+        row.effectiveOn,
       ],
     );
   }
@@ -1038,6 +1040,12 @@ function group<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
 function iso(value: Date | string | null): string | null {
   if (value == null) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function dayText(value: Date | string | null): string | null {
+  if (value == null) return null;
+  if (typeof value === 'string') return value.slice(0, 10);
+  return value.toISOString().slice(0, 10);
 }
 
 function offerFrom(row: OfferRow, prices: PriceRow[], targets: TargetRow[]): CommercialOffer {
@@ -1090,7 +1098,7 @@ function targetFrom(row: TargetRow): KpiTarget {
     high: row.high == null ? null : Number(row.high),
     unit: row.unit,
     actual: null,
-    actualSource: null,
+    actualSource: row.actual_source,
   };
 }
 
@@ -1163,6 +1171,7 @@ function partnerFrom(row: PartnerRow): PartnerRecord {
     kind: row.kind,
     partnership: row.partnership,
     onboarding: row.onboarding,
+    assignedOfferKey: row.assigned_offer_key,
     authUserId: row.auth_user_id,
     ledger: null,
   };
@@ -1240,9 +1249,18 @@ function costFrom(row: CostRow): CostLine {
       source: 'governed_input',
       note: row.note,
       enteredBy: row.entered_by,
+      effectiveOn: dayText(row.effective_on),
     };
   }
-  return { id: row.id, kind: row.kind, amountCents: null, source: 'not_stored', note: row.note, enteredBy: null };
+  return {
+    id: row.id,
+    kind: row.kind,
+    amountCents: null,
+    source: 'not_stored',
+    note: row.note,
+    enteredBy: null,
+    effectiveOn: dayText(row.effective_on),
+  };
 }
 
 function renewalFrom(row: RenewalRow): RenewalFact {
@@ -1355,6 +1373,7 @@ interface PartnerRow {
   kind: PartnerRecord['kind'];
   partnership: PartnerRecord['partnership'];
   onboarding: PartnerRecord['onboarding'];
+  assigned_offer_key: string | null;
   auth_user_id: string | null;
 }
 interface AgreementRow {
@@ -1408,6 +1427,7 @@ interface CostRow {
   source: CostLine['source'];
   note: string;
   entered_by: string | null;
+  effective_on: Date | string | null;
 }
 interface RenewalRow {
   id: string;

@@ -2,6 +2,7 @@ import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
 import { catalogNotQueried, reconcileCatalog, type CatalogReconciliation } from '@/lib/commercial/catalogReconciliation';
 import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogRead';
 import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
+import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence } from '@/lib/commercial/intelligence';
 import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
 import { reconcileCheckout } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
@@ -59,6 +60,7 @@ export interface OperationalView {
   catalog: CatalogReconciliation;
   measured: MeasuredReport;
   contribution: ContributionReport;
+  intelligence: CommercialIntelligence;
   partnerPerformance: {
     scope: 'internal';
     attributedConversions: null;
@@ -105,7 +107,7 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
   const persistence = await commercialPersistence();
-  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers);
+  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
@@ -231,7 +233,11 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     overview,
     catalog: sources.catalog,
     measured: sources.measured,
-    contribution: contributionReport(reconciliation.collectedCashCents, state.costs),
+    contribution: contributionReport(
+      reconciliation.collectedCashCents,
+      costsForPeriod(state.costs, { from: filters.from, to: filters.to }),
+    ),
+    intelligence: buildCommercialIntelligence(state, filters),
     partnerPerformance: {
       scope: 'internal',
       attributedConversions: null,
@@ -256,6 +262,7 @@ async function loadOperationalSources(
   persistence: CommercialState['persistence'],
   blocked: string | null,
   offers: OfferView[],
+  filters: TrafficFilters,
 ): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport }> {
   if (persistence !== 'fine_diet' || blocked) {
     const reason = blocked
@@ -269,7 +276,7 @@ async function loadOperationalSources(
   try {
     return {
       catalog: reconcileCatalog(await readCmsCatalog(), offers),
-      measured: await readMeasuredReport(),
+      measured: await readMeasuredReport(filters),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The operational catalog could not be read.';
@@ -328,14 +335,17 @@ function offerSlice(state: CommercialState, offer: OfferView, filters: TrafficFi
 
 export function offerReport(view: OperationalView, offerKey: string) {
   const offer = view.offers.find((item) => item.offerKey === offerKey) ?? null;
-  const completed = view.traffic.completed;
-  const started = view.traffic.started;
+  const row = view.intelligence.offers.find((item) => item.offerKey === offerKey) ?? null;
   return {
     offer,
-    started,
-    completed,
-    completionRatio: view.traffic.completionRatio,
-    collected: view.reconciliation.collectedCashCents,
+    started: row?.started ?? null,
+    completed: row?.completed ?? null,
+    completionRatio: row?.completionRatio ?? null,
+    collected: row?.collectedCashCents ?? null,
+    refundCents: row?.refundCents ?? null,
+    disputeCents: row?.disputeCents ?? null,
+    renewalRate: row?.renewalRate ?? null,
+    contributionCents: null as null,
     trialToPaid: null as null,
   };
 }

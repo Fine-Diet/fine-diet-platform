@@ -188,4 +188,83 @@ describe('business integration', () => {
     expect(sql).not.toContain('GRANT INSERT, UPDATE, DELETE ON TABLE public.offers');
     expect(sql).toContain('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.commercial_audit FROM commercial_runtime');
   });
+
+  test('the writer locks append-only audit in row exclusive mode', () => {
+    const source = fs.readFileSync(path.join(process.cwd(), 'lib/commercial/store/postgresStore.ts'), 'utf8');
+    expect(source).toContain("COMMERCIAL_TABLES.filter((table) => table !== 'commercial_audit')");
+    expect(source).toContain('IN SHARE ROW EXCLUSIVE MODE');
+    expect(source).toContain('LOCK TABLE public.commercial_audit IN ROW EXCLUSIVE MODE');
+  });
+
+  test('production completion SQL is separate from 099 and from staging', () => {
+    const root = path.join(process.cwd(), 'scripts/sql/commercial');
+    const production = fs.readFileSync(path.join(root, '007_production_business_completion.sql'), 'utf8');
+    const rollback = fs.readFileSync(path.join(root, '007_production_rollback.sql'), 'utf8');
+    const staging = fs.readFileSync(path.join(root, '008_business_completion.sql'), 'utf8');
+    expect(production).toContain("IF expected <> 'tssvlflebugqhtogqdfs'");
+    expect(production).toContain('007 refuses staging and disposable project ref');
+    expect(production).not.toContain('DELETE FROM');
+    expect(production).not.toContain('DROP TABLE');
+    expect(production).toContain('commercial_audit is append-only');
+    expect(production).toContain('ADD COLUMN IF NOT EXISTS effective_on');
+    expect(production).toContain('ADD COLUMN IF NOT EXISTS assigned_offer_key');
+    expect(rollback).toContain('This file is not 099_rollback_draft.sql');
+    expect(rollback).toContain('007 rollback refuses flexible prices. No rows were deleted.');
+    expect(rollback).toContain('007 rollback refuses governed or practitioner replacement costs. No rows were deleted.');
+    expect(rollback).not.toContain('DROP TABLE');
+    expect(rollback).not.toContain('DELETE FROM');
+    expect(rollback).toContain('GRANT UPDATE, DELETE ON TABLE public.commercial_audit');
+    expect(rollback).not.toContain('TRUNCATE ON TABLE public.commercial_audit TO commercial_runtime');
+    expect(staging).toContain('008 refuses production project tssvlflebugqhtogqdfs');
+    expect(staging).not.toContain('DROP TABLE');
+    expect(staging).not.toContain('DELETE FROM');
+  });
+
+  test('recruitment and assignment stay internal and payout stays blocked', async () => {
+    const before = await getCommercialState();
+    const offer = before.offers[0];
+    const recruited = await applyCommercialAction(
+      {
+        type: 'recruit_partner',
+        displayName: 'Proof Partner',
+        kind: 'person',
+        partnership: 'affiliate',
+      },
+      '2026-12-07T18:00:00.000Z',
+      actor,
+    );
+    expect(recruited.ok).toBe(true);
+    const recruitedState = await getCommercialState();
+    const partner = recruitedState.partners.find((item) => item.displayName === 'Proof Partner');
+    expect(partner).toMatchObject({ onboarding: 'invited', assignedOfferKey: null, ledger: null });
+    const assigned = await applyCommercialAction(
+      { type: 'assign_partner', partnerId: partner?.id ?? '', offerKey: offer.offerKey },
+      '2026-12-07T18:00:00.000Z',
+      actor,
+    );
+    expect(assigned.ok).toBe(true);
+    const after = await getCommercialState();
+    expect(after.partners.find((item) => item.id === partner?.id)?.assignedOfferKey).toBe(offer.offerKey);
+    await expect(
+      applyCommercialAction(
+        { type: 'send_partner_message', partnerId: partner?.id ?? '', template: 'hello' },
+        '2026-12-07T18:00:00.000Z',
+        actor,
+      ),
+    ).resolves.toMatchObject({ ok: false, code: 'AUTOMATION_SEND_BLOCKED' });
+    await expect(
+      applyCommercialAction(
+        { type: 'execute_payout', partnerId: partner?.id ?? '' },
+        '2026-12-07T18:00:00.000Z',
+        actor,
+      ),
+    ).resolves.toMatchObject({ ok: false, code: 'PAYOUT_EXECUTION_BLOCKED' });
+    await expect(
+      applyCommercialAction(
+        { type: 'activate_live_price', offerId: offer.id },
+        '2026-12-07T18:00:00.000Z',
+        actor,
+      ),
+    ).resolves.toMatchObject({ ok: false, code: 'PRICE_ACTIVATION_BLOCKED' });
+  });
 });

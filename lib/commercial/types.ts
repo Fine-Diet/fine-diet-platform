@@ -44,7 +44,7 @@ export interface KpiTarget {
   low: number | null;
   high: number | null;
   unit: 'ratio' | 'count' | 'usd';
-  /** Actuals stay null until a measured source exists. */
+  /** Stored actuals stay null. The report fills a measured actual only when actualSource names a stored metric. */
   actual: number | null;
   actualSource: string | null;
 }
@@ -85,6 +85,8 @@ export interface PartnerRecord {
   kind: 'person' | 'organization';
   partnership: 'affiliate' | 'non_commission';
   onboarding: OnboardingStatus;
+  /** Internal assignment to a commercial offer key. Null until someone records it. */
+  assignedOfferKey: string | null;
   authUserId: string | null;
   /** Always null in this workspace unless a test supplies a real ledger projection. */
   ledger: null;
@@ -159,6 +161,8 @@ export interface CostLine {
   source: 'not_stored' | 'governed_input';
   note: string;
   enteredBy: string | null;
+  /** America/Chicago calendar day. Null costs are not matched to a filtered period. */
+  effectiveOn: string | null;
 }
 
 /** A renewal observation that was stored. An empty list means the rate is unavailable. */

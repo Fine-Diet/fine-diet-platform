@@ -347,7 +347,17 @@ function reduceCommercialAction(
           message: 'A KPI version needs a new id. The previous version stays.',
         };
       }
-      additions.push({ ...target, version: nextVersion, actual: null, actualSource: null });
+      additions.push({
+        id: target.id,
+        version: nextVersion,
+        label: target.label,
+        comparator: target.comparator,
+        low: target.low,
+        high: target.high,
+        unit: target.unit,
+        actual: null,
+        actualSource: target.metric ?? null,
+      });
     }
     for (let index = 0; index < additions.length; index += 1) offer.targets.push(additions[index]);
     audit(nowIso, actor.id, 'set_kpi_targets', `${offer.id}:v${nextVersion}`);
@@ -436,8 +446,160 @@ function reduceCommercialAction(
       source: 'governed_input',
       note,
       enteredBy: actor.id,
+      effectiveOn: action.effectiveOn ?? null,
     });
     audit(nowIso, actor.id, 'record_governed_cost', `${action.kind}:${action.amountCents}`);
+    return saved('applied');
+  }
+
+  if (action.type === 'recruit_partner') {
+    const name = action.displayName.trim();
+    if (!name) return { ok: false, code: 'NAME_REQUIRED', message: 'A partner needs a name. Nothing was written.' };
+    const key = slug(name);
+    if (state.partners.some((partner) => partner.displayName.toLowerCase() === name.toLowerCase())) {
+      return { ok: false, code: 'DUPLICATE_PARTNER', message: 'That partner is already stored. Nothing was written.' };
+    }
+    const id = `partner-${key}-${state.partners.length + 1}`;
+    state.partners.push({
+      id,
+      displayName: name,
+      kind: action.kind,
+      partnership: action.partnership,
+      onboarding: 'invited',
+      assignedOfferKey: null,
+      authUserId: null,
+      ledger: null,
+    });
+    audit(nowIso, actor.id, 'recruit_partner', id);
+    return saved('applied');
+  }
+
+  if (action.type === 'assign_partner') {
+    const partner = state.partners.find((item) => item.id === action.partnerId);
+    if (!partner) return { ok: false, code: 'PARTNER_NOT_FOUND', message: 'Partner was not found.' };
+    const offer = state.offers.find((item) => item.offerKey === action.offerKey);
+    if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found. Nothing was assigned.' };
+    partner.assignedOfferKey = offer.offerKey;
+    audit(nowIso, actor.id, 'assign_partner', `${partner.id}:${offer.offerKey}`);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_checkout_fact') {
+    const offer = state.offers.find((item) => item.offerKey === action.offerKey);
+    if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found. No checkout fact was written.' };
+    if (Number.isNaN(Date.parse(action.occurredAt))) {
+      return { ok: false, code: 'PERIOD_INVALID', message: 'The checkout time is not a timestamp. Nothing was written.' };
+    }
+    const id = `checkout-${action.sessionId}-${action.eventType}`;
+    if (state.checkouts.some((row) => row.id === id)) {
+      return { ok: true, code: 'duplicate_signoff', message: 'That synthetic checkout fact is already stored. Nothing was written.' };
+    }
+    state.checkouts.push({
+      id,
+      sessionId: action.sessionId,
+      eventType: action.eventType,
+      occurredAt: action.occurredAt,
+      offerKey: offer.offerKey,
+      priceOptionKey: null,
+      acquisitionSource: action.acquisitionSource,
+      accessChannel: action.accessChannel,
+      placement: action.placement,
+      journey: action.journey,
+    });
+    audit(nowIso, actor.id, 'record_checkout_fact', id);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_amount_fact') {
+    if (Number.isNaN(Date.parse(action.occurredAt))) {
+      return { ok: false, code: 'PERIOD_INVALID', message: 'The amount time is not a timestamp. Nothing was written.' };
+    }
+    const id = `amount-${action.stripeObjectId}`;
+    if (state.amounts.some((row) => row.id === id)) {
+      return { ok: true, code: 'duplicate_signoff', message: 'That synthetic amount fact is already stored. Nothing was written.' };
+    }
+    state.amounts.push({
+      id,
+      stripeObjectId: action.stripeObjectId,
+      checkoutSessionId: action.checkoutSessionId,
+      kind: action.kind,
+      amountCents: action.amountCents,
+      currency: 'usd',
+      occurredAt: action.occurredAt,
+      source: 'stripe_amount_ledger',
+    });
+    audit(nowIso, actor.id, 'record_amount_fact', id);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_renewal_fact') {
+    const offer = state.offers.find((item) => item.offerKey === action.offerKey);
+    if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found. No renewal fact was written.' };
+    if (Number.isNaN(Date.parse(action.termStartedAt))) {
+      return { ok: false, code: 'PERIOD_INVALID', message: 'The renewal term start is not a timestamp. Nothing was written.' };
+    }
+    const id = `renewal-${offer.offerKey}-${state.renewals.length + 1}`;
+    state.renewals.push({
+      id,
+      offerKey: offer.offerKey,
+      termStartedAt: action.termStartedAt,
+      renewed: action.renewed,
+      source: 'stored_renewal_fact',
+    });
+    audit(nowIso, actor.id, 'record_renewal_fact', id);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_page_view') {
+    if (Number.isNaN(Date.parse(action.occurredAt))) {
+      return { ok: false, code: 'PERIOD_INVALID', message: 'The page-view time is not a timestamp. Nothing was written.' };
+    }
+    const id = `view-${state.pageViews.length + 1}-${slug(action.route)}`;
+    state.pageViews.push({
+      id,
+      route: action.route,
+      occurredAt: action.occurredAt,
+      acquisitionSource: action.acquisitionSource,
+      accessChannel: action.accessChannel,
+    });
+    audit(nowIso, actor.id, 'record_page_view', id);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_landing') {
+    const offer = state.offers.find((item) => item.offerKey === action.offerKey);
+    if (!offer) return { ok: false, code: 'OFFER_NOT_FOUND', message: 'Offer was not found. No landing was written.' };
+    if (state.landings.some((page) => page.route === action.route)) {
+      return { ok: false, code: 'DUPLICATE_LANDING', message: 'That route is already stored. Nothing was written.' };
+    }
+    state.landings.push({
+      id: `landing-${slug(action.route)}`,
+      route: action.route,
+      version: 'synthetic-staging',
+      classification: action.classification,
+      publication: 'draft',
+      offerKey: offer.offerKey,
+      primaryCta: 'Internal staging proof',
+      objective: action.objective,
+      waitlistOnly: false,
+    });
+    audit(nowIso, actor.id, 'record_landing', action.route);
+    return saved('applied');
+  }
+
+  if (action.type === 'record_assessment_observation') {
+    if (Number.isNaN(Date.parse(action.occurredAt))) {
+      return { ok: false, code: 'PERIOD_INVALID', message: 'The assessment time is not a timestamp. Nothing was written.' };
+    }
+    const id = `assessment-${state.assessments.length + 1}`;
+    state.assessments.push({
+      id,
+      occurredAt: action.occurredAt,
+      status: action.status,
+      questionIndex: action.questionIndex,
+      version: 'synthetic-staging',
+    });
+    audit(nowIso, actor.id, 'record_assessment_observation', id);
     return saved('applied');
   }
 

@@ -59,6 +59,7 @@ describe('disposable local postgres store', () => {
       await client.query(fs.readFileSync(path.join(root, '003_draft_operational_facts.sql'), 'utf8'));
       await client.query("SELECT set_config('commercial.expected_project_ref', 'disposable_local', false)");
       await client.query(fs.readFileSync(path.join(root, '006_business_integration.sql'), 'utf8'));
+      await client.query(fs.readFileSync(path.join(root, '008_business_completion.sql'), 'utf8'));
     } finally {
       await client.end();
     }

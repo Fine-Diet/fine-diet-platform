@@ -1,5 +1,6 @@
 import type { CmsCatalogOffer } from '@/lib/commercial/catalogReconciliation';
 import { buildMeasuredReport, type CountRow, type MeasuredInputs } from '@/lib/commercial/measuredReport';
+import type { PeriodFilter } from '@/lib/commercial/reportingPeriod';
 import { queryOperational } from '@/lib/commercial/store/postgresStore';
 
 interface OfferSql {
@@ -102,39 +103,57 @@ export async function readCmsCatalog(): Promise<CmsCatalogOffer[]> {
   return rows;
 }
 
-export async function readMeasuredInputs(): Promise<MeasuredInputs> {
+export async function readMeasuredInputs(period: PeriodFilter = {}): Promise<MeasuredInputs> {
+  const params = [period.from ?? null, period.to ?? null];
   const checkout = await grouped(
-    `SELECT event_type AS key, count(event_type)::int AS n FROM public.checkout_events GROUP BY event_type`,
+    `SELECT event_type AS key, count(event_type)::int AS n FROM public.checkout_events
+     WHERE ${periodPredicate('created_at')} GROUP BY event_type`,
+    params,
   );
   const assessments = await grouped(
-    `SELECT status AS key, count(status)::int AS n FROM public.assessment_sessions GROUP BY status`,
+    `SELECT status AS key, count(status)::int AS n FROM public.assessment_sessions
+     WHERE ${periodPredicate('started_at')} GROUP BY status`,
+    params,
   );
   const purchases = await grouped(
-    `SELECT status AS key, count(status)::int AS n FROM public.stripe_offer_instances GROUP BY status`,
+    `SELECT status AS key, count(status)::int AS n FROM public.stripe_offer_instances
+     WHERE ${periodPredicate('created_at')} GROUP BY status`,
+    params,
   );
   const peopleEvents = await grouped(
-    `SELECT event_type AS key, count(event_type)::int AS n FROM public.people_events GROUP BY event_type`,
+    `SELECT event_type AS key, count(event_type)::int AS n FROM public.people_events
+     WHERE ${periodPredicate('created_at')} GROUP BY event_type`,
+    params,
   );
   const waitlistPresent = await queryOperational<{ present: boolean }>(
     `SELECT to_regclass('public.waitlist') IS NOT NULL AS present`,
   );
   const waitlist = waitlistPresent[0]?.present
-    ? await grouped(`SELECT source AS key, count(source)::int AS n FROM public.waitlist GROUP BY source`)
+    ? await grouped(
+      `SELECT source AS key, count(source)::int AS n FROM public.waitlist
+       WHERE ${periodPredicate('created_at')} GROUP BY source`,
+      params,
+    )
     : null;
   const entitlements = await grouped(
     `SELECT entitlement_key AS key, count(entitlement_key)::int AS n
      FROM public.person_entitlements
-     WHERE is_active
+     WHERE is_active AND ${periodPredicate('starts_at')}
      GROUP BY entitlement_key`,
+    params,
   );
   const amounts = await queryOperational<AmountSql>(
     `SELECT kind, count(id)::int AS n, coalesce(sum(amount_cents), 0)::int AS cents
      FROM public.commercial_amount_facts
+     WHERE ${periodPredicate('occurred_at')}
      GROUP BY kind`,
+    params,
   );
   const renewals = await queryOperational<RenewalSql>(
     `SELECT count(id)::int AS stored, count(id) FILTER (WHERE renewed)::int AS renewed
-     FROM public.commercial_renewal_facts`,
+     FROM public.commercial_renewal_facts
+     WHERE ${periodPredicate('term_started_at')}`,
+    params,
   );
   const renewal = renewals[0] ?? { stored: 0, renewed: 0 };
   return {
@@ -152,11 +171,20 @@ export async function readMeasuredInputs(): Promise<MeasuredInputs> {
   };
 }
 
-export async function readMeasuredReport() {
-  return buildMeasuredReport(await readMeasuredInputs());
+export async function readMeasuredReport(period: PeriodFilter = {}) {
+  const report = buildMeasuredReport(await readMeasuredInputs(period));
+  if (period.from || period.to) {
+    report.period = `${period.from ?? 'open'} through ${period.to ?? 'open'}. The reporting zone is America/Chicago. Rows outside this range are excluded.`;
+  }
+  return report;
 }
 
-async function grouped(sql: string): Promise<CountRow[]> {
-  const rows = await queryOperational<GroupSql>(sql);
+function periodPredicate(column: string): string {
+  return `($1::date IS NULL OR (${column} AT TIME ZONE 'America/Chicago')::date >= $1::date)
+    AND ($2::date IS NULL OR (${column} AT TIME ZONE 'America/Chicago')::date <= $2::date)`;
+}
+
+async function grouped(sql: string, params: Array<string | null> = []): Promise<CountRow[]> {
+  const rows = await queryOperational<GroupSql>(sql, params);
   return rows.map((row) => ({ key: row.key, n: row.n }));
 }

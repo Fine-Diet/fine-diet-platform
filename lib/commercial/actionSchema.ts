@@ -21,6 +21,14 @@ const onboarding = z.enum([
   'terminated',
 ]);
 
+const measuredMetric = z.enum([
+  'checkout_completion',
+  'renewal_rate',
+  'collected_cash_cents',
+  'refund_rate',
+  'practitioner_replacement_cents',
+]);
+
 const kpiTarget = z
   .object({
     id: z.string().min(1),
@@ -29,8 +37,14 @@ const kpiTarget = z
     low: z.number().nullable(),
     high: z.number().nullable(),
     unit: z.enum(['ratio', 'count', 'usd']),
+    metric: measuredMetric.optional(),
   })
   .strict();
+
+const dayKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const syntheticSession = z.string().regex(/^synthetic_cs_[a-z0-9-]{1,48}$/);
+const acquisitionSource = z.enum(['organic', 'direct', 'email', 'social', 'affiliate', 'unknown']);
+const accessChannel = z.enum(['web', 'native', 'ai_agent', 'unknown']);
 
 const packageKey = z.string().regex(/^(entitlement|offer):[a-z0-9][a-z0-9_-]{0,80}$/);
 
@@ -60,6 +74,79 @@ export const commercialActionSchema = z.discriminatedUnion('type', [
       kind: z.enum(['processing', 'delivery', 'trial', 'overhead', 'practitioner_replacement']),
       amountCents: z.number().int().nonnegative(),
       note: z.string().min(1),
+      effectiveOn: dayKey.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('recruit_partner'),
+      displayName: z.string().min(1),
+      kind: z.enum(['person', 'organization']),
+      partnership: z.enum(['affiliate', 'non_commission']),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('assign_partner'),
+      partnerId: z.string().min(1),
+      offerKey: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_checkout_fact'),
+      sessionId: syntheticSession,
+      eventType: z.enum(['checkout_started', 'checkout_completed', 'checkout_failed']),
+      occurredAt: z.string().min(1),
+      offerKey: z.string().min(1),
+      acquisitionSource,
+      accessChannel,
+      placement: z.string().min(1).nullable(),
+      journey: z.enum(['direct', 'assisted', 'unknown']),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_amount_fact'),
+      stripeObjectId: z.string().regex(/^synthetic_(ch|re|dp)_[a-z0-9-]{1,48}$/),
+      checkoutSessionId: syntheticSession,
+      kind: z.enum(['charge', 'refund', 'dispute']),
+      amountCents: z.number().int().positive(),
+      occurredAt: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_renewal_fact'),
+      offerKey: z.string().min(1),
+      termStartedAt: z.string().min(1),
+      renewed: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_page_view'),
+      route: z.string().min(1),
+      occurredAt: z.string().min(1),
+      acquisitionSource,
+      accessChannel,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_landing'),
+      route: z.string().min(1),
+      offerKey: z.string().min(1),
+      classification: z.enum(['issue-led', 'offer-led', 'product-for-prospects', 'resource', 'program']),
+      objective: z.enum(['assessment', 'trial', 'enrollment', 'waitlist', 'resource']),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('record_assessment_observation'),
+      occurredAt: z.string().min(1),
+      status: z.enum(['completed', 'abandoned']),
+      questionIndex: z.number().int().nonnegative().nullable(),
     })
     .strict(),
   z.object({ type: z.literal('set_acceptance'), offerId: z.string().min(1), acceptance }).strict(),

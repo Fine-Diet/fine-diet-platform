@@ -9,6 +9,15 @@ function formatRatio(value: number | null): string {
   return `${Math.round(value * 1000) / 10}%`;
 }
 
+function moneyOrCount(row: { topic: string; value: number | null }): string {
+  if (row.value == null) return 'Unavailable';
+  if (/cash|charge|refund|dispute|processing|delivery|practitioner|contribution/i.test(row.topic)) {
+    return formatCents(row.value);
+  }
+  if (/completion|rate|conversion/i.test(row.topic)) return formatRatio(row.value);
+  return String(row.value);
+}
+
 function formatCents(cents: number | null): string {
   if (cents == null) return '—';
   return `$${(cents / 100).toFixed(2)}`;
@@ -191,6 +200,36 @@ function Overview({ view }: { view: OperationalView }) {
           ])}
         />
         <p className="mt-2 text-xs text-brand-700">Completion rate is completed divided by started. It is not a visitor conversion rate. Collected cash stays unavailable until every completed session has a stored charge.</p>
+      </Card>
+      <Card title="Commercial intelligence">
+        <p className="mb-2 text-sm">{view.intelligence.periodLabel}</p>
+        <SimpleTable
+          headers={['Topic', 'State', 'Value', 'Source']}
+          rows={view.intelligence.rows.map((row) => [
+            row.topic,
+            row.state,
+            moneyOrCount(row),
+            row.source,
+          ])}
+        />
+        <p className="mt-2 text-xs text-brand-700">{view.intelligence.partnerAttributionReason}</p>
+      </Card>
+      <Card title="Offer reports">
+        <SimpleTable
+          headers={['Offer', 'Started', 'Completed', 'Completion', 'Collected', 'Refunds', 'Disputes', 'Renewal', 'Contribution']}
+          rows={view.intelligence.offers.map((offer) => [
+            offer.name,
+            offer.started == null ? 'No records' : offer.started,
+            offer.completed == null ? 'No records' : offer.completed,
+            offer.completionRatio == null ? 'Unavailable' : formatRatio(offer.completionRatio),
+            formatCents(offer.collectedCashCents),
+            offer.refundCents == null ? 'Unavailable' : formatCents(offer.refundCents),
+            offer.disputeCents == null ? 'Unavailable' : formatCents(offer.disputeCents),
+            offer.renewalRate == null ? 'Unavailable' : formatRatio(offer.renewalRate),
+            'Unavailable',
+          ])}
+        />
+        <p className="mt-2 text-xs text-brand-700">Offer contribution stays unavailable. Costs are company-level and are not split across offers.</p>
       </Card>
       <Card title="Checkout trend">
         {view.traffic.trend.length === 0 ? (
@@ -448,11 +487,12 @@ function Financial({ view }: { view: OperationalView }) {
       </Card>
       <Card title="Costs">
         <SimpleTable
-          headers={['Kind', 'Amount', 'Source', 'Note']}
+          headers={['Kind', 'Amount', 'Source', 'Effective day', 'Note']}
           rows={view.costs.map((cost) => [
             cost.kind,
             cost.source === 'governed_input' && cost.amountCents != null ? formatCents(cost.amountCents) : 'Unavailable',
             cost.source,
+            cost.effectiveOn ?? 'Undated',
             cost.note,
           ])}
         />
@@ -477,13 +517,25 @@ function Affiliates({ view }: { view: OperationalView }) {
     <div className="space-y-4">
       <Card title="Relationships">
         <SimpleTable
-          headers={['Partner', 'Kind', 'Relationship', 'Onboarding', 'Owed']}
-          rows={view.partners.map((partner) => [partner.displayName, partner.kind, partner.partnership, partner.onboarding, 'Blank'])}
+          headers={['Partner', 'Kind', 'Relationship', 'Onboarding', 'Assigned offer', 'Owed']}
+          rows={view.partners.map((partner) => [
+            partner.displayName,
+            partner.kind,
+            partner.partnership,
+            partner.onboarding,
+            partner.assignedOfferKey ?? 'Unassigned',
+            'Blank',
+          ])}
         />
         <p className="mt-2 text-sm">{view.partnerPerformance.reason}</p>
         <p className="mt-2 text-xs text-brand-700">
           External agreements {view.partnerPerformance.externalAgreement}. Messaging {view.partnerPerformance.messaging}. Activation {view.partnerPerformance.activation}. Payouts {view.partnerPerformance.payout}. Ledger: {view.partnerPerformance.ledgerOwner}.
         </p>
+        <RecruitForm />
+        <AssignForm
+          partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))}
+          offers={view.offers.map((offer) => ({ offerKey: offer.offerKey, name: offer.name }))}
+        />
         <OnboardingForm partners={view.partners.map((partner) => ({ id: partner.id, name: partner.displayName }))} />
       </Card>
       <Card title="Resources">
@@ -539,10 +591,28 @@ function Agreements({ view }: { view: OperationalView }) {
 function Targets({ view }: { view: OperationalView }) {
   return (
     <Card title="Target versus actual">
+      <p className="mb-3 text-sm">Company targets below stay strategic. They are not calculated from stored rows.</p>
       <SimpleTable
         headers={['Target', 'Plan', 'Actual', 'Source']}
         rows={view.companyTargets.map((target) => [target.label, target.display, 'Unavailable', target.source])}
       />
+      <h3 className="mt-4 font-medium">Stored offer targets</h3>
+      <p className="mb-2 text-sm">{view.intelligence.periodLabel}</p>
+      <SimpleTable
+        headers={['Offer', 'Version', 'Target', 'Comparator', 'Actual', 'Met']}
+        rows={view.intelligence.comparisons.map((row) => [
+          row.offerKey,
+          row.version,
+          row.label,
+          row.comparator,
+          row.actual == null ? 'Unavailable' : String(row.actual),
+          row.met == null ? 'Unavailable' : row.met ? 'Met' : 'Not met',
+        ])}
+      />
+      <p className="mt-2 text-xs text-brand-700">
+        An actual is filled only when the stored metric key is recognized. The database actual column stays empty. A missing source stays unavailable.
+      </p>
+      <KpiForm offers={view.offers.map((offer) => ({ id: offer.id, name: offer.name }))} />
       <p className="mt-3 text-sm">
         Workbook SHA-256 {view.workbook.sha256}. {view.workbook.bytes} bytes. {view.workbook.reason} It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.
       </p>
@@ -613,6 +683,7 @@ function GovernedCostForm() {
           kind: String(data.get('kind') || ''),
           amountCents: Math.round(Number(data.get('dollars') || 0) * 100),
           note: String(data.get('note') || ''),
+          ...(String(data.get('effectiveOn') || '') ? { effectiveOn: String(data.get('effectiveOn')) } : {}),
         });
       }}
     >
@@ -625,6 +696,10 @@ function GovernedCostForm() {
       </select>
       <input name="dollars" type="number" min="0" step="0.01" placeholder="Governed dollars" className="w-full rounded-md border border-brand-100 px-2 py-1" />
       <input name="note" placeholder="Who set this and why" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <label className="block text-xs text-brand-700">
+        Effective day, America/Chicago
+        <input name="effectiveOn" type="date" className="mt-1 w-full rounded-md border border-brand-100 px-2 py-1" />
+      </label>
       <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save governed cost</button>
       {message && <p>{message}</p>}
     </form>
@@ -761,6 +836,126 @@ function DeploymentForm({ offerId }: { offerId: string }) {
         <option value="yes">Waitlist only</option>
       </select>
       <button type="submit" className="rounded-md border border-brand-900 px-3 py-1">Record deployment</button>
+      {message && <p className="w-full">{message}</p>}
+    </form>
+  );
+}
+
+function KpiForm({ offers }: { offers: Array<{ id: string; name: string }> }) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-4 space-y-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        const low = data.get('low');
+        void submit({
+          type: 'set_kpi_targets',
+          offerId: String(data.get('offerId') || ''),
+          targets: [
+            {
+              id: String(data.get('id') || ''),
+              label: String(data.get('label') || ''),
+              comparator: String(data.get('comparator') || 'at_least'),
+              low: low == null || String(low) === '' ? null : Number(low),
+              high: null,
+              unit: String(data.get('unit') || 'ratio'),
+              metric: String(data.get('metric') || ''),
+            },
+          ],
+        });
+      }}
+    >
+      <p className="font-medium">Append a target version</p>
+      <select name="offerId" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        {offers.map((offer) => <option key={offer.id} value={offer.id}>{offer.name}</option>)}
+      </select>
+      <input name="id" required placeholder="New target id" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <input name="label" required placeholder="Label" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <select name="metric" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        <option value="checkout_completion">Checkout completion</option>
+        <option value="renewal_rate">Renewal rate</option>
+        <option value="collected_cash_cents">Collected cash</option>
+        <option value="refund_rate">Refund rate</option>
+        <option value="practitioner_replacement_cents">Practitioner replacement</option>
+      </select>
+      <select name="comparator" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        <option value="at_least">At least</option>
+        <option value="below">Below</option>
+        <option value="between">Between</option>
+      </select>
+      <select name="unit" className="w-full rounded-md border border-brand-100 px-2 py-1">
+        <option value="ratio">Ratio</option>
+        <option value="usd">US dollars, stored as cents for cash metrics</option>
+        <option value="count">Count</option>
+      </select>
+      <input name="low" type="number" step="any" placeholder="Low bound" className="w-full rounded-md border border-brand-100 px-2 py-1" />
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-2 text-brand-50">Save target version</button>
+      {message && <p>{message}</p>}
+    </form>
+  );
+}
+
+function RecruitForm() {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 flex flex-wrap gap-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'recruit_partner',
+          displayName: String(data.get('displayName') || ''),
+          kind: String(data.get('kind') || 'person'),
+          partnership: String(data.get('partnership') || 'affiliate'),
+        });
+      }}
+    >
+      <input name="displayName" required placeholder="Partner name" className="rounded-md border border-brand-100 px-2 py-1" />
+      <select name="kind" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="person">Person</option>
+        <option value="organization">Organization</option>
+      </select>
+      <select name="partnership" className="rounded-md border border-brand-100 px-2 py-1">
+        <option value="affiliate">Affiliate</option>
+        <option value="non_commission">Non-commission</option>
+      </select>
+      <button type="submit" className="rounded-md bg-brand-900 px-3 py-1 text-brand-50">Record recruitment</button>
+      {message && <p className="w-full">{message}</p>}
+    </form>
+  );
+}
+
+function AssignForm({
+  partners,
+  offers,
+}: {
+  partners: Array<{ id: string; name: string }>;
+  offers: Array<{ offerKey: string; name: string }>;
+}) {
+  const { message, submit } = useAction();
+  return (
+    <form
+      className="mt-3 flex flex-wrap gap-2 text-sm"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void submit({
+          type: 'assign_partner',
+          partnerId: String(data.get('partnerId') || ''),
+          offerKey: String(data.get('offerKey') || ''),
+        });
+      }}
+    >
+      <select name="partnerId" className="rounded-md border border-brand-100 px-2 py-1">
+        {partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
+      </select>
+      <select name="offerKey" className="rounded-md border border-brand-100 px-2 py-1">
+        {offers.map((offer) => <option key={offer.offerKey} value={offer.offerKey}>{offer.name}</option>)}
+      </select>
+      <button type="submit" className="rounded-md border border-brand-900 px-3 py-1">Assign offer</button>
       {message && <p className="w-full">{message}</p>}
     </form>
   );

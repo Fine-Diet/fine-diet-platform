@@ -78,6 +78,9 @@ export function assertSafeCommercialState(value: unknown): asserts value is Comm
       ) {
         throw new Error('A governed cost is missing its amount, note, or actor. Nothing was overwritten.');
       }
+      if (cost.effectiveOn != null && !/^\d{4}-\d{2}-\d{2}$/.test(cost.effectiveOn)) {
+        throw new Error('A governed cost has an unusable effective day. Nothing was overwritten.');
+      }
     } else {
       throw new Error('The commercial store contains a cost amount. Costs stay unstored. Nothing was overwritten.');
     }
