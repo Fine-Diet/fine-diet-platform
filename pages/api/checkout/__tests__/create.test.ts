@@ -5,7 +5,8 @@ const mockPrice = jest.fn(), mockCustomer = jest.fn(), mockCreate = jest.fn(), m
 let live: boolean, offer: any, price: any, mappings: any[], errors: Record<string, unknown>;
 let pendingResult: any, writes: Array<{ table: string; value: any }>, order: string[];
 jest.mock('@/lib/authServer', () => ({ getCurrentUserWithRoleFromApi: (...args: unknown[]) => mockGetUser(...args) }));
-jest.mock('@/lib/supabaseServerClient', () => ({ supabaseAdmin: { from: (...args: unknown[]) => mockFrom(...args) } }));
+const mockRpc = jest.fn();
+jest.mock('@/lib/supabaseServerClient', () => ({ supabaseAdmin: { from: (...args: unknown[]) => mockFrom(...args), rpc: (...args: unknown[]) => mockRpc(...args) } }));
 jest.mock('@/lib/stripe/stripeAccountContext', () => ({ getStripeAccountContext: () => ({ accountId: 'acct_Fixture', livemode: live }) }));
 jest.mock('@/lib/stripe/stripeServer', () => ({ stripe: {
   prices: { retrieve: (...args: unknown[]) => mockPrice(...args) },
@@ -189,5 +190,48 @@ describe('POST /api/checkout/create pre-charge boundary', () => {
   it('does not expose provider errors or credentials', async () => {
     mockPrice.mockRejectedValue(new Error('sk_test_fake_provider_secret'));
     expect((await request()).statusCode).toBe(500); noPaymentSideEffects();
+  });
+});
+describe('POST /api/checkout/create consented journey link', () => {
+  const journey = '3b0c6a8e-7d1f-4c2a-9e5b-1f2d3c4b5a69';
+  const priorMeasurement = process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT;
+  async function requestWithCookies(cookie: string, extra: Record<string, string> = {}) {
+    const response = { statusCode: 200, body: undefined as any,
+      status(code: number) { response.statusCode = code; return response; },
+      json(value: unknown) { response.body = value; return response; }, setHeader: jest.fn() };
+    await handler({ method: 'POST', body: { offer_key: 'method' }, query: {},
+      headers: { referer: 'https://app.example.test/start', 'user-agent': 'jest', cookie, ...extra } } as unknown as NextApiRequest,
+      response as unknown as NextApiResponse);
+    return response;
+  }
+  beforeEach(() => { process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT = 'on'; });
+  afterAll(() => {
+    if (priorMeasurement === undefined) delete process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT;
+    else process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT = priorMeasurement;
+  });
+  it('links the created session to a consented journey after the pending purchase row', async () => {
+    mockRpc.mockImplementation(async () => { order.push('link'); return { data: 'linked', error: null }; });
+    const response = await requestWithCookies(`fd_analytics_consent=granted; fd_aj=${journey}`);
+    expect(response.statusCode).toBe(200);
+    expect(mockRpc).toHaveBeenCalledWith('record_marketing_checkout_link', { p_journey_id: journey, p_checkout_session_id: 'cs_test_created' });
+    expect(order.slice(-2)).toEqual(['write:stripe_offer_instances', 'link']);
+  });
+  it.each([
+    ['declined consent', `fd_analytics_consent=denied; fd_aj=${journey}`, {}],
+    ['no consent cookie', `fd_aj=${journey}`, {}],
+    ['Global Privacy Control', `fd_analytics_consent=granted; fd_aj=${journey}`, { 'sec-gpc': '1' }],
+    ['malformed journey', 'fd_analytics_consent=granted; fd_aj=not-a-uuid', {}],
+  ])('does not link with %s and checkout still succeeds', async (_label, cookie, extra) => {
+    const response = await requestWithCookies(cookie, extra);
+    expect(response.statusCode).toBe(200); expect(mockRpc).not.toHaveBeenCalled();
+  });
+  it('a failed or slow link never blocks checkout', async () => {
+    mockRpc.mockRejectedValue(new Error('db down'));
+    expect((await requestWithCookies(`fd_analytics_consent=granted; fd_aj=${journey}`)).statusCode).toBe(200);
+    mockRpc.mockImplementation(() => new Promise(() => undefined));
+    const started = Date.now();
+    expect((await requestWithCookies(`fd_analytics_consent=granted; fd_aj=${journey}`)).statusCode).toBe(200);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(mockExpire).not.toHaveBeenCalled();
   });
 });

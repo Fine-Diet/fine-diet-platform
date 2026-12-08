@@ -96,6 +96,27 @@ export function checkPublicAcquisitionRateLimit(
     : { allowed: true };
 }
 
+/**
+ * Process-local limiter for a hashed identifier under a named scope, with the
+ * same bucket store and bounds as the acquisition limiter.
+ */
+export function checkScopedRateLimit(
+  scope: string,
+  identifier: string,
+  limit: number,
+  windowMs: number,
+  now = Date.now(),
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
+  rateLimitChecks += 1;
+  if (rateLimitChecks % 256 === 0 || rateBuckets.size >= MAX_RATE_BUCKETS) {
+    rateBuckets.forEach((value, key) => {
+      if (value.resetAt <= now) rateBuckets.delete(key);
+    });
+  }
+  const retryAfterSeconds = consumeBucket(`${scope}:${hash(identifier)}`, limit, windowMs, now);
+  return retryAfterSeconds > 0 ? { allowed: false, retryAfterSeconds } : { allowed: true };
+}
+
 export async function readBoundedText(
   request: Pick<Request, 'headers' | 'body'>,
   maxBytes = 32 * 1024,

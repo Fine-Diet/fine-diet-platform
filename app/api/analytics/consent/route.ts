@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+
+import {
+  clearCookie,
+  CONSENT_COOKIE,
+  CONSENT_MAX_AGE_SECONDS,
+  hasGlobalPrivacyControl,
+  JOURNEY_COOKIE,
+  serializeCookie,
+  SESSION_COOKIE,
+  shouldUseSecureCookies,
+} from '@/lib/marketing/consent';
+import { isJsonRequest, isSameOriginRequest } from '@/lib/marketing/requestPolicy';
+import { readBoundedJson } from '@/lib/security/publicAcquisition';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const consentSchema = z.object({ choice: z.enum(['granted', 'denied']) }).strict();
+
+/**
+ * POST /api/analytics/consent
+ *
+ * Records the analytics choice. Declining or withdrawing clears the journey
+ * and session identifiers. A Global Privacy Control signal is treated as a
+ * decline regardless of the requested choice. Checkout and sign-in do not
+ * read this cookie.
+ */
+export async function POST(request: NextRequest) {
+  const noStore = { 'Cache-Control': 'no-store' };
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: noStore });
+  if (!isJsonRequest(request.headers)) return NextResponse.json({ error: 'Unsupported media type' }, { status: 415, headers: noStore });
+  const body = await readBoundedJson(request, 512);
+  if (!body.ok) return NextResponse.json({ error: 'Invalid request' }, { status: body.reason === 'too_large' ? 413 : 400, headers: noStore });
+  const parsed = consentSchema.safeParse(body.value);
+  if (!parsed.success) return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers: noStore });
+
+  const gpc = hasGlobalPrivacyControl(request.headers);
+  const choice = gpc ? 'denied' : parsed.data.choice;
+  const secure = shouldUseSecureCookies(request.url);
+  const response = NextResponse.json({ choice, gpc }, { status: 200, headers: noStore });
+  response.headers.append('Set-Cookie', serializeCookie(CONSENT_COOKIE, choice, { maxAge: CONSENT_MAX_AGE_SECONDS, httpOnly: false, secure }));
+  if (choice === 'denied') {
+    response.headers.append('Set-Cookie', clearCookie(JOURNEY_COOKIE, secure));
+    response.headers.append('Set-Cookie', clearCookie(SESSION_COOKIE, secure));
+  }
+  return response;
+}

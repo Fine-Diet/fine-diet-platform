@@ -3,7 +3,9 @@ import { catalogNotQueried, reconcileCatalog, type CatalogReconciliation } from 
 import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogRead';
 import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
 import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence } from '@/lib/commercial/intelligence';
+import { marketingNotQueried, readMarketingReport, visitsMetric, type MarketingReport } from '@/lib/commercial/marketingReport';
 import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
+import { queryOperational } from '@/lib/commercial/store/postgresStore';
 import { missingCommercialTransactions, reconcileCheckout, type MissingCommercialTransactions } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
 import {
@@ -62,6 +64,14 @@ export interface OperationalView {
   overview: MetricView[];
   catalog: CatalogReconciliation;
   measured: MeasuredReport;
+  /** Consented first-party traffic and cohort conversion. */
+  marketing: MarketingReport;
+  /**
+   * measured: Traffic, Landings, Assessments and Overview render the marketing
+   * and measured reports. fixture: this view is not reading the Fine Diet
+   * database, so those tabs show workspace fixture rows, labelled as such.
+   */
+  trafficSource: 'measured' | 'fixture';
   contribution: ContributionReport;
   intelligence: CommercialIntelligence;
   partnerPerformance: {
@@ -113,23 +123,34 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   const commercialGaps = missingCommercialTransactions(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
   const persistence = await commercialPersistence();
-  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters);
+  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters, nowIso);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
+  const trafficSource: OperationalView['trafficSource'] = state.persistence === 'fine_diet' ? 'measured' : 'fixture';
+  const overviewTraffic: MetricView[] = trafficSource === 'measured'
+    ? [
+        measuredOverviewMetric(sources.measured, 'Visits'),
+        measuredOverviewMetric(sources.measured, 'Checkout started'),
+        measuredOverviewMetric(sources.measured, 'Checkout completed'),
+      ]
+    : [
+        {
+          label: 'Checkout started',
+          display: formatCount(traffic.started),
+          source: 'Fixture checkout sessions, deduped by session id. Not a visitor count and not a live result.',
+          meaning: traffic.started === 0 ? 'zero' : 'value',
+        },
+        {
+          label: 'Checkout completed',
+          display: formatCount(traffic.completed),
+          source: 'Fixture checkout_completed rows, one per Stripe session. Retries are not extra sales.',
+          meaning: traffic.completed === 0 ? 'zero' : 'value',
+        },
+      ];
+
   const overview: MetricView[] = [
-    {
-      label: 'Checkout started',
-      display: formatCount(traffic.started),
-      source: 'Synthetic checkout sessions, deduped by session id. Not a visitor count.',
-      meaning: traffic.started === 0 ? 'zero' : 'value',
-    },
-    {
-      label: 'Checkout completed',
-      display: formatCount(traffic.completed),
-      source: 'Synthetic checkout_completed rows, one per Stripe session. Retries are not extra sales.',
-      meaning: traffic.completed === 0 ? 'zero' : 'value',
-    },
+    ...overviewTraffic,
     {
       label: 'Collected cash',
       display: formatCents(reconciliation.collectedCashCents),
@@ -240,11 +261,13 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     overview,
     catalog: sources.catalog,
     measured: sources.measured,
+    marketing: sources.marketing,
+    trafficSource,
     contribution: contributionReport(
       reconciliation.collectedCashCents,
       costsForPeriod(state.costs, { from: filters.from, to: filters.to }),
     ),
-    intelligence: buildCommercialIntelligence(state, filters),
+    intelligence: withMeasuredVisits(buildCommercialIntelligence(state, filters), trafficSource, sources.measured),
     partnerPerformance: {
       scope: 'internal',
       attributedConversions: null,
@@ -272,7 +295,8 @@ async function loadOperationalSources(
   blocked: string | null,
   offers: OfferView[],
   filters: TrafficFilters,
-): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport }> {
+  nowIso: string,
+): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport; marketing: MarketingReport }> {
   if (persistence !== 'fine_diet' || blocked) {
     const reason = blocked
       ? blocked
@@ -280,20 +304,61 @@ async function loadOperationalSources(
     return {
       catalog: catalogNotQueried(reason, offers.length),
       measured: measuredNotQueried(reason),
+      marketing: marketingNotQueried(reason),
     };
   }
+  let catalog: CatalogReconciliation;
+  let measured: MeasuredReport;
   try {
-    return {
-      catalog: reconcileCatalog(await readCmsCatalog(), offers),
-      measured: await readMeasuredReport(filters),
-    };
+    catalog = reconcileCatalog(await readCmsCatalog(), offers);
+    measured = await readMeasuredReport(filters);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The operational catalog could not be read.';
     return {
       catalog: catalogNotQueried(message, offers.length),
       measured: measuredNotQueried(message),
+      marketing: marketingNotQueried(message),
     };
   }
+  let marketing: MarketingReport;
+  try {
+    marketing = await readMarketingReport(filters, nowIso, queryOperational);
+  } catch {
+    marketing = marketingNotQueried('The consented traffic aggregate could not be read. A blank is not zero visits.');
+  }
+  measured = {
+    ...measured,
+    metrics: measured.metrics.map((metric) => (metric.label === 'Visits' ? visitsMetric(marketing) : metric)),
+  };
+  return { catalog, measured, marketing };
+}
+
+function withMeasuredVisits(
+  intelligence: CommercialIntelligence,
+  trafficSource: OperationalView['trafficSource'],
+  measured: MeasuredReport,
+): CommercialIntelligence {
+  const visits = measured.metrics.find((metric) => metric.label === 'Visits');
+  if (trafficSource !== 'measured' || !visits) return intelligence;
+  return {
+    ...intelligence,
+    rows: intelligence.rows.map((row) => (row.topic === 'Site visits'
+      ? { ...row, state: visits.state, value: visits.value, source: visits.source, writer: visits.writer, limitation: visits.limitation }
+      : row)),
+  };
+}
+
+function measuredOverviewMetric(measured: MeasuredReport, label: string): MetricView {
+  const metric = measured.metrics.find((item) => item.label === label);
+  if (!metric || metric.value == null) {
+    return { label, display: '—', source: metric?.limitation ?? 'Not measured.', meaning: 'unknown' };
+  }
+  return {
+    label,
+    display: formatCount(metric.value),
+    source: `${metric.source}. ${metric.limitation}`,
+    meaning: metric.value === 0 ? 'zero' : 'value',
+  };
 }
 
 async function workspaceBanner(): Promise<string> {

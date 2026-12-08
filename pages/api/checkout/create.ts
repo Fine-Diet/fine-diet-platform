@@ -17,6 +17,8 @@ import { getSafeRedirectTarget, isSafeRedirectTarget } from '@/lib/redirectHelpe
 import { APP_ROUTES } from '@/lib/routes/appRoutes';
 import { resolvePriceOptionBilling, type PriceOptionBilling } from '@/lib/access/priceOptionBillingService';
 import { writeCheckoutEvent, writePendingPurchase } from '@/lib/commercial/sourceEventWrite';
+import { consentedJourneyFromHeaders } from '@/lib/marketing/requestPolicy';
+import { linkCheckoutToJourney } from '@/lib/marketing/writer';
 
 interface OfferRow {
   offer_key: string; name: string; is_active: boolean; billing_model: string;
@@ -127,6 +129,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
     // A URL is returned only after the durable attribution row exists.
     unpersistedSessionId = null;
+    await linkCheckoutToJourney(consentedJourneyFromHeaders(req.headers.cookie, req.headers['sec-gpc']), session.id);
     return res.status(200).json({ url: session.url });
   } catch (error) {
     if (unpersistedSessionId) {

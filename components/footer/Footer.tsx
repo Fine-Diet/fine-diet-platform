@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { FooterContent } from '@/lib/contentTypes';
 import { TurnstileField } from '@/components/security/TurnstileField';
 import { useTurnstileToken } from '@/components/security/useTurnstileToken';
+import { isMeasurementEnabledInBrowser, openAnalyticsSettings } from '@/lib/marketing/client';
 
 interface FooterProps {
   footerContent: FooterContent;
@@ -206,6 +207,19 @@ export const Footer = ({ footerContent }: FooterProps) => {
                 )}
               </span>
             ))}
+            {isMeasurementEnabledInBrowser() && (
+              <span>
+                <span className="mr-2 antialiased" style={{ color: '#ACACAC' }}>|</span>
+                <button
+                  type="button"
+                  onClick={openAnalyticsSettings}
+                  className="no-underline hover:underline antialiased"
+                  style={{ color: '#ACACAC' }}
+                >
+                  Analytics settings
+                </button>
+              </span>
+            )}
             <span className="ml-0 antialiased">{footerContent.legal.copyright}</span>
           </div>
         </div>
