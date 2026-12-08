@@ -20,9 +20,11 @@ export interface MarketingEventRow {
   referrerCategory: ReferrerCategory;
   trafficClass: 'visitor' | 'probe';
   assessmentSessionId: string | null;
+  /** True only for a journey id the server has just minted. */
+  createJourney: boolean;
 }
 
-export type RecordStatus = 'stored' | 'duplicate' | 'journey_expired' | 'volume_limited' | 'invalid';
+export type RecordStatus = 'stored' | 'duplicate' | 'unknown_journey' | 'journey_expired' | 'volume_limited' | 'invalid';
 
 export interface RecordResult {
   status: RecordStatus;
@@ -39,7 +41,7 @@ export const serviceRoleRpc: MarketingRpc = async (fn, args) => {
   return { data, error: error ? { message: error.message } : null };
 };
 
-const STATUSES: RecordStatus[] = ['stored', 'duplicate', 'journey_expired', 'volume_limited', 'invalid'];
+const STATUSES: RecordStatus[] = ['stored', 'duplicate', 'unknown_journey', 'journey_expired', 'volume_limited', 'invalid'];
 
 export async function recordMarketingEvent(row: MarketingEventRow, rpc: MarketingRpc = serviceRoleRpc): Promise<RecordResult> {
   const { data, error } = await rpc('record_marketing_event', {
@@ -56,6 +58,7 @@ export async function recordMarketingEvent(row: MarketingEventRow, rpc: Marketin
     p_referrer_category: row.referrerCategory,
     p_traffic_class: row.trafficClass,
     p_assessment_session_id: row.assessmentSessionId,
+    p_create_journey: row.createJourney,
   });
   if (error) throw new Error('marketing event write failed');
   const result = (data ?? {}) as { status?: string; journey_started_at?: string | null };

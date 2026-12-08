@@ -59,6 +59,7 @@ interface EventInput {
   trafficClass?: 'visitor' | 'probe';
   assessmentSessionId?: string | null;
   eventId?: string;
+  createJourney?: boolean;
 }
 
 describe('012 marketing measurement on a disposable cluster', () => {
@@ -87,7 +88,7 @@ describe('012 marketing measurement on a disposable cluster', () => {
   async function record(input: EventInput): Promise<{ status: string }> {
     return asRole('service_role', async () => {
       const result = await db.query(
-        `SELECT public.record_marketing_event($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) AS r`,
+        `SELECT public.record_marketing_event($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) AS r`,
         [
           input.eventId ?? uuid(),
           input.journey,
@@ -102,6 +103,7 @@ describe('012 marketing measurement on a disposable cluster', () => {
           'none',
           input.trafficClass ?? 'visitor',
           input.assessmentSessionId ?? null,
+          input.createJourney ?? true,
         ],
       );
       return result.rows[0].r;
@@ -192,7 +194,7 @@ describe('012 marketing measurement on a disposable cluster', () => {
       }
     }
     const call = (fn: string) => `SELECT has_function_privilege($1, '${fn}', 'EXECUTE') AS ok`;
-    const writer = 'public.record_marketing_event(uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,text)';
+    const writer = 'public.record_marketing_event(uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,text,boolean)';
     const link = 'public.record_marketing_checkout_link(uuid,text)';
     const reader = 'public.marketing_measured_report(date,date,text,text,text,text,text,integer,timestamptz)';
     const outcomes = 'public.marketing_journey_outcomes(timestamptz,timestamptz,integer,timestamptz,text)';
@@ -213,6 +215,16 @@ describe('012 marketing measurement on a disposable cluster', () => {
       "SELECT bool_and(relrowsecurity) AS on FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'marketing_%' AND relkind = 'r'",
     );
     expect(rls.rows[0].on).toBe(true);
+  });
+
+  test('the writer refuses to adopt an unknown journey id unless the server minted it', async () => {
+    const forged = uuid();
+    expect((await record({ journey: forged, session: uuid(), createJourney: false })).status).toBe('unknown_journey');
+    const exists = await db.query('SELECT count(*)::int AS n FROM public.marketing_journeys WHERE journey_id = $1', [forged]);
+    expect(exists.rows[0].n).toBe(0);
+    expect((await record({ journey: forged, session: uuid(), createJourney: true })).status).toBe('stored');
+    expect((await record({ journey: forged, session: uuid(), createJourney: false })).status).toBe('stored');
+    await db.query('DELETE FROM public.marketing_journeys WHERE journey_id = $1', [forged]);
   });
 
   test('the writer is idempotent, keeps session attribution, and refuses preview or expired journeys', async () => {

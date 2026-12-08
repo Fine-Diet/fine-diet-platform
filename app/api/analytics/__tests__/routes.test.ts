@@ -136,6 +136,35 @@ describe('POST /api/analytics/events', () => {
     expect(mockRecord).not.toHaveBeenCalled();
   });
 
+  it('creates a journey only for a server-minted id and replaces a forged cookie under the caps', async () => {
+    await postEvent(eventRequest(pageView()));
+    expect(mockRecord.mock.calls[0][0].createJourney).toBe(true);
+
+    mockRecord.mockReset();
+    mockRecord
+      .mockResolvedValueOnce({ status: 'unknown_journey', journeyStartedAt: null })
+      .mockResolvedValue({ status: 'stored', journeyStartedAt: new Date().toISOString() });
+    const response = await postEvent(eventRequest(pageView(), { cookie: `fd_analytics_consent=granted; fd_aj=${JOURNEY}; fd_as=${SESSION}` }));
+    expect(response.status).toBe(202);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ journeyId: JOURNEY, createJourney: false });
+    expect(mockRecord.mock.calls[1][0].journeyId).not.toBe(JOURNEY);
+    expect(mockRecord.mock.calls[1][0].createJourney).toBe(true);
+    expect(setCookies(response).find((c) => c.startsWith('fd_aj='))).not.toContain(JOURNEY);
+  });
+
+  it('forged journey cookies cannot mint past the per-address cap', async () => {
+    mockRecord.mockImplementation(async (row: { createJourney: boolean }) =>
+      row.createJourney ? { status: 'stored', journeyStartedAt: new Date().toISOString() } : { status: 'unknown_journey', journeyStartedAt: null });
+    let created = 0;
+    for (let i = 0; i < 40; i += 1) {
+      const forged = `3b0c6a8e-7d1f-4c2a-9e5b-${i.toString(16).padStart(12, '0')}`;
+      const request = eventRequest(pageView(), { cookie: `fd_analytics_consent=granted; fd_aj=${forged}` }) as NextRequest & { ip?: string };
+      Object.defineProperty(request, 'ip', { value: '203.0.113.9' });
+      if ((await postEvent(request)).status === 202) created += 1;
+    }
+    expect(created).toBe(30);
+  });
+
   it('caps new journeys from one client address', async () => {
     let limited = 0;
     for (let i = 0; i < 32; i += 1) {
@@ -262,6 +291,13 @@ describe('POST /api/analytics/consent', () => {
     expect(cookies.find((c) => c.startsWith('fd_analytics_consent='))).toMatch(/=denied/);
     expect(cookies.find((c) => c.startsWith('fd_aj='))).toMatch(/^fd_aj=; Path=\/; Max-Age=0; SameSite=Lax; HttpOnly/);
     expect(cookies.find((c) => c.startsWith('fd_as='))).toMatch(/^fd_as=; Path=\/; Max-Age=0; SameSite=Lax; HttpOnly/);
+  });
+
+  it('a grant after a decline drops identifiers restored by a request in flight', async () => {
+    const regrant = await postConsent(consentRequest('granted', { cookie: `fd_analytics_consent=denied; fd_aj=${JOURNEY}; fd_as=${SESSION}` }));
+    expect(setCookies(regrant).find((c) => c.startsWith('fd_aj='))).toMatch(/Max-Age=0/);
+    const keep = await postConsent(consentRequest('granted', { cookie: `fd_analytics_consent=granted; fd_aj=${JOURNEY}` }));
+    expect(setCookies(keep)).toHaveLength(1);
   });
 
   it('treats Global Privacy Control as a decline', async () => {

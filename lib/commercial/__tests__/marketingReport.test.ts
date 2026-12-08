@@ -86,6 +86,8 @@ describe('buildMarketingReport', () => {
     const empty = buildMarketingReport(raw({ activity: { page_views: 0, sessions: 0 }, cohort: { journeys: 0, mature: 0 } }), PERIOD);
     expect(empty.state).toBe('no_records');
     expect(visitsMetric(empty)).toMatchObject({ state: 'no_records', value: null });
+    expect(empty.activity).toMatchObject({ pageViews: null, ctaClicks: null, sessions: null, journeys: null });
+    expect(empty.cohort.journeys).toBeNull();
   });
 
   it('maps measured sessions into the Visits metric', () => {

@@ -164,12 +164,13 @@ CREATE OR REPLACE FUNCTION public.record_marketing_event(
   p_campaign_key TEXT,
   p_referrer_category TEXT,
   p_traffic_class TEXT,
-  p_assessment_session_id TEXT DEFAULT NULL
+  p_assessment_session_id TEXT DEFAULT NULL,
+  p_create_journey BOOLEAN DEFAULT false
 )
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
 DECLARE
   journey_started TIMESTAMPTZ;
@@ -200,6 +201,12 @@ BEGIN
   SELECT j.started_at INTO journey_started
   FROM public.marketing_journeys j
   WHERE j.journey_id = p_journey_id;
+
+  -- Only a journey id the server has just minted (under its new-journey caps)
+  -- may create a row; an unknown id from a cookie is refused, never adopted.
+  IF journey_started IS NULL AND p_create_journey IS NOT TRUE THEN
+    RETURN jsonb_build_object('status', 'unknown_journey');
+  END IF;
 
   IF journey_started IS NOT NULL AND journey_started <= now() - interval '30 days' THEN
     RETURN jsonb_build_object('status', 'journey_expired');
@@ -269,7 +276,7 @@ CREATE OR REPLACE FUNCTION public.record_marketing_checkout_link(
 RETURNS TEXT
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
 DECLARE
   journey_started TIMESTAMPTZ;
@@ -325,7 +332,7 @@ RETURNS TABLE (
 )
 LANGUAGE sql
 STABLE
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
   WITH cohort AS (
     SELECT j.*,
@@ -444,7 +451,7 @@ RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
 DECLARE
   lo TIMESTAMPTZ;
@@ -668,7 +675,7 @@ CREATE OR REPLACE FUNCTION public.purge_marketing_raw(p_retention_days INTEGER D
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
 DECLARE
   cutoff TIMESTAMPTZ;
@@ -733,7 +740,7 @@ BEGIN
 END
 $fn$;
 
-REVOKE ALL ON FUNCTION public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT)
+REVOKE ALL ON FUNCTION public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN)
   FROM PUBLIC, anon, authenticated, service_role, commercial_runtime;
 REVOKE ALL ON FUNCTION public.record_marketing_checkout_link(UUID, TEXT)
   FROM PUBLIC, anon, authenticated, service_role, commercial_runtime;
@@ -744,7 +751,7 @@ REVOKE ALL ON FUNCTION public.marketing_measured_report(DATE, DATE, TEXT, TEXT, 
 REVOKE ALL ON FUNCTION public.purge_marketing_raw(INTEGER)
   FROM PUBLIC, anon, authenticated, service_role, commercial_runtime;
 
-GRANT EXECUTE ON FUNCTION public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT)
+GRANT EXECUTE ON FUNCTION public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN)
   TO service_role;
 GRANT EXECUTE ON FUNCTION public.record_marketing_checkout_link(UUID, TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.marketing_measured_report(DATE, DATE, TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ)

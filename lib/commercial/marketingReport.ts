@@ -318,6 +318,10 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
     report.state = 'no_records';
     report.reason = 'No consented visit was recorded in this period. This is not zero traffic.';
   }
+  if (report.state === 'no_records') {
+    report.activity = { ...report.activity, pageViews: null, ctaClicks: null, sessions: null, journeys: null };
+    report.cohort = { ...report.cohort, journeys: null, mature: null, immature: null, returning: null, assisted: null };
+  }
   return report;
 }
 

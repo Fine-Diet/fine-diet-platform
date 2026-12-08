@@ -114,12 +114,12 @@ export async function POST(request: NextRequest) {
   if (priorJourney && !consumeMarketingLimit('journey', priorJourney, 60, 60_000)) {
     return respond(429, 'refused:rate_limited');
   }
-  // Minting is what inflates cohort denominators, so new journeys have their
-  // own per-IP and per-instance caps.
-  if (!priorJourney) {
-    if (ip && !consumeMarketingLimit('new-journey-ip', ip, 30, 60 * 60_000)) return respond(429, 'refused:rate_limited');
-    if (!consumeMarketingLimit('new-journey-instance', 'all', 600, 60_000)) return respond(429, 'refused:rate_limited');
-  }
+  // Minting is what inflates cohort denominators, so every new journey passes
+  // its own per-IP and per-instance caps, and only minted ids may create one.
+  const mayMintJourney = () =>
+    (!ip || consumeMarketingLimit('new-journey-ip', ip, 30, 60 * 60_000)) &&
+    consumeMarketingLimit('new-journey-instance', 'all', 600, 60_000);
+  if (!priorJourney && !mayMintJourney()) return respond(429, 'refused:rate_limited');
 
   if (hasSupabaseAuthCookie(request.headers)) {
     const user = await getCurrentUserWithRoleFromMiddleware(request).catch(() => undefined);
@@ -138,6 +138,7 @@ export async function POST(request: NextRequest) {
   const priorSession = readCookie(request.headers.get('cookie'), SESSION_COOKIE);
   let journeyId = priorJourney ?? randomUUID();
   let sessionId = priorJourney && isMeasurementId(priorSession) ? priorSession : randomUUID();
+  let createJourney = !priorJourney;
 
   const row = (): MarketingEventRow => ({
     eventId: event.eventId,
@@ -153,14 +154,17 @@ export async function POST(request: NextRequest) {
     referrerCategory: acquisition.referrerCategory,
     trafficClass: route.probe ? 'probe' : 'visitor',
     assessmentSessionId: event.assessmentSessionId ?? null,
+    createJourney,
   });
 
   let result;
   try {
     result = await recordMarketingEvent(row());
-    if (result.status === 'journey_expired') {
+    if (result.status === 'journey_expired' || result.status === 'unknown_journey') {
+      if (!mayMintJourney()) return respond(429, 'refused:rate_limited');
       journeyId = randomUUID();
       sessionId = randomUUID();
+      createJourney = true;
       result = await recordMarketingEvent(row());
     }
   } catch {
@@ -169,7 +173,7 @@ export async function POST(request: NextRequest) {
 
   if (result.status === 'invalid') return respond(400, 'refused:invalid_payload');
   if (result.status === 'volume_limited') return respond(429, 'refused:volume_limited');
-  if (result.status === 'journey_expired') return respond(503, 'failed:write');
+  if (result.status === 'journey_expired' || result.status === 'unknown_journey') return respond(503, 'failed:write');
 
   const secure = shouldUseSecureCookies(request.url);
   const startedMs = result.journeyStartedAt ? Date.parse(result.journeyStartedAt) : Date.now();

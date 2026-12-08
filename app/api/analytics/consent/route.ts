@@ -7,6 +7,8 @@ import {
   CONSENT_MAX_AGE_SECONDS,
   hasGlobalPrivacyControl,
   JOURNEY_COOKIE,
+  parseConsent,
+  readCookie,
   serializeCookie,
   SESSION_COOKIE,
   shouldUseSecureCookies,
@@ -41,7 +43,13 @@ export async function POST(request: NextRequest) {
   const secure = shouldUseSecureCookies(request.url);
   const response = NextResponse.json({ choice, gpc }, { status: 200, headers: noStore });
   response.headers.append('Set-Cookie', serializeCookie(CONSENT_COOKIE, choice, { maxAge: CONSENT_MAX_AGE_SECONDS, httpOnly: false, secure }));
-  if (choice === 'denied') {
+  // A grant that follows anything other than an existing grant starts a fresh
+  // journey, so identifiers restored by a request in flight during a decline
+  // are never resumed.
+  const cookies = request.headers.get('cookie');
+  const previous = parseConsent(readCookie(cookies, CONSENT_COOKIE));
+  const lingering = readCookie(cookies, JOURNEY_COOKIE) !== null || readCookie(cookies, SESSION_COOKIE) !== null;
+  if (choice === 'denied' || (previous !== 'granted' && lingering)) {
     response.headers.append('Set-Cookie', clearCookie(JOURNEY_COOKIE, secure));
     response.headers.append('Set-Cookie', clearCookie(SESSION_COOKIE, secure));
   }

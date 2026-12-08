@@ -28,7 +28,7 @@ DROP FUNCTION IF EXISTS public.purge_marketing_raw(INTEGER);
 DROP FUNCTION IF EXISTS public.marketing_measured_report(DATE, DATE, TEXT, TEXT, TEXT, TEXT, TEXT, INTEGER, TIMESTAMPTZ);
 DROP FUNCTION IF EXISTS public.marketing_journey_outcomes(TIMESTAMPTZ, TIMESTAMPTZ, INTEGER, TIMESTAMPTZ, TEXT);
 DROP FUNCTION IF EXISTS public.record_marketing_checkout_link(UUID, TEXT);
-DROP FUNCTION IF EXISTS public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN);
 
 DROP TABLE IF EXISTS public.marketing_measurement_state;
 DROP TABLE IF EXISTS public.marketing_cohort_rollups;
