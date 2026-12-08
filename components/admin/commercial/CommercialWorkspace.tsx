@@ -626,7 +626,18 @@ function Targets({ view }: { view: OperationalView }) {
       </p>
       <KpiForm offers={view.offers.map((offer) => ({ id: offer.id, name: offer.name }))} />
       <p className="mt-3 text-sm">
-        Workbook SHA-256 {view.workbook.sha256}. {view.workbook.bytes} bytes. {view.workbook.reason} It is not the historical Revenue Strategy sheet, and it does not write prices back to Stripe.
+        {view.workbook.linked && view.workbook.url ? (
+          <>
+            Planning workbook:{' '}
+            <a className="underline" href={view.workbook.url} target="_blank" rel="noreferrer">
+              {view.workbook.title}
+            </a>
+            . {view.workbook.reason}{' '}
+          </>
+        ) : (
+          <>Workbook link is off. {view.workbook.reason}{' '}</>
+        )}
+        File SHA-256 {view.workbook.sha256}. {view.workbook.bytes} bytes. The Actual column above is measured performance. It is not copied from this sheet.
       </p>
     </Card>
   );

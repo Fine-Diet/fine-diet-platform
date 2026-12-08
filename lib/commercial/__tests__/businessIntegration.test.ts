@@ -7,7 +7,15 @@ import { reconcileCatalog } from '@/lib/commercial/catalogReconciliation';
 import { contributionReport } from '@/lib/commercial/contribution';
 import { buildMeasuredReport } from '@/lib/commercial/measuredReport';
 import { createFixtureState } from '@/lib/commercial/fixtures';
-import { WORKBOOK_BYTES, WORKBOOK_FILE, WORKBOOK_LINK_AUTHORIZED, WORKBOOK_SHA256 } from '@/lib/commercial/workbook/publication';
+import {
+  WORKBOOK_BYTES,
+  WORKBOOK_FILE,
+  WORKBOOK_LINK_AUTHORIZED,
+  WORKBOOK_PUBLISHED_TITLE,
+  WORKBOOK_PUBLISHED_URL,
+  WORKBOOK_SHA256,
+  workbookUrlAuthorized,
+} from '@/lib/commercial/workbook/publication';
 import { applyCommercialAction, getCommercialState, resetCommercialWorkspace } from '@/lib/commercial/workspace';
 
 const actor = { id: 'integration-test', role: 'admin' as const };
@@ -195,12 +203,22 @@ describe('business integration', () => {
     expect(report.metrics.find((metric) => metric.label === 'Stripe renewal rate')?.state).toBe('unavailable');
   });
 
-  test('the workbook file matches the accepted hash and is not linked', () => {
+  test('the workbook file matches the accepted hash and links only the verified sheet', () => {
     const file = path.join(process.cwd(), WORKBOOK_FILE);
     const bytes = fs.readFileSync(file);
     expect(bytes.length).toBe(WORKBOOK_BYTES);
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(WORKBOOK_SHA256);
-    expect(WORKBOOK_LINK_AUTHORIZED).toBe(false);
+    expect(WORKBOOK_PUBLISHED_TITLE).toBe('Fine Diet — Commercial Planning & Performance');
+    expect(WORKBOOK_PUBLISHED_URL).toBe(
+      'https://docs.google.com/spreadsheets/d/1C-11zPr_E81wiD-7Ieg-h0P8Q5vq5Q3RJEkxKk0UobQ/edit',
+    );
+    expect(workbookUrlAuthorized(WORKBOOK_PUBLISHED_URL)).toBe(true);
+    expect(WORKBOOK_LINK_AUTHORIZED).toBe(true);
+    expect(workbookUrlAuthorized('https://docs.google.com/spreadsheets/d/11N-mQXH4BxVAV3A7z7FzyClEmsY8nLUYjKYbCR5NJo8/edit')).toBe(false);
+    expect(workbookUrlAuthorized(`${WORKBOOK_PUBLISHED_URL}?usp=sharing`)).toBe(false);
+    expect(workbookUrlAuthorized(`${WORKBOOK_PUBLISHED_URL}?`)).toBe(false);
+    expect(workbookUrlAuthorized(`${WORKBOOK_PUBLISHED_URL}#`)).toBe(false);
+    expect(workbookUrlAuthorized('http://docs.google.com/spreadsheets/d/1C-11zPr_E81wiD-7Ieg-h0P8Q5vq5Q3RJEkxKk0UobQ/edit')).toBe(false);
   });
 
   test('006 enforces audit immutability and refuses production', () => {

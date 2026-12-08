@@ -10,6 +10,8 @@ import {
   WORKBOOK_BYTES,
   WORKBOOK_LINK_AUTHORIZED,
   WORKBOOK_LINK_REASON,
+  WORKBOOK_PUBLISHED_TITLE,
+  WORKBOOK_PUBLISHED_URL,
   WORKBOOK_SHA256,
 } from '@/lib/commercial/workbook/publication';
 import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
@@ -75,7 +77,9 @@ export interface OperationalView {
   workbook: {
     sha256: string;
     bytes: number;
-    linked: false;
+    linked: boolean;
+    url: string | null;
+    title: string;
     reason: string;
   };
 }
@@ -256,6 +260,8 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
       sha256: WORKBOOK_SHA256,
       bytes: WORKBOOK_BYTES,
       linked: WORKBOOK_LINK_AUTHORIZED,
+      url: WORKBOOK_LINK_AUTHORIZED ? WORKBOOK_PUBLISHED_URL : null,
+      title: WORKBOOK_PUBLISHED_TITLE,
       reason: WORKBOOK_LINK_REASON,
     },
   };
