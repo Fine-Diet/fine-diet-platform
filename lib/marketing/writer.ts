@@ -29,6 +29,8 @@ export type RecordStatus = 'stored' | 'duplicate' | 'unknown_journey' | 'journey
 export interface RecordResult {
   status: RecordStatus;
   journeyStartedAt: string | null;
+  /** The write created a journey and then removed it because the event id was already stored. */
+  journeyDiscarded: boolean;
 }
 
 export type MarketingRpc = (
@@ -61,11 +63,15 @@ export async function recordMarketingEvent(row: MarketingEventRow, rpc: Marketin
     p_create_journey: row.createJourney,
   });
   if (error) throw new Error('marketing event write failed');
-  const result = (data ?? {}) as { status?: string; journey_started_at?: string | null };
+  const result = (data ?? {}) as { status?: string; journey_started_at?: string | null; journey_discarded?: boolean };
   if (!result.status || !STATUSES.includes(result.status as RecordStatus)) {
     throw new Error('marketing event write returned an unknown status');
   }
-  return { status: result.status as RecordStatus, journeyStartedAt: result.journey_started_at ?? null };
+  return {
+    status: result.status as RecordStatus,
+    journeyStartedAt: result.journey_started_at ?? null,
+    journeyDiscarded: result.journey_discarded === true,
+  };
 }
 
 export type CheckoutLinkStatus = 'linked' | 'duplicate' | 'no_journey' | 'journey_expired' | 'invalid' | 'failed' | 'skipped';

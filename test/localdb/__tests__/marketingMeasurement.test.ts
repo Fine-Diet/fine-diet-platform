@@ -18,6 +18,8 @@ import { startLocalCluster, type LocalCluster } from '../localPostgres';
 
 const MIGRATION = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_marketing_measurement.sql');
 const ROLLBACK = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_marketing_measurement_rollback.sql');
+const RECONCILE = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_reconcile_duplicate_event_journey.sql');
+const RECONCILE_ROLLBACK = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_reconcile_duplicate_event_journey_rollback.sql');
 
 const SOURCE_STUBS = `
 DO $$ BEGIN
@@ -515,5 +517,82 @@ describe('012 marketing measurement on a disposable cluster', () => {
     const retained = await report('2026-10-20', '2026-10-22');
     expect(retained.history).toMatchObject({ cohort_complete: true, activity_complete: true });
     expect(retained.cohort.journeys).toBe(2);
+  });
+
+  test('the reconciliation drops a replayed eventless journey and keeps concurrent legitimate writes', async () => {
+    await applySqlFile(db, RECONCILE);
+    const call = `SELECT public.record_marketing_event($1,$2,$3,'page_view','home',NULL,NULL,'direct','web',NULL,'none','visitor',NULL,$4) AS r`;
+    const present = async (ids: string[]) => {
+      const result = await db.query(
+        `SELECT j.journey_id::text AS journey_id, count(e.event_id)::int AS events
+         FROM public.marketing_journeys j
+         LEFT JOIN public.marketing_events e ON e.journey_id = j.journey_id
+         WHERE j.journey_id = ANY($1::uuid[])
+         GROUP BY j.journey_id`,
+        [ids],
+      );
+      return result.rows;
+    };
+
+    const event = uuid();
+    const original = uuid();
+    const replay = uuid();
+    const session = uuid();
+    const stored = await db.query(call, [event, original, session, true]);
+    const duplicate = await db.query(call, [event, replay, session, true]);
+    expect(stored.rows[0].r.status).toBe('stored');
+    expect(stored.rows[0].r.journey_discarded ?? false).toBe(false);
+    expect(duplicate.rows[0].r).toMatchObject({ status: 'duplicate', journey_discarded: true });
+    expect(await present([original, replay])).toEqual([{ journey_id: original, events: 1 }]);
+
+    const again = await db.query(call, [event, original, session, false]);
+    expect(again.rows[0].r).toMatchObject({ status: 'duplicate' });
+    expect(again.rows[0].r.journey_discarded ?? null).toBeNull();
+    expect(await present([original])).toEqual([{ journey_id: original, events: 1 }]);
+
+    const left = await cluster.connect();
+    const right = await cluster.connect();
+    try {
+      await left.query('SET ROLE service_role');
+      await right.query('SET ROLE service_role');
+      const shared = uuid();
+      const firstJourney = uuid();
+      const secondJourney = uuid();
+      const raced = await Promise.all([
+        left.query(call, [shared, firstJourney, uuid(), true]),
+        right.query(call, [shared, secondJourney, uuid(), true]),
+      ]);
+      const statuses = raced.map((result) => result.rows[0].r.status).sort();
+      expect(statuses).toEqual(['duplicate', 'stored']);
+      const rows = await present([firstJourney, secondJourney]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].events).toBe(1);
+
+      const journey = uuid();
+      const paired = await Promise.all([
+        left.query(call, [uuid(), journey, uuid(), true]),
+        right.query(call, [uuid(), journey, uuid(), true]),
+      ]);
+      expect(paired.map((result) => result.rows[0].r.status).sort()).toEqual(['stored', 'stored']);
+      expect(await present([journey])).toEqual([{ journey_id: journey, events: 2 }]);
+    } finally {
+      await left.end();
+      await right.end();
+    }
+
+    const kept = uuid();
+    const keptEvent = uuid();
+    expect((await db.query(call, [keptEvent, kept, uuid(), true])).rows[0].r.status).toBe('stored');
+    await applySqlFile(db, RECONCILE_ROLLBACK);
+    const regressed = uuid();
+    await db.query(call, [keptEvent, regressed, uuid(), true]);
+    expect((await present([kept, regressed])).sort((a, b) => a.journey_id.localeCompare(b.journey_id))).toEqual(
+      [
+        { journey_id: kept, events: 1 },
+        { journey_id: regressed, events: 0 },
+      ].sort((a, b) => a.journey_id.localeCompare(b.journey_id)),
+    );
+    await applySqlFile(db, RECONCILE);
+    await db.query('DELETE FROM public.marketing_journeys WHERE journey_id = $1', [regressed]);
   });
 });

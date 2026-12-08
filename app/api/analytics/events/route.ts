@@ -176,6 +176,10 @@ export async function POST(request: NextRequest) {
   if (result.status === 'journey_expired' || result.status === 'unknown_journey') return respond(503, 'failed:write');
 
   const secure = shouldUseSecureCookies(request.url);
+  if (result.journeyDiscarded) {
+    return respond(202, 'duplicate', [clearCookie(JOURNEY_COOKIE, secure), clearCookie(SESSION_COOKIE, secure)]);
+  }
+
   const startedMs = result.journeyStartedAt ? Date.parse(result.journeyStartedAt) : Date.now();
   const elapsedSeconds = Number.isFinite(startedMs) ? Math.max(0, (Date.now() - startedMs) / 1000) : 0;
   const journeyMaxAge = Math.max(1, JOURNEY_MAX_AGE_SECONDS - elapsedSeconds);

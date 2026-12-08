@@ -165,6 +165,20 @@ describe('POST /api/analytics/events', () => {
     expect(created).toBe(30);
   });
 
+  it('does not adopt a journey the database discarded for a replayed event id', async () => {
+    mockRecord
+      .mockResolvedValueOnce({ status: 'unknown_journey', journeyStartedAt: null, journeyDiscarded: false })
+      .mockResolvedValueOnce({ status: 'duplicate', journeyStartedAt: null, journeyDiscarded: true });
+    const response = await postEvent(eventRequest(pageView(), { cookie: `fd_analytics_consent=granted; fd_aj=${JOURNEY}` }));
+    expect(response.status).toBe(202);
+    expect(response.headers.get('x-fd-measurement')).toBe('duplicate');
+    expect(mockRecord.mock.calls[1][0].createJourney).toBe(true);
+    const cookies = setCookies(response);
+    expect(cookies.find((cookie) => cookie.startsWith('fd_aj='))).toMatch(/Max-Age=0/);
+    expect(cookies.find((cookie) => cookie.startsWith('fd_as='))).toMatch(/Max-Age=0/);
+    expect(cookies.join(' ')).not.toContain(JOURNEY);
+  });
+
   it('caps new journeys from one client address', async () => {
     let limited = 0;
     for (let i = 0; i < 32; i += 1) {
