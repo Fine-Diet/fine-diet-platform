@@ -25,6 +25,17 @@ const SECTIONS: LegalSection[] = [
     ],
   },
   {
+    heading: 'Optional site measurement',
+    body: [
+      'On myfinediet.com you can choose whether Fine Diet measures how the public site is used. Accept and Decline are offered together. You can change that choice later from the measurement control on the site. Decline, or changing an earlier Accept to Decline, stops new measurement and clears the measurement identifiers in your browser.',
+      'A browser Global Privacy Control signal is treated as Decline, including when the request asks to accept.',
+      'If you accept, the site remembers that choice for 180 days in a cookie your browser page can read. Fine Diet then uses two other identifiers that only the server sets: a random journey identifier kept for up to 30 days, and a random session identifier kept for 30 minutes. Those two identifiers are not readable by the page.',
+      'The measurement records store categories: the kind of page, a landing key, a source category, a channel, a campaign key, and an allowlisted action key. A connection to an assessment session or a checkout session is stored only as a one-way hash of that identifier. These measurement records do not include your IP address, browser or device string, the raw page address, query text, referring address, campaign text, name, email, account identifier, or assessment answers or scores.',
+      'Raw measurement records are kept for 90 days, counted into separate aggregate totals, and then removed. A journey that started more than 90 days ago is removed together with its later measurement events. The measurement report reads the remaining raw records, not those aggregate totals. After raw records are removed, that report marks the period incomplete. A count from an incomplete period is not a full result.',
+      'This section describes only that optional measurement. It does not describe other records, service logs, or providers mentioned elsewhere in this policy.',
+    ],
+  },
+  {
     heading: 'Data Retention and Security',
     body: [
       'We retain information for as long as reasonably necessary to provide the Services, comply with legal obligations, resolve disputes, and enforce our agreements.',
