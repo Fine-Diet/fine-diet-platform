@@ -91,6 +91,29 @@ describe('buildMarketingReport', () => {
   it('maps measured sessions into the Visits metric', () => {
     expect(visitsMetric(buildMarketingReport(raw(), PERIOD))).toMatchObject({ label: 'Visits', state: 'measured', value: 5 });
   });
+
+  it('reports a period reaching before retained raw history as unavailable, never zero', () => {
+    for (const history of [
+      { raw_retained_from_day: '2026-11-05', cohort_complete: false, activity_complete: false },
+      { raw_retained_from_day: '2026-10-20', cohort_complete: true, activity_complete: false },
+    ]) {
+      const report = buildMarketingReport(raw({ history }), PERIOD);
+      expect(report.state).toBe('unavailable');
+      expect(report.reason).toMatch(/rolled up on retention/);
+      expect(report.activity.pageViews).toBeNull();
+      expect(report.cohort.rates.checkoutCompleted).toBeNull();
+      expect(visitsMetric(report)).toMatchObject({ state: 'unavailable', value: null });
+    }
+  });
+
+  it('marks filtered completion activity as linked-only with no unlinked count', () => {
+    const report = buildMarketingReport(
+      raw({ completion_activity: { scope: 'linked_matching_filters', checkout_completed: 2, linked: 2, unlinked: null, by_first_source: [] } }),
+      PERIOD,
+    );
+    expect(report.completionActivity).toMatchObject({ scope: 'linked_matching_filters', checkoutCompleted: 2, unlinked: null });
+    expect(report.limitations.join(' ')).toMatch(/Unlinked completions cannot be placed/);
+  });
 });
 
 describe('resolveMarketingPeriod', () => {
@@ -120,5 +143,16 @@ describe('readMarketingReport', () => {
     expect(calls[1]).toEqual(['2026-11-01', '2026-11-15', 'organic', null, 'gut-reset', 'fd-program', '2026-12-07T18:00:00Z']);
     const unfiltered = await readMarketingReport({ ...PERIOD, route: '/programs' }, '2026-12-07T18:00:00Z', query);
     expect(unfiltered.limitations.join(' ')).toMatch(/not filtered by route/);
+    expect(unfiltered.offerScope).toBeNull();
+  });
+
+  it('labels an offer-filtered report with its cohort basis and purchases outside it', async () => {
+    const query: OperationalQuery = async <T,>(sql: string) =>
+      (sql.includes('to_regprocedure')
+        ? [{ ok: true }]
+        : [{ report: raw({ offer_scope: { cohort_basis: 'first_landing_offer', mature_checkout_completed_outside_cohort: 3 } }) }]) as unknown as T[];
+    const report = await readMarketingReport({ ...PERIOD, offerKey: 'fd-program' }, '2026-12-07T18:00:00Z', query);
+    expect(report.offerScope).toEqual({ offerKey: 'fd-program', matureCheckoutCompletedOutsideCohort: 3 });
+    expect(report.limitations.join(' ')).toMatch(/first landing page promotes this offer/);
   });
 });

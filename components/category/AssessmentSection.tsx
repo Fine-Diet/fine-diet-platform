@@ -7,6 +7,7 @@
 
 import Link from 'next/link';
 import type { NavigationAssessmentSection } from '@/lib/contentTypes';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface AssessmentSectionProps {
   section: NavigationAssessmentSection;
@@ -46,7 +47,7 @@ export function AssessmentSection({ section }: AssessmentSectionProps) {
         )}
 
         <Link
-          href={ctaHref}
+          href={ctaHref} {...ctaAttributes(ctaHref)}
           className="inline-block rounded-full bg-white px-8 py-3.5 text-sm font-semibold text-gray-900 shadow-md hover:bg-gray-100 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           {section.ctaLabel}

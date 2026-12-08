@@ -85,7 +85,17 @@ export interface MarketingReport {
     unmatchedCheckoutLinks: number | null;
     unmatchedAssessmentLinks: number | null;
   };
-  completionActivity: { checkoutCompleted: number | null; byFirstSource: Array<{ key: string; checkoutCompleted: number }> };
+  completionActivity: {
+    /** 'all' counts every completion; with a dimension filter only linked completions matching it can be placed. */
+    scope: 'all' | 'linked_matching_filters';
+    checkoutCompleted: number | null;
+    linked: number | null;
+    unlinked: number | null;
+    byFirstSource: Array<{ key: string; checkoutCompleted: number }>;
+  };
+  /** Present only with an offer filter. */
+  offerScope: { offerKey: string; matureCheckoutCompletedOutsideCohort: number } | null;
+  history: { rawRetainedFromDay: string | null; cohortComplete: boolean; activityComplete: boolean };
   excludedProbeEvents: number | null;
   limitations: string[];
 }
@@ -99,12 +109,16 @@ const LIMITATIONS = [
   'Lead (newsletter, waitlist) conversion is not linked to journeys in this pass.',
   'An assessment counts only if its session started inside the journey, and each linked session or checkout counts for the earliest journey that linked it. A retake that reuses an earlier session id is not counted again.',
   'Assessment completion time is the session row update time. A completed session touched again after the window is not counted.',
-  'CTA clicks cover elements tagged with data-analytics-cta only (currently the checkout button). Untagged CMS buttons are not counted.',
-  'The offer filter narrows checkout and paid milestones; the cohort itself is not filtered by offer.',
-  'Completion-date activity is not filtered by source, channel, campaign or landing.',
+  'CTA clicks cover links and buttons tagged through lib/marketing/cta: CMS module CTAs, start and pricing CTAs, program CTAs, the assessment cover start and the checkout button. The key comes from the destination route only. Untagged elements, form submits and assessment question options are not counted.',
+  'Campaigns are recorded only for keys registered in lib/marketing/campaigns.ts. Any other utm_campaign value is grouped as Unregistered campaign; its text is never stored.',
   'Pages served by the app router (for example /journal-waitlist) are not measured in this pass.',
-  'Raw rows older than the retention window are rolled up by purge_marketing_raw. This report reads raw rows only, so older periods show no records.',
+  'Raw rows older than the retention window are rolled into day-level rollups by purge_marketing_raw. This report does not read the rollups, so a period that reaches before the retained raw history is reported as unavailable, not as zero.',
 ];
+
+const OFFER_LIMITATION =
+  'Offer filter: the cohort is journeys whose first landing page promotes this offer, and checkout milestones count this offer only. Purchases of this offer by journeys that first landed elsewhere are counted separately and are not in these rates.';
+const COMPLETION_FILTER_LIMITATION =
+  'Completion-date activity with a source, channel, campaign or landing filter counts only completions linked to a consented journey matching the filter. Unlinked completions cannot be placed and are not shown.';
 
 const NO_RATES: CohortRates = {
   assessmentStarted: null,
@@ -159,9 +173,11 @@ function emptyReport(state: MarketingState, reason: string, period: MarketingRep
     breakdowns: { source: [], channel: [], campaign: [], landing: [] },
     cohortByDay: [],
     coverage: { purchasesStartedInPeriod: null, purchasesLinkedToJourney: null, unmatchedCheckoutLinks: null, unmatchedAssessmentLinks: null },
-    completionActivity: { checkoutCompleted: null, byFirstSource: [] },
+    completionActivity: { scope: 'all', checkoutCompleted: null, linked: null, unlinked: null, byFirstSource: [] },
+    offerScope: null,
+    history: { rawRetainedFromDay: null, cohortComplete: true, activityComplete: true },
     excludedProbeEvents: null,
-    limitations: LIMITATIONS,
+    limitations: [...LIMITATIONS],
   };
 }
 
@@ -199,7 +215,24 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   if (!raw || raw.available !== true) {
     return emptyReport('unavailable', 'The marketing report function returned no result.', period);
   }
+  const history = {
+    rawRetainedFromDay: raw.history?.raw_retained_from_day ?? null,
+    cohortComplete: raw.history?.cohort_complete !== false,
+    activityComplete: raw.history?.activity_complete !== false,
+  };
+  if (!history.cohortComplete || !history.activityComplete) {
+    const report = emptyReport(
+      'unavailable',
+      `Raw measurement before ${history.rawRetainedFromDay} has been rolled up on retention, so this period cannot be reported completely. Choose a period starting on or after ${
+        history.activityComplete ? history.rawRetainedFromDay : `the 30 days that follow ${history.rawRetainedFromDay}`
+      }.`,
+      period,
+    );
+    report.history = history;
+    return report;
+  }
   const report = emptyReport('measured', '', period);
+  report.history = history;
   report.windowDays = n(raw.window_days) || 30;
   report.asOfDay = raw.as_of_day ?? null;
   report.measurementStartDay = raw.measurement_start_day ?? null;
@@ -267,10 +300,15 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
     unmatchedCheckoutLinks: n(coverage.unmatched_checkout_links),
     unmatchedAssessmentLinks: n(coverage.unmatched_assessment_links),
   };
+  const completion = raw.completion_activity ?? {};
   report.completionActivity = {
-    checkoutCompleted: n(raw.completion_activity?.checkout_completed),
-    byFirstSource: (raw.completion_activity?.by_first_source ?? []).map((row: Raw) => ({ key: String(row.key), checkoutCompleted: n(row.checkout_completed) })),
+    scope: completion.scope === 'linked_matching_filters' ? 'linked_matching_filters' : 'all',
+    checkoutCompleted: n(completion.checkout_completed),
+    linked: n(completion.linked),
+    unlinked: completion.unlinked == null ? null : n(completion.unlinked),
+    byFirstSource: (completion.by_first_source ?? []).map((row: Raw) => ({ key: String(row.key), checkoutCompleted: n(row.checkout_completed) })),
   };
+  if (report.completionActivity.scope === 'linked_matching_filters') report.limitations.push(COMPLETION_FILTER_LIMITATION);
   report.excludedProbeEvents = n(raw.excluded_probe_events);
 
   if (!report.measurementStartDay) {
@@ -324,6 +362,11 @@ export async function readMarketingReport(filters: MarketingFilters, nowIso: str
     [period.from, period.to, filters.source ?? null, filters.channel ?? null, landing, filters.offerKey ?? null, nowIso],
   );
   const report = buildMarketingReport(rows[0]?.report ?? null, period);
+  const offerScope = rows[0]?.report?.offer_scope;
+  if (filters.offerKey && offerScope && report.state !== 'unavailable') {
+    report.offerScope = { offerKey: filters.offerKey, matureCheckoutCompletedOutsideCohort: n(offerScope.mature_checkout_completed_outside_cohort) };
+    report.limitations = [...report.limitations, OFFER_LIMITATION];
+  }
   if (filters.route && !landing) {
     report.limitations = [...report.limitations, 'The route filter applies to /start/ landings only. This traffic view is not filtered by route.'];
   }

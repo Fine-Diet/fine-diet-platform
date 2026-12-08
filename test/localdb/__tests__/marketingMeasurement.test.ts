@@ -184,7 +184,7 @@ describe('012 marketing measurement on a disposable cluster', () => {
 
   test('anonymous, authenticated, service and reporting roles hold only their intended privilege', async () => {
     for (const role of ['anon', 'authenticated', 'service_role', 'commercial_runtime']) {
-      for (const table of ['marketing_journeys', 'marketing_events', 'marketing_journey_links', 'marketing_daily_rollups', 'marketing_cohort_rollups']) {
+      for (const table of ['marketing_journeys', 'marketing_events', 'marketing_journey_links', 'marketing_daily_rollups', 'marketing_cohort_rollups', 'marketing_measurement_state']) {
         await expect(asRole(role, () => db.query(`SELECT 1 FROM public.${table} LIMIT 1`))).rejects.toThrow(/permission denied/);
         await expect(
           asRole(role, () => db.query(`DELETE FROM public.${table}`)),
@@ -399,6 +399,47 @@ describe('012 marketing measurement on a disposable cluster', () => {
     expect(r.cohort.mature_outcomes.assessment_completed).toBe(1);
   });
 
+  test('an offer filter uses the offer landing cohort, and filtered completion activity counts linked completions only', async () => {
+    const onOffer = uuid();
+    await record({ journey: onOffer, session: uuid(), route: 'start', landing: 'gut-reset', source: 'organic' });
+    expect(await linkCheckout(onOffer, 'cs_test_offercohort01')).toBe('linked');
+    await backdate(onOffer, '2026-10-20T15:00:00Z');
+    const elsewhere = uuid();
+    await record({ journey: elsewhere, session: uuid(), source: 'email' });
+    expect(await linkCheckout(elsewhere, 'cs_test_offeroutside1')).toBe('linked');
+    await backdate(elsewhere, '2026-10-20T16:00:00Z');
+    await db.query(
+      `INSERT INTO public.stripe_offer_instances (offer_key, status, stripe_checkout_session_id, created_at) VALUES
+       ('fd-program', 'pending', 'cs_test_offercohort01', '2026-10-21T15:00:00Z'),
+       ('fd-program', 'pending', 'cs_test_offeroutside1', '2026-10-21T16:00:00Z'),
+       ('fd-program', 'pending', 'cs_test_offerunlinked', '2026-10-21T17:00:00Z')`,
+    );
+    await db.query(
+      `INSERT INTO public.checkout_events (event_type, stripe_checkout_session_id, created_at) VALUES
+       ('checkout_completed', 'cs_test_offercohort01', '2026-10-21T15:05:00Z'),
+       ('checkout_completed', 'cs_test_offeroutside1', '2026-10-21T16:05:00Z'),
+       ('checkout_completed', 'cs_test_offerunlinked', '2026-10-21T17:05:00Z')`,
+    );
+    await db.query(`
+      UPDATE public.marketing_journey_links l SET linked_at = o.created_at
+      FROM public.stripe_offer_instances o
+      WHERE l.link_kind = 'checkout' AND l.ref_digest = sha256(convert_to(o.stripe_checkout_session_id, 'UTF8'))`);
+
+    const all = await report('2026-10-20', '2026-10-22');
+    expect(all.cohort.journeys).toBe(2);
+    expect(all.offer_scope).toBeNull();
+    expect(all.completion_activity).toMatchObject({ scope: 'all', checkout_completed: 3, linked: 2, unlinked: 1 });
+
+    const offer = await report('2026-10-20', '2026-10-22', { offer: 'fd-program' });
+    expect(offer.cohort.journeys).toBe(1);
+    expect(offer.cohort.mature_outcomes.checkout_completed).toBe(1);
+    expect(offer.offer_scope).toEqual({ cohort_basis: 'first_landing_offer', mature_checkout_completed_outside_cohort: 1 });
+
+    const email = await report('2026-10-20', '2026-10-22', { source: 'email' });
+    expect(email.completion_activity).toMatchObject({ scope: 'linked_matching_filters', checkout_completed: 1, linked: 1, unlinked: null });
+    expect(email.completion_activity.by_first_source).toEqual([{ key: 'email', checkout_completed: 1 }]);
+  });
+
   test('a future as-of is clamped to now, so immature cohorts never enter rates', async () => {
     const r = await report('2026-11-16', '2026-12-07', { asOf: '2027-06-01T00:00:00Z' });
     expect(r.cohort.immature).toBeGreaterThanOrEqual(1);
@@ -455,5 +496,12 @@ describe('012 marketing measurement on a disposable cluster', () => {
     expect(left.rows[0].n).toBe(0);
     const rolled = await db.query('SELECT sum(journeys)::int AS n FROM public.marketing_cohort_rollups');
     expect(rolled.rows[0].n).toBeGreaterThanOrEqual(1);
+
+    const purged = await report('2026-07-01', '2026-07-30');
+    expect(purged.history).toMatchObject({ cohort_complete: false, activity_complete: false });
+    expect(purged.history.raw_retained_from_day).toBe(result.rows[0].r.cutoff_day);
+    const retained = await report('2026-10-20', '2026-10-22');
+    expect(retained.history).toMatchObject({ cohort_complete: true, activity_complete: true });
+    expect(retained.cohort.journeys).toBe(2);
   });
 });

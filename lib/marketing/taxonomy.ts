@@ -4,6 +4,8 @@
  * paths, queries, referrers and UTM text are never persisted.
  */
 
+import { campaignKeyFor, type CampaignEnvironment } from '@/lib/marketing/campaigns';
+
 export const ROUTE_KEYS = ['home', 'start', 'assessment', 'programs', 'shop', 'other_public'] as const;
 export type RouteKey = (typeof ROUTE_KEYS)[number];
 
@@ -18,13 +20,6 @@ export type ReferrerCategory = (typeof REFERRER_CATEGORIES)[number];
 
 export const CTA_KEYS = ['start_trial', 'start_assessment', 'checkout', 'join_waitlist', 'newsletter', 'learn_more'] as const;
 export type CtaKey = (typeof CTA_KEYS)[number];
-
-/**
- * Campaign keys must be registered here before they are stored. Anything else
- * is recorded as no campaign, so free text (and any PII typed into a UTM
- * parameter) never reaches the database.
- */
-export const CAMPAIGN_KEYS: readonly string[] = [];
 
 export interface RouteClassification {
   routeKey: RouteKey;
@@ -118,8 +113,6 @@ export function categorizeReferrer(rawHost: string | null | undefined, siteHost:
 }
 
 const UTM_TOKEN = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
-/** Matches the marketing_events.campaign_key CHECK in 012. */
-const CAMPAIGN_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function normalizeUtm(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -146,6 +139,7 @@ export interface AcquisitionInput {
   utmMedium?: string | null;
   utmCampaign?: string | null;
   siteHost: string | null;
+  environment?: CampaignEnvironment;
 }
 
 export interface Acquisition {
@@ -159,8 +153,7 @@ export function classifyAcquisition(input: AcquisitionInput): Acquisition {
   const referrerCategory = categorizeReferrer(input.referrerHost, input.siteHost);
   const medium = normalizeUtm(input.utmMedium);
   const utmSource = normalizeUtm(input.utmSource);
-  const campaign = normalizeUtm(input.utmCampaign);
-  const campaignKey = campaign && CAMPAIGN_KEY.test(campaign) && CAMPAIGN_KEYS.includes(campaign) ? campaign : null;
+  const campaignKey = campaignKeyFor(input.utmCampaign, input.environment);
 
   const fromUtm = sourceFromUtm(medium, utmSource);
   let source: MarketingSource;

@@ -14,6 +14,7 @@ import {
   resolveProgramMarketingCta,
 } from '@/lib/programs/programSeriesCatalogue';
 import type { ProgramCollectionDefinition } from '@/lib/programs/programCollectionTypes';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: GridProgramCollectionsRailV1Content;
@@ -199,7 +200,7 @@ function AuthoredCollectionsRail({
               <div className="mt-auto pt-6">
                 {hasCta && ctaHref && ctaLabel ? (
                   <Link
-                    href={ctaHref}
+                    href={ctaHref} {...ctaAttributes(ctaHref)}
                     className={`flex w-full ${buttonClassNames({
                       variant: 'quinary',
                       size: 'md',

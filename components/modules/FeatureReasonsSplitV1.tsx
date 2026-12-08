@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import type { FeatureReasonsSplitV1Content } from '@/lib/modules/types';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: FeatureReasonsSplitV1Content;
@@ -77,7 +78,7 @@ export function FeatureReasonsSplitV1({ content }: Props) {
     content.ctaLabel && content.ctaHref ? (
       <div className="mt-10">
         <Link
-          href={content.ctaHref}
+          href={content.ctaHref} {...ctaAttributes(content.ctaHref)}
           className={`${CTA_PILL_STRUCTURE} ${CTA_PILL_TONES[content.ctaTone ?? 'denim']}`}
         >
           {content.ctaLabel}

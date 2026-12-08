@@ -65,18 +65,18 @@ describe('POST /api/analytics/events', () => {
   it('stores a consented page view with server-minted, HttpOnly identifiers and only categories', async () => {
     const response = await postEvent(eventRequest(pageView({
       referrerHost: 'www.google.com',
-      utm: { source: 'jane@example.com', medium: 'organic', campaign: 'unregistered' },
+      utm: { source: 'jane@example.com', medium: 'organic', campaign: 'jane-spring-promo' },
     })));
     expect(response.status).toBe(202);
     expect(response.headers.get('cache-control')).toBe('no-store');
     const row = mockRecord.mock.calls[0][0];
     expect(row).toMatchObject({
       eventType: 'page_view', routeKey: 'start', landingKey: 'gut-reset', ctaKey: null,
-      source: 'organic', channel: 'web', campaignKey: null, referrerCategory: 'search', trafficClass: 'visitor',
+      source: 'organic', channel: 'web', campaignKey: 'unregistered', referrerCategory: 'search', trafficClass: 'visitor',
     });
     expect(row.journeyId).toMatch(UUID_V4);
     expect(row.sessionId).toMatch(UUID_V4);
-    expect(JSON.stringify(row)).not.toMatch(/jane|example\.com|google|unregistered|Mozilla/);
+    expect(JSON.stringify(row)).not.toMatch(/jane|example\.com|google|spring|promo|Mozilla/);
     const cookies = setCookies(response);
     const journeyCookie = cookies.find((c) => c.startsWith('fd_aj='))!;
     const sessionCookie = cookies.find((c) => c.startsWith('fd_as='))!;

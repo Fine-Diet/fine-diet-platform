@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import { FormEvent, useState } from 'react';
 
 import type { OperationalView } from '@/lib/commercial/operationalView';
+import { campaignLabel } from '@/lib/marketing/campaigns';
 
 function formatRatio(value: number | null): string {
   if (value == null) return '—';
@@ -450,13 +451,13 @@ function MarketingLimitations({ marketing }: { marketing: MarketingView }) {
   );
 }
 
-function CohortTable({ rows, label }: { rows: MarketingView['breakdowns']['source']; label: string }) {
+function CohortTable({ rows, label, keyLabel = (key) => key }: { rows: MarketingView['breakdowns']['source']; label: string; keyLabel?: (key: string) => string }) {
   if (rows.length === 0) return <p className="text-sm">No consented journeys started in this period.</p>;
   return (
     <SimpleTable
       headers={[label, 'Journeys', 'Mature', 'Assessment started', 'Checkout started', 'Checkout completed', 'Paid (verified)', 'Completed rate']}
       rows={rows.map((row) => [
-        row.key,
+        keyLabel(row.key),
         row.journeys,
         row.mature,
         row.assessmentStarted,
@@ -508,11 +509,22 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
         <CohortTable rows={marketing.breakdowns.channel} label="Channel" />
       </Card>
       <Card title="Campaign (first touch)">
-        <CohortTable rows={marketing.breakdowns.campaign} label="Campaign" />
-        <p className="mt-2 text-xs text-brand-700">Only registered campaign keys are stored. Anything else is recorded as none.</p>
+        <CohortTable rows={marketing.breakdowns.campaign} label="Campaign" keyLabel={campaignLabel} />
+        <p className="mt-2 text-xs text-brand-700">Only campaign keys registered in lib/marketing/campaigns.ts are stored. Any other campaign value is grouped as Unregistered campaign without its text.</p>
       </Card>
+      {marketing.offerScope && (
+        <Card title="Offer scope">
+          <p className="text-sm">
+            The cohort is journeys whose first landing page promotes {marketing.offerScope.offerKey}. Mature journeys that first landed elsewhere and completed a checkout for this offer: {count(marketing.offerScope.matureCheckoutCompletedOutsideCohort)}. They are not in these rates.
+          </p>
+        </Card>
+      )}
       <Card title="Completion-date activity">
-        <p className="text-sm">Checkout completions dated in this period: {count(marketing.completionActivity.checkoutCompleted)}. This is an activity view by completion date, not a cohort rate, and it is not filtered by source, channel, campaign or landing.</p>
+        {marketing.completionActivity.scope === 'all' ? (
+          <p className="text-sm">Checkout completions dated in this period: {count(marketing.completionActivity.checkoutCompleted)} ({count(marketing.completionActivity.linked)} linked to a consented journey, {count(marketing.completionActivity.unlinked)} unlinked). This is an activity view by completion date, not a cohort rate.</p>
+        ) : (
+          <p className="text-sm">Checkout completions dated in this period that are linked to a consented journey matching the filters: {count(marketing.completionActivity.checkoutCompleted)}. Unlinked completions cannot be placed under a filter and are not shown. This is an activity view by completion date, not a cohort rate.</p>
+        )}
         <SimpleTable headers={['First-touch source', 'Checkout completed']} rows={marketing.completionActivity.byFirstSource.map((row) => [row.key, row.checkoutCompleted])} />
       </Card>
       <Card title="Trends">

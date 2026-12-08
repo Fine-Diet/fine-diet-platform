@@ -53,9 +53,12 @@ describe('classifyAcquisition', () => {
     expect(classifyAcquisition({ referrerHost: 'chatgpt.com', siteHost: site })).toMatchObject({ channel: 'ai_agent', referrerCategory: 'ai_agent' });
   });
 
-  it('never stores an unregistered or free-text campaign', () => {
-    expect(classifyAcquisition({ utmCampaign: 'spring', siteHost: site }).campaignKey).toBeNull();
-    expect(classifyAcquisition({ utmCampaign: 'jane.doe@example.com', siteHost: site }).campaignKey).toBeNull();
+  it('stores a registered campaign key and reduces anything else to unregistered', () => {
+    expect(classifyAcquisition({ utmCampaign: 'FD-Staging-Proof', siteHost: site, environment: 'preview' }).campaignKey).toBe('fd-staging-proof');
+    expect(classifyAcquisition({ utmCampaign: 'fd-staging-proof', siteHost: site, environment: 'production' }).campaignKey).toBe('unregistered');
+    expect(classifyAcquisition({ utmCampaign: 'spring', siteHost: site, environment: 'preview' }).campaignKey).toBe('unregistered');
+    expect(classifyAcquisition({ utmCampaign: 'jane.doe@example.com', siteHost: site }).campaignKey).toBe('unregistered');
+    expect(classifyAcquisition({ siteHost: site }).campaignKey).toBeNull();
   });
 
   it('classifies webmail and Google AI hosts before generic search', () => {

@@ -30,6 +30,7 @@ DROP FUNCTION IF EXISTS public.marketing_journey_outcomes(TIMESTAMPTZ, TIMESTAMP
 DROP FUNCTION IF EXISTS public.record_marketing_checkout_link(UUID, TEXT);
 DROP FUNCTION IF EXISTS public.record_marketing_event(UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
 
+DROP TABLE IF EXISTS public.marketing_measurement_state;
 DROP TABLE IF EXISTS public.marketing_cohort_rollups;
 DROP TABLE IF EXISTS public.marketing_daily_rollups;
 DROP TABLE IF EXISTS public.marketing_journey_links;

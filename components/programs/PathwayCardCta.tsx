@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Button, buttonClassNames } from '@/components/ui/Button';
 import type { ProgramMarketingCtaResolution } from '@/lib/programs/programCollectionTypes';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 export default function PathwayCardCta({ cta }: { cta: ProgramMarketingCtaResolution }) {
   const isActive = Boolean(cta.href) && !cta.disabled;
@@ -10,7 +11,7 @@ export default function PathwayCardCta({ cta }: { cta: ProgramMarketingCtaResolu
   if (isActive && cta.href) {
     return (
       <Link
-        href={cta.href}
+        href={cta.href} {...ctaAttributes(cta.href)}
         className={`flex w-full ${buttonClassNames({
           variant: 'quinary',
           size: 'md',

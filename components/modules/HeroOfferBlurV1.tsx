@@ -14,6 +14,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 
 import type { HeroOfferBlurV1Content } from '@/lib/modules/types';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: HeroOfferBlurV1Content;
@@ -71,7 +72,7 @@ export function HeroOfferBlurV1({ content }: Props) {
         </div>
 
         <Link
-          href={content.ctaHref}
+          href={content.ctaHref} {...ctaAttributes(content.ctaHref)}
           className="mt-2 block w-full max-w-2xl rounded-full bg-gradient-to-bl from-denim-500 to-denim-900 px-8 py-4 text-center text-base font-semibold text-neutral-900 antialiased transition-opacity duration-200 hover:opacity-90 sm:py-5"
         >
           {content.ctaLabel}

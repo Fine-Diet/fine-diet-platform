@@ -13,6 +13,7 @@
 import Link from 'next/link';
 import BuyOfferButton from '@/components/checkout/BuyOfferButton';
 import type { ProgramMarketingCtaResolution } from '@/lib/programs/programCollectionTypes';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 const PILL_STRUCTURE =
   'rounded-full px-8 py-4 text-center text-base font-semibold antialiased transition-opacity duration-200 hover:opacity-90 sm:py-5';
@@ -76,7 +77,7 @@ export function PrimaryPillCta({
 
   if (cta.href && !cta.disabled) {
     return (
-      <Link href={cta.href} className={`${base} ${width} ${className}`}>
+      <Link href={cta.href} {...ctaAttributes(cta.href)} className={`${base} ${width} ${className}`}>
         {cta.label}
       </Link>
     );
@@ -106,7 +107,7 @@ export function SecondaryCtaLink({
       : 'text-brand-900/60 hover:text-brand-900';
   return (
     <Link
-      href={cta.secondaryHref}
+      href={cta.secondaryHref} {...ctaAttributes(cta.secondaryHref)}
       className={`text-sm font-medium underline-offset-4 hover:underline ${color}`}
     >
       {cta.secondaryLabel}

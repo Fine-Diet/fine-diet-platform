@@ -2,7 +2,7 @@
 -- Refuses production project tssvlflebugqhtogqdfs.
 -- The operator must set commercial.expected_project_ref in this session to
 -- kifelefcrypszqmelokc or disposable_local before running this file.
--- Additive only: creates three marketing_* tables, their functions and grants.
+-- Additive only: creates six marketing_* tables, their functions and grants.
 -- It does not alter checkout_events, assessment_sessions, stripe_offer_instances,
 -- commercial_amount_facts, start_pages, or any 001-011 object.
 --
@@ -120,6 +120,13 @@ CREATE TABLE IF NOT EXISTS public.marketing_cohort_rollups (
   PRIMARY KEY (cohort_day, first_source, first_channel, first_landing_key, window_days)
 );
 
+-- Raw rows before raw_retained_from have been purged into the rollups. The
+-- report uses it to mark affected periods unavailable instead of empty.
+CREATE TABLE IF NOT EXISTS public.marketing_measurement_state (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  raw_retained_from TIMESTAMPTZ NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS marketing_journeys_started_idx ON public.marketing_journeys (started_at);
 CREATE INDEX IF NOT EXISTS marketing_events_received_idx ON public.marketing_events (received_at);
 CREATE INDEX IF NOT EXISTS marketing_events_journey_idx ON public.marketing_events (journey_id, received_at);
@@ -131,13 +138,15 @@ ALTER TABLE public.marketing_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.marketing_journey_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.marketing_daily_rollups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.marketing_cohort_rollups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.marketing_measurement_state ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE
   public.marketing_journeys,
   public.marketing_events,
   public.marketing_journey_links,
   public.marketing_daily_rollups,
-  public.marketing_cohort_rollups
+  public.marketing_cohort_rollups,
+  public.marketing_measurement_state
 FROM PUBLIC, anon, authenticated, service_role, commercial_runtime;
 
 -- Writer. Called by the server route through the service role after consent,
@@ -441,6 +450,8 @@ DECLARE
   lo TIMESTAMPTZ;
   hi TIMESTAMPTZ;
   as_of TIMESTAMPTZ := LEAST(COALESCE(p_as_of, now()), now());
+  dimension_filtered BOOLEAN := p_source IS NOT NULL OR p_channel IS NOT NULL OR p_campaign_key IS NOT NULL OR p_landing_key IS NOT NULL;
+  retained_from TIMESTAMPTZ;
   result JSONB;
 BEGIN
   IF p_from IS NULL OR p_to IS NULL OR p_to < p_from OR p_to - p_from > 400 THEN
@@ -452,13 +463,20 @@ BEGIN
   lo := (p_from::timestamp AT TIME ZONE 'America/Chicago');
   hi := ((p_to + 1)::timestamp AT TIME ZONE 'America/Chicago');
 
-  WITH outcomes AS (
+  SELECT s.raw_retained_from INTO retained_from FROM public.marketing_measurement_state s WHERE s.id = 1;
+
+  -- With an offer filter the cohort is the journeys whose first landing page
+  -- promotes that offer, and checkout milestones count that offer only.
+  WITH filtered AS (
     SELECT o.*
     FROM public.marketing_journey_outcomes(lo, hi, p_window_days, as_of, p_offer_key) o
     WHERE (p_source IS NULL OR o.first_source = p_source)
       AND (p_channel IS NULL OR o.first_channel = p_channel)
       AND (p_campaign_key IS NULL OR o.first_campaign_key = p_campaign_key)
       AND (p_landing_key IS NULL OR o.first_landing_key = p_landing_key)
+  ),
+  outcomes AS (
+    SELECT * FROM filtered WHERE p_offer_key IS NULL OR first_offer_key = p_offer_key
   ),
   activity AS (
     SELECT e.*
@@ -484,17 +502,34 @@ BEGIN
     WHERE ce.event_type = 'checkout_completed'
       AND ce.stripe_checkout_session_id IS NOT NULL
       AND ce.created_at >= lo AND ce.created_at < hi AND ce.created_at <= as_of
+      AND (p_offer_key IS NULL OR EXISTS (
+        SELECT 1 FROM public.stripe_offer_instances o
+        WHERE o.stripe_checkout_session_id = ce.stripe_checkout_session_id AND o.offer_key = p_offer_key))
     GROUP BY 1
   ),
+  -- Each completion is attributed to the earliest visitor journey that linked
+  -- it. With a dimension filter only linked completions can be placed, so the
+  -- unlinked count is reported only for the unfiltered view.
   completion_source AS (
-    SELECT ca.d,
-           COALESCE((
-             SELECT j.first_source FROM public.marketing_journey_links l
-             JOIN public.marketing_journeys j ON j.journey_id = l.journey_id AND j.traffic_class = 'visitor'
-             WHERE l.link_kind = 'checkout' AND l.ref_digest = ca.d
-             ORDER BY j.started_at LIMIT 1
-           ), 'unlinked') AS source
+    SELECT ca.d, fj.first_source, fj.first_channel, fj.first_campaign_key, fj.first_landing_key, fj.journey_id IS NOT NULL AS linked
     FROM completion_activity ca
+    LEFT JOIN LATERAL (
+      SELECT j.journey_id, j.first_source, j.first_channel, j.first_campaign_key, j.first_landing_key
+      FROM public.marketing_journey_links l
+      JOIN public.marketing_journeys j ON j.journey_id = l.journey_id AND j.traffic_class = 'visitor'
+      WHERE l.link_kind = 'checkout' AND l.ref_digest = ca.d
+      ORDER BY l.linked_at, l.journey_id
+      LIMIT 1
+    ) fj ON true
+  ),
+  completion_scoped AS (
+    SELECT * FROM completion_source
+    WHERE NOT dimension_filtered
+       OR (linked
+           AND (p_source IS NULL OR first_source = p_source)
+           AND (p_channel IS NULL OR first_channel = p_channel)
+           AND (p_campaign_key IS NULL OR first_campaign_key = p_campaign_key)
+           AND (p_landing_key IS NULL OR first_landing_key = p_landing_key))
   ),
   dims AS (
     SELECT 'source' AS dimension, first_source AS key, * FROM outcomes
@@ -601,10 +636,23 @@ BEGIN
                              AND sha256(convert_to(s.session_id::text, 'UTF8')) = l.ref_digest))
     ),
     'completion_activity', jsonb_build_object(
-      'checkout_completed', (SELECT count(*) FROM completion_source),
+      'scope', CASE WHEN dimension_filtered THEN 'linked_matching_filters' ELSE 'all' END,
+      'checkout_completed', (SELECT count(*) FROM completion_scoped),
+      'linked', (SELECT count(*) FROM completion_scoped WHERE linked),
+      'unlinked', CASE WHEN dimension_filtered THEN NULL ELSE (SELECT count(*) FROM completion_scoped WHERE NOT linked) END,
       'by_first_source', COALESCE((SELECT jsonb_agg(r ORDER BY r->>'key') FROM (
-         SELECT jsonb_build_object('key', source, 'checkout_completed', count(*)) AS r
-         FROM completion_source GROUP BY source) x), '[]'::jsonb)
+         SELECT jsonb_build_object('key', COALESCE(first_source, 'unlinked'), 'checkout_completed', count(*)) AS r
+         FROM completion_scoped GROUP BY COALESCE(first_source, 'unlinked')) x), '[]'::jsonb)
+    ),
+    'offer_scope', CASE WHEN p_offer_key IS NULL THEN NULL ELSE jsonb_build_object(
+      'cohort_basis', 'first_landing_offer',
+      'mature_checkout_completed_outside_cohort', (SELECT count(*) FROM filtered
+         WHERE mature AND checkout_completed AND first_offer_key IS DISTINCT FROM p_offer_key)
+    ) END,
+    'history', jsonb_build_object(
+      'raw_retained_from_day', (retained_from AT TIME ZONE 'America/Chicago')::date,
+      'cohort_complete', retained_from IS NULL OR lo >= retained_from,
+      'activity_complete', retained_from IS NULL OR lo >= retained_from + interval '30 days'
     ),
     'excluded_probe_events', (SELECT count(*) FROM public.marketing_events e
        WHERE e.traffic_class = 'probe' AND e.received_at >= lo AND e.received_at < hi)
@@ -670,6 +718,10 @@ BEGIN
   GET DIAGNOSTICS deleted_events = ROW_COUNT;
   DELETE FROM public.marketing_journeys j WHERE j.started_at < cutoff;
   GET DIAGNOSTICS deleted_journeys = ROW_COUNT;
+
+  INSERT INTO public.marketing_measurement_state (id, raw_retained_from) VALUES (1, cutoff)
+  ON CONFLICT (id) DO UPDATE
+  SET raw_retained_from = GREATEST(public.marketing_measurement_state.raw_retained_from, EXCLUDED.raw_retained_from);
 
   RETURN jsonb_build_object(
     'cutoff_day', (cutoff AT TIME ZONE 'America/Chicago')::date,

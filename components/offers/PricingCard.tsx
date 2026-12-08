@@ -18,6 +18,7 @@
 
 import Link from 'next/link';
 import type { PricingCardDTO } from '@/lib/access/pricingCardDTO';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 export interface PricingCardProps {
   card: PricingCardDTO;
@@ -239,7 +240,7 @@ export default function PricingCard({
               {ctaLabel}
             </span>
           ) : (
-            <Link href={ctaHref} className={ctaClass}>
+            <Link href={ctaHref} {...ctaAttributes(ctaHref)} className={ctaClass}>
               {ctaLabel}
             </Link>
           )}
