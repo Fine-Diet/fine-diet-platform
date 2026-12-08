@@ -194,7 +194,8 @@ describe('POST /api/checkout/create pre-charge boundary', () => {
 });
 describe('POST /api/checkout/create consented journey link', () => {
   const journey = '3b0c6a8e-7d1f-4c2a-9e5b-1f2d3c4b5a69';
-  const priorMeasurement = process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT;
+  const measurementFlag = 'NEXT_PUBLIC_MARKETING_MEASUREMENT';
+  const priorMeasurement = process.env[measurementFlag];
   async function requestWithCookies(cookie: string, extra: Record<string, string> = {}) {
     const response = { statusCode: 200, body: undefined as any,
       status(code: number) { response.statusCode = code; return response; },
@@ -204,10 +205,10 @@ describe('POST /api/checkout/create consented journey link', () => {
       response as unknown as NextApiResponse);
     return response;
   }
-  beforeEach(() => { process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT = 'on'; });
+  beforeEach(() => { process.env[measurementFlag] = 'on'; });
   afterAll(() => {
-    if (priorMeasurement === undefined) delete process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT;
-    else process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT = priorMeasurement;
+    if (priorMeasurement === undefined) delete process.env[measurementFlag];
+    else process.env[measurementFlag] = priorMeasurement;
   });
   it('links the created session to a consented journey after the pending purchase row', async () => {
     mockRpc.mockImplementation(async () => { order.push('link'); return { data: 'linked', error: null }; });
