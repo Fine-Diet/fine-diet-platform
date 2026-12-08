@@ -36,6 +36,8 @@ export function createFixtureState(): CommercialState {
             version: 1,
             name: 'Annual prepaid',
             interval: 'annual',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 12,
             amountCents: dollarsToCents(ACCEPTED_PRICES.annualPrepaidUsd),
             trialDays: ACCEPTED_PRICES.trialDays,
@@ -54,6 +56,8 @@ export function createFixtureState(): CommercialState {
             version: 1,
             name: 'Quarterly prepaid',
             interval: 'quarterly',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 3,
             amountCents: dollarsToCents(ACCEPTED_PRICES.quarterlyPrepaidUsd),
             trialDays: ACCEPTED_PRICES.trialDays,
@@ -72,6 +76,8 @@ export function createFixtureState(): CommercialState {
             version: 1,
             name: 'Monthly held',
             interval: 'monthly_held',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 1,
             amountCents: dollarsToCents(ACCEPTED_PRICES.monthlyHeldUsd),
             trialDays: ACCEPTED_PRICES.trialDays,
@@ -88,6 +94,7 @@ export function createFixtureState(): CommercialState {
         targets: [
           {
             id: 'kpi-trial',
+            version: 1,
             label: 'Trial to paid',
             comparator: 'between',
             low: 0.3,
@@ -98,6 +105,7 @@ export function createFixtureState(): CommercialState {
           },
           {
             id: 'kpi-annual-share',
+            version: 1,
             label: 'Annual share',
             comparator: 'at_least',
             low: 0.6,
@@ -108,6 +116,7 @@ export function createFixtureState(): CommercialState {
           },
           {
             id: 'kpi-customers',
+            version: 1,
             label: 'Paying customers',
             comparator: 'between',
             low: 100,
@@ -118,6 +127,7 @@ export function createFixtureState(): CommercialState {
           },
           {
             id: 'kpi-refund',
+            version: 1,
             label: 'Refund rate',
             comparator: 'below',
             low: null,
@@ -206,6 +216,7 @@ export function createFixtureState(): CommercialState {
         kind: 'organization',
         partnership: 'affiliate',
         onboarding: 'onboarding',
+        assignedOfferKey: null,
         authUserId: null,
         ledger: null,
       },
@@ -215,6 +226,7 @@ export function createFixtureState(): CommercialState {
         kind: 'organization',
         partnership: 'non_commission',
         onboarding: 'approved',
+        assignedOfferKey: null,
         authUserId: 'auth_synthetic_harbor',
         ledger: null,
       },
@@ -280,11 +292,12 @@ export function createFixtureState(): CommercialState {
     ],
     renewals: [],
     costs: [
-      { id: 'cost-processing', kind: 'processing', amountCents: null, source: 'not_stored', note: 'Processor fees are not stored on checkout events.' },
-      { id: 'cost-delivery', kind: 'delivery', amountCents: null, source: 'not_stored', note: 'Delivery cost is a workbook assumption, not an actual.' },
-      { id: 'cost-trial', kind: 'trial', amountCents: null, source: 'not_stored', note: 'Trial expense is a workbook assumption, not an actual.' },
-      { id: 'cost-commission', kind: 'commission_liability', amountCents: null, source: 'not_stored', note: 'Affiliate Payout owns the commission ledger. This cell stays blank.' },
-      { id: 'cost-overhead', kind: 'overhead', amountCents: null, source: 'not_stored', note: 'Allocated overhead is not stored. Operating margin is not computed here.' },
+      { id: 'cost-processing', kind: 'processing', amountCents: null, source: 'not_stored', note: 'Processor fees are not stored on checkout events.', enteredBy: null, effectiveOn: null },
+      { id: 'cost-delivery', kind: 'delivery', amountCents: null, source: 'not_stored', note: 'Delivery cost is a workbook assumption, not an actual.', enteredBy: null, effectiveOn: null },
+      { id: 'cost-trial', kind: 'trial', amountCents: null, source: 'not_stored', note: 'Trial expense is a workbook assumption, not an actual.', enteredBy: null, effectiveOn: null },
+      { id: 'cost-commission', kind: 'commission_liability', amountCents: null, source: 'not_stored', note: 'Affiliate Payout owns the commission ledger. This cell stays blank.', enteredBy: null, effectiveOn: null },
+      { id: 'cost-overhead', kind: 'overhead', amountCents: null, source: 'not_stored', note: 'Allocated overhead is not stored. Operating margin is not computed here.', enteredBy: null, effectiveOn: null },
+      { id: 'cost-practitioner', kind: 'practitioner_replacement', amountCents: null, source: 'not_stored', note: 'Practitioner replacement cost is not entered. Contribution stays unavailable.', enteredBy: null, effectiveOn: null },
     ],
     audit: [
       {

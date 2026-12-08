@@ -25,4 +25,8 @@ DROP TABLE IF EXISTS public.commercial_kpi_targets;
 DROP TABLE IF EXISTS public.commercial_price_versions;
 DROP TABLE IF EXISTS public.commercial_offers;
 
+DROP FUNCTION IF EXISTS public.commercial_audit_immutable();
+DROP FUNCTION IF EXISTS public.commercial_offer_price_presence(text);
+DROP FUNCTION IF EXISTS public.commercial_package_keys_ok(text[]);
+
 COMMIT;

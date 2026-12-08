@@ -1,6 +1,19 @@
 import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
-import { reconcileCheckout } from '@/lib/commercial/reconciliation';
+import { catalogNotQueried, reconcileCatalog, type CatalogReconciliation } from '@/lib/commercial/catalogReconciliation';
+import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogRead';
+import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
+import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence } from '@/lib/commercial/intelligence';
+import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
+import { missingCommercialTransactions, reconcileCheckout, type MissingCommercialTransactions } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
+import {
+  WORKBOOK_BYTES,
+  WORKBOOK_LINK_AUTHORIZED,
+  WORKBOOK_LINK_REASON,
+  WORKBOOK_PUBLISHED_TITLE,
+  WORKBOOK_PUBLISHED_URL,
+  WORKBOOK_SHA256,
+} from '@/lib/commercial/workbook/publication';
 import { agreementSha256, commercialPersistence, getCommercialState, listOffers } from '@/lib/commercial/workspace';
 import type { CommercialState, OfferView } from '@/lib/commercial/types';
 
@@ -19,6 +32,7 @@ export interface OperationalView {
   offers: OfferView[];
   traffic: ReturnType<typeof buildTrafficReport>;
   reconciliation: ReturnType<typeof reconcileCheckout>;
+  commercialGaps: MissingCommercialTransactions;
   customers: CommercialState['customers'];
   subscriptions: CommercialState['subscriptions'];
   costs: CommercialState['costs'];
@@ -32,7 +46,7 @@ export interface OperationalView {
     started: number;
     completed: number;
     completionRatio: number | null;
-    landingConversion: number | null;
+    landingConversion: null;
     customers: number;
     confirmedChargeCents: number;
     collectedCashCents: number | null;
@@ -46,6 +60,28 @@ export interface OperationalView {
   audit: CommercialState['audit'];
   companyTargets: MetricView[];
   overview: MetricView[];
+  catalog: CatalogReconciliation;
+  measured: MeasuredReport;
+  contribution: ContributionReport;
+  intelligence: CommercialIntelligence;
+  partnerPerformance: {
+    scope: 'internal';
+    attributedConversions: null;
+    reason: string;
+    ledgerOwner: 'Affiliate Payout';
+    externalAgreement: 'disabled';
+    messaging: 'disabled';
+    activation: 'disabled';
+    payout: 'disabled';
+  };
+  workbook: {
+    sha256: string;
+    bytes: number;
+    linked: boolean;
+    url: string | null;
+    title: string;
+    reason: string;
+  };
 }
 
 export function formatCount(value: number | null, unknownLabel = '—'): string {
@@ -74,7 +110,10 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   );
   const scopedCheckouts = state.checkouts.filter((row) => matchesCheckout(row, filters));
   const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
+  const commercialGaps = missingCommercialTransactions(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
+  const persistence = await commercialPersistence();
+  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
@@ -152,6 +191,7 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     offers,
     traffic,
     reconciliation,
+    commercialGaps,
     customers: state.customers.filter((person) => {
       if (
         filters.offerKey &&
@@ -198,7 +238,62 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     audit: state.audit,
     companyTargets,
     overview,
+    catalog: sources.catalog,
+    measured: sources.measured,
+    contribution: contributionReport(
+      reconciliation.collectedCashCents,
+      costsForPeriod(state.costs, { from: filters.from, to: filters.to }),
+    ),
+    intelligence: buildCommercialIntelligence(state, filters),
+    partnerPerformance: {
+      scope: 'internal',
+      attributedConversions: null,
+      reason:
+        'checkout_events stores source and campaign. It does not store a partner id, so partner conversion stays unavailable. This is not a measured zero. Affiliate Payout owns qualification, the ledger, and disbursement.',
+      ledgerOwner: 'Affiliate Payout',
+      externalAgreement: 'disabled',
+      messaging: 'disabled',
+      activation: 'disabled',
+      payout: 'disabled',
+    },
+    workbook: {
+      sha256: WORKBOOK_SHA256,
+      bytes: WORKBOOK_BYTES,
+      linked: WORKBOOK_LINK_AUTHORIZED,
+      url: WORKBOOK_LINK_AUTHORIZED ? WORKBOOK_PUBLISHED_URL : null,
+      title: WORKBOOK_PUBLISHED_TITLE,
+      reason: WORKBOOK_LINK_REASON,
+    },
   };
+}
+
+async function loadOperationalSources(
+  persistence: CommercialState['persistence'],
+  blocked: string | null,
+  offers: OfferView[],
+  filters: TrafficFilters,
+): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport }> {
+  if (persistence !== 'fine_diet' || blocked) {
+    const reason = blocked
+      ? blocked
+      : 'This view is not reading the Fine Diet database, so CMS rows and operational counts were not queried.';
+    return {
+      catalog: catalogNotQueried(reason, offers.length),
+      measured: measuredNotQueried(reason),
+    };
+  }
+  try {
+    return {
+      catalog: reconcileCatalog(await readCmsCatalog(), offers),
+      measured: await readMeasuredReport(filters),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The operational catalog could not be read.';
+    return {
+      catalog: catalogNotQueried(message, offers.length),
+      measured: measuredNotQueried(message),
+    };
+  }
 }
 
 async function workspaceBanner(): Promise<string> {
@@ -249,14 +344,17 @@ function offerSlice(state: CommercialState, offer: OfferView, filters: TrafficFi
 
 export function offerReport(view: OperationalView, offerKey: string) {
   const offer = view.offers.find((item) => item.offerKey === offerKey) ?? null;
-  const completed = view.traffic.completed;
-  const started = view.traffic.started;
+  const row = view.intelligence.offers.find((item) => item.offerKey === offerKey) ?? null;
   return {
     offer,
-    started,
-    completed,
-    completionRatio: view.traffic.completionRatio,
-    collected: view.reconciliation.collectedCashCents,
+    started: row?.started ?? null,
+    completed: row?.completed ?? null,
+    completionRatio: row?.completionRatio ?? null,
+    collected: row?.collectedCashCents ?? null,
+    refundCents: row?.refundCents ?? null,
+    disputeCents: row?.disputeCents ?? null,
+    renewalRate: row?.renewalRate ?? null,
+    contributionCents: null as null,
     trialToPaid: null as null,
   };
 }

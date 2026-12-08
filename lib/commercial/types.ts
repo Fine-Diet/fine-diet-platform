@@ -10,7 +10,8 @@ export type CommercialCategory =
   | 'Media & Sponsorships'
   | 'Affiliate, Commerce & Partnerships';
 
-export type PriceInterval = 'annual' | 'quarterly' | 'monthly_held';
+export type PriceInterval = 'annual' | 'quarterly' | 'monthly_held' | 'one_time' | 'package';
+export type BillingShape = 'recurring' | 'one_time' | 'package';
 
 export interface PriceVersion {
   id: string;
@@ -18,7 +19,10 @@ export interface PriceVersion {
   version: number;
   name: string;
   interval: PriceInterval;
-  /** Prepaid renewing term length in months. Quarterly is 3. Not an installment count. */
+  billingShape: BillingShape;
+  /** CMS entitlement or offer keys for a package. Empty unless billingShape is package. Not a catalog copy. */
+  packageKeys: string[];
+  /** Prepaid renewing term length in months. Quarterly is 3. One-time and package use 0. Not an installment count. */
   termMonths: number;
   amountCents: number;
   trialDays: number;
@@ -34,12 +38,13 @@ export interface PriceVersion {
 
 export interface KpiTarget {
   id: string;
+  version: number;
   label: string;
   comparator: 'between' | 'at_least' | 'below';
   low: number | null;
   high: number | null;
   unit: 'ratio' | 'count' | 'usd';
-  /** Actuals stay null until a measured source exists. */
+  /** Stored actuals stay null. The report fills a measured actual only when actualSource names a stored metric. */
   actual: number | null;
   actualSource: string | null;
 }
@@ -80,6 +85,8 @@ export interface PartnerRecord {
   kind: 'person' | 'organization';
   partnership: 'affiliate' | 'non_commission';
   onboarding: OnboardingStatus;
+  /** Internal assignment to a commercial offer key. Null until someone records it. */
+  assignedOfferKey: string | null;
   authUserId: string | null;
   /** Always null in this workspace unless a test supplies a real ledger projection. */
   ledger: null;
@@ -149,10 +156,13 @@ export interface SubscriptionCount {
 
 export interface CostLine {
   id: string;
-  kind: 'processing' | 'delivery' | 'trial' | 'commission_liability' | 'overhead';
-  amountCents: null;
-  source: 'not_stored';
+  kind: 'processing' | 'delivery' | 'trial' | 'commission_liability' | 'overhead' | 'practitioner_replacement';
+  amountCents: number | null;
+  source: 'not_stored' | 'governed_input';
   note: string;
+  enteredBy: string | null;
+  /** America/Chicago calendar day. Null costs are not matched to a filtered period. */
+  effectiveOn: string | null;
 }
 
 /** A renewal observation that was stored. An empty list means the rate is unavailable. */

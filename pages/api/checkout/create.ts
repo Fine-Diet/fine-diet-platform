@@ -16,6 +16,7 @@ import { personHasEffectiveEntitlementKeys } from '@/lib/access/effectiveAccess'
 import { getSafeRedirectTarget, isSafeRedirectTarget } from '@/lib/redirectHelpers';
 import { APP_ROUTES } from '@/lib/routes/appRoutes';
 import { resolvePriceOptionBilling, type PriceOptionBilling } from '@/lib/access/priceOptionBillingService';
+import { writeCheckoutEvent, writePendingPurchase } from '@/lib/commercial/sourceEventWrite';
 
 interface OfferRow {
   offer_key: string; name: string; is_active: boolean; billing_model: string;
@@ -96,15 +97,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       fd_sid: truncMeta(fdSid), utm_source: truncMeta(utm_source), utm_medium: truncMeta(utm_medium),
       utm_campaign: truncMeta(utm_campaign), utm_content: truncMeta(utm_content), utm_term: truncMeta(utm_term),
     };
-    const { error: eventError } = await supabaseAdmin.from('checkout_events').insert({
+    await writeCheckoutEvent({
       event_type: 'checkout_started', person_id: personId, offer_key: o.offer_key,
       placement: metadata.placement || null, source: metadata.source || null, session_id: fdSid,
       utm_source: metadata.utm_source || null, utm_medium: metadata.utm_medium || null,
       utm_campaign: metadata.utm_campaign || null, utm_content: metadata.utm_content || null,
       utm_term: metadata.utm_term || null, referrer: truncMeta(req.headers.referer) || null,
       user_agent: truncMeta(req.headers['user-agent']) || null,
+    }, async (row) => {
+      const { error } = await supabaseAdmin.from('checkout_events').insert(row);
+      return error;
     });
-    if (eventError) throw eventError;
     const common = { customer: stripeCustomerId, line_items: [{ price: billing.stripePriceId!, quantity: 1 }],
       metadata, success_url: successUrl, cancel_url: cancelUrlObj.toString() };
     const trialDays = billing.trialPeriodDays && billing.trialPeriodDays > 0 ? billing.trialPeriodDays : null;
@@ -115,12 +118,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       : await stripe.checkout.sessions.create({ ...common, mode: 'payment' });
     unpersistedSessionId = session.id;
     if (!session.id || !session.url) throw new Error('Checkout session missing identity or URL');
-    const { data: instance, error: instanceError } = await supabaseAdmin.from('stripe_offer_instances').insert({
-      person_id: personId, offer_key: o.offer_key, price_option_key: priceOptionKey,
+    await writePendingPurchase({
+      person_id: personId, offer_key: o.offer_key, price_option_key: priceOptionKey || null,
       stripe_customer_id: stripeCustomerId, stripe_checkout_session_id: session.id, status: 'pending',
-    }).select('id').single();
-    if (instanceError) throw instanceError;
-    if (!instance?.id) throw new Error('Pending purchase was not confirmed');
+    }, async (row) => {
+      const { data, error } = await supabaseAdmin.from('stripe_offer_instances').insert(row).select('id').single();
+      return { id: data?.id ?? null, error };
+    });
     // A URL is returned only after the durable attribution row exists.
     unpersistedSessionId = null;
     return res.status(200).json({ url: session.url });

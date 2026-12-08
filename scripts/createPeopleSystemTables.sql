@@ -48,6 +48,7 @@ ALTER TABLE public.people ENABLE ROW LEVEL SECURITY;
 -- Service role can manage all
 CREATE POLICY "Service role can manage people"
   ON public.people FOR ALL
+  TO service_role
   USING (true) WITH CHECK (true);
 
 -- ============================================================================
@@ -79,6 +80,7 @@ ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 -- Service role can manage all
 CREATE POLICY "Service role can manage subscriptions"
   ON public.subscriptions FOR ALL
+  TO service_role
   USING (true) WITH CHECK (true);
 
 -- ============================================================================
@@ -108,6 +110,7 @@ ALTER TABLE public.people_events ENABLE ROW LEVEL SECURITY;
 -- Service role can manage all
 CREATE POLICY "Service role can manage people_events"
   ON public.people_events FOR ALL
+  TO service_role
   USING (true) WITH CHECK (true);
 
 -- ============================================================================

@@ -51,6 +51,44 @@ export interface ReconciliationResult {
   currency: 'usd' | null;
 }
 
+export interface MissingCommercialTransactions {
+  /** Completed sessions in the filter with no charge fact in the same period. */
+  completedWithoutCharge: string[];
+  /** Amount facts in the period whose checkout session is not in the filter. */
+  amountsWithoutCheckout: string[];
+}
+
+/** Charges and completed sessions that do not meet. A missing side is not zero. */
+export function missingCommercialTransactions(
+  checkouts: CheckoutFact[],
+  amounts: AmountFact[],
+  period: PeriodFilter = {},
+): MissingCommercialTransactions {
+  const sessionIds = new Set(checkouts.map((row) => row.sessionId));
+  const completed = new Set(
+    checkouts.filter((row) => row.eventType === 'checkout_completed').map((row) => row.sessionId),
+  );
+  const scopedAmounts = amounts.filter((row) => inPeriod(row.occurredAt, period));
+  const charged = new Set<string>();
+  const amountsWithoutCheckout: string[] = [];
+  for (let index = 0; index < scopedAmounts.length; index += 1) {
+    const amount = scopedAmounts[index];
+    if (amount.kind === 'charge' && amount.checkoutSessionId && sessionIds.has(amount.checkoutSessionId)) {
+      charged.add(amount.checkoutSessionId);
+    }
+    if (!amount.checkoutSessionId || !sessionIds.has(amount.checkoutSessionId)) {
+      amountsWithoutCheckout.push(amount.stripeObjectId);
+    }
+  }
+  const completedWithoutCharge: string[] = [];
+  completed.forEach((sessionId) => {
+    if (!charged.has(sessionId)) completedWithoutCharge.push(sessionId);
+  });
+  completedWithoutCharge.sort();
+  amountsWithoutCheckout.sort();
+  return { completedWithoutCharge, amountsWithoutCheckout };
+}
+
 export function reconcileCheckout(
   checkouts: CheckoutFact[],
   amounts: AmountFact[],

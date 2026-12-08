@@ -10,6 +10,29 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
+import { assessmentSessionRow } from '@/lib/commercial/sourceEventWrite';
+
+export async function upsertAssessmentSession(input: {
+  assessmentType: string;
+  assessmentVersion: number;
+  sessionId: string;
+  status: 'started' | 'abandoned' | 'completed';
+  lastQuestionIndex: number;
+  updatedAt?: string;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  const row = assessmentSessionRow(input, input.updatedAt ?? new Date().toISOString());
+  const primary = await supabaseAdmin.from('assessment_sessions').upsert(row, {
+    onConflict: 'session_id,assessment_type,assessment_version',
+  });
+  if (!primary.error) return { ok: true };
+  // Production uniqueness is the triple. This staging table is unique on session_id only.
+  if (!/no unique or exclusion constraint/i.test(primary.error.message)) {
+    return { ok: false, message: primary.error.message };
+  }
+  const staged = await supabaseAdmin.from('assessment_sessions').upsert(row, { onConflict: 'session_id' });
+  if (staged.error) return { ok: false, message: staged.error.message };
+  return { ok: true };
+}
 
 interface SessionPayload {
   assessmentType: string;
@@ -57,25 +80,15 @@ export default async function handler(
     // Normalize version (accept both camelCase and snake_case field names)
     const version = Number(payload.assessment_version ?? payload.assessmentVersion ?? 1);
 
-    // Upsert session record
-    // Production uniqueness is (session_id, assessment_type, assessment_version)
-    const { error: upsertError } = await supabaseAdmin
-      .from('assessment_sessions')
-      .upsert(
-        {
-          assessment_type: payload.assessmentType,
-          assessment_version: version,
-          session_id: payload.sessionId,
-          status: payload.status,
-          last_question_index: payload.lastQuestionIndex ?? 0,
-          updated_at: new Date().toISOString(),
-        },
-        {
-          onConflict: 'session_id,assessment_type,assessment_version',
-        }
-      );
-
-    if (upsertError) {
+    const upserted = await upsertAssessmentSession({
+      assessmentType: payload.assessmentType,
+      assessmentVersion: version,
+      sessionId: payload.sessionId,
+      status: payload.status,
+      lastQuestionIndex: payload.lastQuestionIndex ?? 0,
+    });
+    if (!upserted.ok) {
+      const upsertError = { message: upserted.message };
       console.error('Error upserting assessment_session:', upsertError);
       return res.status(500).json({
         success: false,

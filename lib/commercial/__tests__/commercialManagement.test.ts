@@ -253,7 +253,7 @@ describe('reconciliation, traffic, and partner access', () => {
     ).toMatchObject({ owedCents: 1200, source: 'affiliate_payout_ledger', payoutExecution: 'not_in_this_workspace' });
   });
 
-  test('landing conversion stays blank when visits were not measured', () => {
+  test('landing conversion stays unpublished because the two writers are not joined', () => {
     const report = buildTrafficReport(
       fixture.checkouts,
       fixture.pageViews,
@@ -266,7 +266,8 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(waitlist?.views).toBeNull();
     expect(waitlist?.conversion).toBeNull();
     expect(measured?.views).toBe(4);
-    expect(measured?.conversion).not.toBeNull();
+    expect(measured?.conversion).toBeNull();
+    expect(measured?.conversionReason).toContain('not a landing conversion');
     expect(report.assessment.eventRates).toBeNull();
     expect(report.bySource.find((row) => row.source === 'affiliate')?.completed).toBe(1);
     expect(report.byChannel.find((row) => row.channel === 'native')?.completed).toBe(0);
@@ -353,7 +354,7 @@ describe('workspace actions', () => {
     expect((await listOffers('2026-12-06T18:00:00.000Z'))[0].live).toBe('not_live');
   });
 
-  test('care compensation cannot be priced and sign-off is auditable', async () => {
+  test('integrative care can hold a planning price and sign-off is auditable', async () => {
     await act({
       type: 'create_offer',
       name: 'Care consult',
@@ -362,17 +363,27 @@ describe('workspace actions', () => {
     const care = (await getCommercialState()).offers.find((offer) => offer.name === 'Care consult');
     expect(care).toBeTruthy();
     expect(
-      (
-        await act({
-          type: 'add_price_version',
-          offerId: care!.id,
-          name: 'Care',
-          interval: 'quarterly',
-          amountCents: 7900,
-          trialDays: 0,
-        })
-      ).ok,
-    ).toBe(false);
+      await act({
+        type: 'add_price_version',
+        offerId: care!.id,
+        name: 'Care',
+        interval: 'quarterly',
+        amountCents: 7900,
+        trialDays: 0,
+      }),
+    ).toMatchObject({ ok: true, code: 'applied' });
+    const stored = (await getCommercialState()).offers.find((offer) => offer.id === care!.id);
+    expect(stored?.liveActivationAuthorized).toBe(false);
+    expect(stored?.prices[0]).toMatchObject({
+      interval: 'quarterly',
+      billingShape: 'recurring',
+      amountCents: 7900,
+      stripePriceId: null,
+    });
+    expect(await act({ type: 'activate_live_price', offerId: care!.id })).toMatchObject({
+      ok: false,
+      code: 'PRICE_ACTIVATION_BLOCKED',
+    });
     const version = (await getCommercialState()).agreements[0];
     const hash = agreementSha256(version.body);
     const signed = await act({
@@ -949,6 +960,8 @@ describe('scoped commercial writes', () => {
             version: 1,
             name: 'Annual',
             interval: 'annual',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 12,
             amountCents: 100,
             trialDays: 0,
@@ -982,6 +995,8 @@ describe('scoped commercial writes', () => {
             version: 1,
             name: 'Annual',
             interval: 'annual',
+            billingShape: 'recurring',
+            packageKeys: [],
             termMonths: 12,
             amountCents: 100,
             trialDays: 0,
@@ -998,6 +1013,7 @@ describe('scoped commercial writes', () => {
         targets: [
           {
             id: 'target-drop',
+            version: 1,
             label: 'Starts',
             comparator: 'at_least',
             low: 1,
