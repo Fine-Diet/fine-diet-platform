@@ -253,7 +253,7 @@ describe('reconciliation, traffic, and partner access', () => {
     ).toMatchObject({ owedCents: 1200, source: 'affiliate_payout_ledger', payoutExecution: 'not_in_this_workspace' });
   });
 
-  test('landing conversion stays blank when visits were not measured', () => {
+  test('landing conversion stays unpublished because the two writers are not joined', () => {
     const report = buildTrafficReport(
       fixture.checkouts,
       fixture.pageViews,
@@ -266,7 +266,8 @@ describe('reconciliation, traffic, and partner access', () => {
     expect(waitlist?.views).toBeNull();
     expect(waitlist?.conversion).toBeNull();
     expect(measured?.views).toBe(4);
-    expect(measured?.conversion).not.toBeNull();
+    expect(measured?.conversion).toBeNull();
+    expect(measured?.conversionReason).toContain('not a landing conversion');
     expect(report.assessment.eventRates).toBeNull();
     expect(report.bySource.find((row) => row.source === 'affiliate')?.completed).toBe(1);
     expect(report.byChannel.find((row) => row.channel === 'native')?.completed).toBe(0);

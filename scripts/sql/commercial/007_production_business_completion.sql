@@ -251,11 +251,11 @@ BEGIN
     ON public.offer_entitlements TO commercial_runtime;
   GRANT SELECT (slug, route_path, status, primary_offer_key, price_option_keys)
     ON public.start_pages TO commercial_runtime;
-  GRANT SELECT (event_type, offer_key, placement, source, utm_source, utm_medium, utm_campaign, created_at)
+  GRANT SELECT (event_type, offer_key, placement, source, utm_source, utm_medium, utm_campaign, created_at, stripe_checkout_session_id)
     ON public.checkout_events TO commercial_runtime;
   GRANT SELECT (status, assessment_type, assessment_version, last_question_index, started_at)
     ON public.assessment_sessions TO commercial_runtime;
-  GRANT SELECT (offer_key, price_option_key, status, created_at)
+  GRANT SELECT (offer_key, price_option_key, status, created_at, stripe_checkout_session_id)
     ON public.stripe_offer_instances TO commercial_runtime;
   GRANT SELECT (event_type, created_at)
     ON public.people_events TO commercial_runtime;

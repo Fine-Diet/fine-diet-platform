@@ -17,6 +17,7 @@ import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInst
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
 import { resolveRenewalAccess, type RenewalAccessDecision } from '@/lib/stripe/stripeRenewalCoverage';
 import { fetchWithSignal, startWebhookAttemptBudget, stripeWebhookRequestOptions, WEBHOOK_RELEASE_BUDGET_MS, WebhookAttemptBudgetExceeded } from '@/lib/stripe/stripeWebhookBudget';
+import { writeCheckoutEvent } from '@/lib/commercial/sourceEventWrite';
 
 type WebhookDb = ReturnType<typeof createSupabaseAdmin>;
 
@@ -152,11 +153,26 @@ async function recordCompletedCheckout(session: Stripe.Checkout.Session, instanc
     .select('id').eq('event_type', 'checkout_completed').eq('stripe_checkout_session_id', session.id).maybeSingle();
   if (readError) throw readError;
   if (existing) return;
-  const { error } = await db.from('checkout_events').insert({
-    ...checkoutRecord(session), event_type: 'checkout_completed', person_id: instance.person_id, offer_key: instance.offer_key,
-    stripe_subscription_id: stripeReferenceId(session.subscription), stripe_payment_intent_id: stripeReferenceId(session.payment_intent),
+  const record = checkoutRecord(session);
+  await writeCheckoutEvent({
+    event_type: 'checkout_completed',
+    person_id: instance.person_id,
+    offer_key: instance.offer_key,
+    placement: record.placement,
+    source: record.source,
+    session_id: record.session_id,
+    utm_source: record.utm_source,
+    utm_medium: record.utm_medium,
+    utm_campaign: record.utm_campaign,
+    utm_content: record.utm_content,
+    utm_term: record.utm_term,
+    stripe_checkout_session_id: record.stripe_checkout_session_id,
+    stripe_subscription_id: stripeReferenceId(session.subscription),
+    stripe_payment_intent_id: stripeReferenceId(session.payment_intent),
+  }, async (row) => {
+    const { error } = await db.from('checkout_events').insert(row);
+    return error;
   });
-  if (error) throw error;
 }
 async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: string, attempt: Attempt): Promise<boolean> {
   // Capture the database revision BEFORE the provider read. Reversing this order

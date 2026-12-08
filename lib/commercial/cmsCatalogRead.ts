@@ -49,6 +49,18 @@ interface RenewalSql {
   renewed: number;
 }
 
+interface FreshSql {
+  fresh_at: string | null;
+}
+
+interface AcquisitionSql {
+  recorded: number;
+}
+
+interface GapSql {
+  n: number;
+}
+
 export async function readCmsCatalog(): Promise<CmsCatalogOffer[]> {
   const offers = await queryOperational<OfferSql>(
     `SELECT offer_key, name, is_active, billing_model, trial_period_days,
@@ -156,6 +168,52 @@ export async function readMeasuredInputs(period: PeriodFilter = {}): Promise<Mea
     params,
   );
   const renewal = renewals[0] ?? { stored: 0, renewed: 0 };
+  const acquisition = await queryOperational<AcquisitionSql>(
+    `SELECT count(event_type) FILTER (WHERE source IS NOT NULL)::int AS recorded
+     FROM public.checkout_events
+     WHERE ${periodPredicate('created_at')}`,
+    params,
+  );
+  const completedWithoutPurchase = await queryOperational<GapSql>(
+    `SELECT count(event_type)::int AS n
+     FROM public.checkout_events AS checkout
+     WHERE checkout.event_type = 'checkout_completed'
+       AND ${periodPredicate('checkout.created_at')}
+       AND (
+         checkout.stripe_checkout_session_id IS NULL
+         OR NOT EXISTS (
+           SELECT 1 FROM public.stripe_offer_instances AS purchase
+           WHERE purchase.stripe_checkout_session_id = checkout.stripe_checkout_session_id
+         )
+       )`,
+    params,
+  );
+  const purchaseWithoutCompletion = await queryOperational<GapSql>(
+    `SELECT count(status)::int AS n
+     FROM public.stripe_offer_instances AS purchase
+     WHERE ${periodPredicate('purchase.created_at')}
+       AND (
+         purchase.stripe_checkout_session_id IS NULL
+         OR NOT EXISTS (
+           SELECT 1 FROM public.checkout_events AS checkout
+           WHERE checkout.event_type = 'checkout_completed'
+             AND checkout.stripe_checkout_session_id = purchase.stripe_checkout_session_id
+         )
+       )`,
+    params,
+  );
+  const freshness = {
+    checkout: await latest(`SELECT max(created_at) AS fresh_at FROM public.checkout_events WHERE ${periodPredicate('created_at')}`, params),
+    assessments: await latest(`SELECT max(started_at) AS fresh_at FROM public.assessment_sessions WHERE ${periodPredicate('started_at')}`, params),
+    purchases: await latest(`SELECT max(created_at) AS fresh_at FROM public.stripe_offer_instances WHERE ${periodPredicate('created_at')}`, params),
+    people: await latest(`SELECT max(created_at) AS fresh_at FROM public.people_events WHERE ${periodPredicate('created_at')}`, params),
+    waitlist: waitlistPresent[0]?.present
+      ? await latest(`SELECT max(created_at) AS fresh_at FROM public.waitlist WHERE ${periodPredicate('created_at')}`, params)
+      : null,
+    entitlements: await latest(`SELECT max(starts_at) AS fresh_at FROM public.person_entitlements WHERE is_active AND ${periodPredicate('starts_at')}`, params),
+    amounts: await latest(`SELECT max(occurred_at) AS fresh_at FROM public.commercial_amount_facts WHERE ${periodPredicate('occurred_at')}`, params),
+    renewals: await latest(`SELECT max(term_started_at) AS fresh_at FROM public.commercial_renewal_facts WHERE ${periodPredicate('term_started_at')}`, params),
+  };
   return {
     queried: true,
     reason: '',
@@ -168,7 +226,19 @@ export async function readMeasuredInputs(period: PeriodFilter = {}): Promise<Mea
     amounts,
     renewalStored: renewal.stored,
     renewalRenewed: renewal.renewed,
+    acquisitionRecorded: acquisition[0]?.recorded ?? 0,
+    freshness,
+    gaps: {
+      completedWithoutPurchase: completedWithoutPurchase[0]?.n ?? 0,
+      purchaseWithoutCompletion: purchaseWithoutCompletion[0]?.n ?? 0,
+      limitation: 'A completed checkout with no purchase row, or a purchase row with no completed checkout, is a missing transaction. The count is not treated as cash.',
+    },
   };
+}
+
+async function latest(sql: string, params: Array<string | null>): Promise<string | null> {
+  const rows = await queryOperational<FreshSql>(sql, params);
+  return rows[0]?.fresh_at ?? null;
 }
 
 export async function readMeasuredReport(period: PeriodFilter = {}) {

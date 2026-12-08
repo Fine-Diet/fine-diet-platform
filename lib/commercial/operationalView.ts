@@ -4,7 +4,7 @@ import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogR
 import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
 import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence } from '@/lib/commercial/intelligence';
 import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
-import { reconcileCheckout } from '@/lib/commercial/reconciliation';
+import { missingCommercialTransactions, reconcileCheckout, type MissingCommercialTransactions } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
 import {
   WORKBOOK_BYTES,
@@ -30,6 +30,7 @@ export interface OperationalView {
   offers: OfferView[];
   traffic: ReturnType<typeof buildTrafficReport>;
   reconciliation: ReturnType<typeof reconcileCheckout>;
+  commercialGaps: MissingCommercialTransactions;
   customers: CommercialState['customers'];
   subscriptions: CommercialState['subscriptions'];
   costs: CommercialState['costs'];
@@ -43,7 +44,7 @@ export interface OperationalView {
     started: number;
     completed: number;
     completionRatio: number | null;
-    landingConversion: number | null;
+    landingConversion: null;
     customers: number;
     confirmedChargeCents: number;
     collectedCashCents: number | null;
@@ -105,6 +106,7 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   );
   const scopedCheckouts = state.checkouts.filter((row) => matchesCheckout(row, filters));
   const reconciliation = reconcileCheckout(scopedCheckouts, state.amounts, filters);
+  const commercialGaps = missingCommercialTransactions(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
   const persistence = await commercialPersistence();
   const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters);
@@ -185,6 +187,7 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     offers,
     traffic,
     reconciliation,
+    commercialGaps,
     customers: state.customers.filter((person) => {
       if (
         filters.offerKey &&

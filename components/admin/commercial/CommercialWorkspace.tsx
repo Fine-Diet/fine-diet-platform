@@ -274,14 +274,19 @@ function Overview({ view }: { view: OperationalView }) {
       <Card title="Operational sources">
         <p className="text-sm">{view.measured.period}</p>
         <SimpleTable
-          headers={['Measure', 'Value', 'State', 'Source']}
+          headers={['Measure', 'Value', 'Coverage', 'Owner', 'Freshness', 'Source']}
           rows={view.measured.metrics.map((metric) => [
             metric.label,
             metric.value == null ? 'Unavailable' : String(metric.value),
             metric.state,
+            metric.owner,
+            metric.freshAt ?? 'Unread',
             `${metric.source}. ${metric.writer}. ${metric.limitation}`,
           ])}
         />
+        <p className="mt-2 text-xs text-brand-700">
+          Completed checkout without a purchase row: {view.measured.gaps.completedWithoutPurchase == null ? 'Unread' : view.measured.gaps.completedWithoutPurchase}. Purchase without a completed checkout: {view.measured.gaps.purchaseWithoutCompletion == null ? 'Unread' : view.measured.gaps.purchaseWithoutCompletion}. {view.measured.gaps.limitation}
+        </p>
       </Card>
     </div>
   );
@@ -418,10 +423,10 @@ function Landings({ view }: { view: OperationalView }) {
           page.publication,
           page.views == null ? '—' : page.views,
           page.checkoutsCompleted,
-          formatRatio(page.conversion),
+          'Unavailable',
         ])}
       />
-      <p className="mt-3 text-xs text-brand-700">A dash means views were not measured. A published waitlist is not a live offer. Open a route with ?route= to drill in.</p>
+      <p className="mt-3 text-xs text-brand-700">{view.traffic.landings[0]?.conversionReason ?? 'Landing conversion is not published.'} A dash for views means those views were not measured. A published waitlist is not a live offer. Open a route with ?route= to drill in.</p>
     </Card>
   );
 }
@@ -484,6 +489,8 @@ function Financial({ view }: { view: OperationalView }) {
       <Card title="Reconciliation">
         <p className="text-sm">Duplicate completed events ignored: {recon.duplicateCompletedEventsIgnored}. List prices used as cash: no.</p>
         <p className="mt-2 text-sm">Unreconciled sessions: {recon.unreconciledCompletedSessions.join(', ') || 'None'}</p>
+        <p className="mt-2 text-sm">Completed without a charge: {view.commercialGaps.completedWithoutCharge.join(', ') || 'None'}</p>
+        <p className="mt-2 text-sm">Amounts without a checkout in this filter: {view.commercialGaps.amountsWithoutCheckout.join(', ') || 'None'}</p>
       </Card>
       <Card title="Costs">
         <SimpleTable
@@ -530,7 +537,7 @@ function Affiliates({ view }: { view: OperationalView }) {
             'Blank',
           ])}
         />
-        <p className="mt-2 text-sm">{view.partnerPerformance.reason}</p>
+        <p className="mt-2 text-sm">{view.partnerPerformance.reason} Attributed conversions stay unavailable.</p>
         <p className="mt-2 text-xs text-brand-700">
           External agreements {view.partnerPerformance.externalAgreement}. Messaging {view.partnerPerformance.messaging}. Activation {view.partnerPerformance.activation}. Payouts {view.partnerPerformance.payout}. Ledger: {view.partnerPerformance.ledgerOwner}.
         </p>

@@ -46,8 +46,12 @@ export interface LandingPerformance {
   objective: LandingPageRecord['objective'];
   views: number | null;
   checkoutsCompleted: number;
-  /** Null when views were not measured. Never zero-as-unknown. */
-  conversion: number | null;
+  /**
+   * Unpublished. Commercial page views and completed checkouts are not joined
+   * by session, so their quotient is not a landing conversion.
+   */
+  conversion: null;
+  conversionReason: string;
   viewSource: 'commercial_page_views' | 'not_instrumented';
 }
 
@@ -130,7 +134,10 @@ export function buildTrafficReport(
         objective: page.objective,
         views: viewCount,
         checkoutsCompleted,
-        conversion: viewCount == null || viewCount === 0 ? null : checkoutsCompleted / viewCount,
+        conversion: null,
+        conversionReason: instrumented
+          ? 'Commercial page views and completed checkouts are separate writers and are not joined by session. Their quotient is not a landing conversion. Site visits are not instrumented.'
+          : 'No commercial page view is stored for this route. Site visits are not instrumented. This is not zero conversion.',
         viewSource: instrumented ? 'commercial_page_views' : 'not_instrumented',
       };
     });

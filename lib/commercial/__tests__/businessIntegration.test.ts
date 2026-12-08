@@ -188,7 +188,11 @@ describe('business integration', () => {
     });
     expect(report.metrics.find((metric) => metric.label === 'Visits')?.state).toBe('not_instrumented');
     expect(report.metrics.filter((metric) => metric.label !== 'Visits').every((metric) => metric.state === 'unavailable')).toBe(true);
-    expect(report.metrics.every((metric) => metric.writer.length > 0 && metric.limitation.length > 0)).toBe(true);
+    expect(report.metrics.every((metric) => metric.writer.length > 0 && metric.owner.length > 0 && metric.limitation.length > 0)).toBe(true);
+    expect(report.gaps.completedWithoutPurchase).toBeNull();
+    expect(report.gaps.purchaseWithoutCompletion).toBeNull();
+    expect(report.metrics.find((metric) => metric.label === 'Acquisition recorded')?.owner).toContain('Not Affiliate Payout');
+    expect(report.metrics.find((metric) => metric.label === 'Stripe renewal rate')?.state).toBe('unavailable');
   });
 
   test('the workbook file matches the accepted hash and is not linked', () => {
@@ -209,6 +213,12 @@ describe('business integration', () => {
     expect(sql).toContain('006 skipped waitlist grants because public.waitlist is not installed and this checkout has no canonical waitlist migration');
     expect(sql).toContain('commercial_runtime_catalog_read');
     expect(sql).toContain('GRANT SELECT (offer_key, name, is_active, billing_model, trial_period_days)');
+    expect(sql).toContain('stripe_checkout_session_id');
+    const readGrant = fs.readFileSync(path.join(process.cwd(), 'scripts/sql/commercial/011_operational_read_grants.sql'), 'utf8');
+    expect(readGrant).toContain('011 refuses production project tssvlflebugqhtogqdfs');
+    expect(readGrant).toContain('GRANT SELECT (stripe_checkout_session_id) ON public.checkout_events TO commercial_runtime');
+    expect(readGrant).not.toContain('GRANT INSERT');
+    expect(readGrant).not.toContain('person_id');
     expect(sql).not.toContain('GRANT INSERT, UPDATE, DELETE ON TABLE public.offers');
     expect(sql).toContain('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.commercial_audit FROM commercial_runtime');
   });
@@ -233,6 +243,7 @@ describe('business integration', () => {
     expect(production).not.toContain('DROP TABLE');
     expect(production).toContain('commercial_audit is append-only');
     expect(production).toContain('ADD COLUMN IF NOT EXISTS effective_on');
+    expect(production).toContain('stripe_checkout_session_id');
     expect(production).toContain('ADD COLUMN IF NOT EXISTS assigned_offer_key');
     expect(rollback).toContain('This file is not the routine production rollback');
     expect(rollback).toContain('This file is not 099_rollback_draft.sql');

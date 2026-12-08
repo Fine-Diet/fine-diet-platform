@@ -455,24 +455,15 @@ function ratioRow(
 
 function landingRow(traffic: ReturnType<typeof buildTrafficReport>, filters: TrafficFilters): IntelligenceRow {
   const page = traffic.landings.find((item) => item.viewSource === 'commercial_page_views');
-  if (!page || page.views == null) {
-    return {
-      topic: 'Landing conversion',
-      state: 'unavailable',
-      value: null,
-      source: 'public.commercial_page_views',
-      writer: VIEW_WRITER,
-      limitation: 'No commercial page view is stored for a landing in this filter. Site visits stay uninstrumented. This is not zero conversion.',
-      scope: metricScope('Landing conversion', filters),
-    };
-  }
+  const reason = page?.conversionReason
+    ?? 'No commercial page view is stored for a landing in this filter. Site visits stay uninstrumented. This is not zero conversion.';
   return {
     topic: 'Landing conversion',
-    state: page.conversion == null ? 'unavailable' : 'measured',
-    value: page.conversion,
-    source: `${page.route} via commercial_page_views`,
+    state: 'unavailable',
+    value: null,
+    source: page ? `${page.route} via commercial_page_views` : 'public.commercial_page_views',
     writer: VIEW_WRITER,
-    limitation: 'Completed checkouts placed on this route, divided by stored commercial page views. Not public site traffic.',
+    limitation: reason,
     scope: metricScope('Landing conversion', filters),
   };
 }

@@ -3,6 +3,7 @@ import { describe, expect, test } from '@jest/globals';
 import { createEmptyOperationalState } from '@/lib/commercial/fixtures';
 import { buildCommercialIntelligence } from '@/lib/commercial/intelligence';
 import { calendarDayFromDriver } from '@/lib/commercial/reportingPeriod';
+import { missingCommercialTransactions } from '@/lib/commercial/reconciliation';
 import type { CommercialOffer, CommercialState, CostLine } from '@/lib/commercial/types';
 
 const NOVEMBER = { from: '2026-11-01', to: '2026-11-30' };
@@ -191,9 +192,9 @@ describe('commercial intelligence', () => {
     expect(row(report, 'Checkout started')).toMatchObject({ state: 'measured', value: 2 });
     expect(row(report, 'Checkout completed')).toMatchObject({ state: 'measured', value: 1 });
     expect(row(report, 'Checkout completion')).toMatchObject({ state: 'measured', value: 0.5 });
-    expect(row(report, 'Landing conversion').limitation).toContain('Not public site traffic');
+    expect(row(report, 'Landing conversion').limitation).toContain('not a landing conversion');
     expect(row(report, 'Landing conversion').scope).toContain('Page views do not store an offer');
-    expect(row(report, 'Landing conversion').value).toBe(1);
+    expect(row(report, 'Landing conversion')).toMatchObject({ state: 'unavailable', value: null });
     expect(row(report, 'Assessment conversion')).toMatchObject({ state: 'measured', value: 1 });
     expect(row(report, 'Gross charges')).toMatchObject({ state: 'measured', value: 10000 });
     expect(row(report, 'Refunds')).toMatchObject({ state: 'measured', value: 500 });
@@ -285,5 +286,35 @@ describe('commercial intelligence', () => {
     expect(calendarDayFromDriver(new Date(Date.UTC(2026, 10, 15)))).toBe('2026-11-15');
     expect(calendarDayFromDriver(new Date(2026, 10, 15))).toBe('2026-11-15');
     expect(calendarDayFromDriver('2026-12-16')).toBe('2026-12-16');
+  });
+
+  test('a completed session without a charge and an amount without that session stay visible', () => {
+    const gaps = missingCommercialTransactions(
+      [{
+        id: 'checkout-gap',
+        sessionId: 'sess-gap',
+        eventType: 'checkout_completed',
+        occurredAt: NOVEMBER_AT,
+        offerKey: 'seasonal-programs',
+        priceOptionKey: null,
+        acquisitionSource: 'email',
+        accessChannel: 'web',
+        placement: ROUTE,
+        journey: 'direct',
+      }],
+      [{
+        id: 'amount-orphan',
+        stripeObjectId: 'ch_orphan',
+        checkoutSessionId: 'sess-missing',
+        kind: 'charge',
+        amountCents: 100,
+        currency: 'usd',
+        occurredAt: NOVEMBER_AT,
+        source: 'stripe_amount_ledger',
+      }],
+      NOVEMBER,
+    );
+    expect(gaps.completedWithoutCharge).toEqual(['sess-gap']);
+    expect(gaps.amountsWithoutCheckout).toEqual(['ch_orphan']);
   });
 });
