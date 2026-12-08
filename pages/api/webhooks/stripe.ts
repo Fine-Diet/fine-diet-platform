@@ -15,7 +15,7 @@ import { resolveEffectiveOfferEntitlementMappings } from '@/lib/access/offerEnti
 import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from '@/lib/stripe/stripeWebhookEventStore';
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
-import { insertVerifiedChargeFact, verifiedChargeFact } from '@/lib/stripe/verifiedChargeLedger';
+import { insertVerifiedChargeFact, verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
 import { resolveRenewalAccess, type RenewalAccessDecision } from '@/lib/stripe/stripeRenewalCoverage';
 import { fetchWithSignal, startWebhookAttemptBudget, stripeWebhookRequestOptions, WEBHOOK_RELEASE_BUDGET_MS, WebhookAttemptBudgetExceeded } from '@/lib/stripe/stripeWebhookBudget';
 import { writeCheckoutEvent } from '@/lib/commercial/sourceEventWrite';
@@ -276,6 +276,7 @@ async function recordVerifiedProviderCharge(
   livemode: boolean,
   checkoutSessionId: string | null,
 ): Promise<void> {
+  if (!verifiedChargeLedgerEnabled(livemode)) return;
   if (!chargeId) return;
   const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
   if (charge.id !== chargeId) throw new Error('Retrieved charge identity mismatch');
@@ -291,9 +292,10 @@ async function recordVerifiedProviderCharge(
     created: charge.created,
   }, livemode, checkoutSessionId);
   if (!fact) return;
-  await insertVerifiedChargeFact(fact);
+  await insertVerifiedChargeFact(fact, livemode);
 }
 async function recordPaidCheckoutCharge(session: Stripe.Checkout.Session, livemode: boolean): Promise<void> {
+  if (!verifiedChargeLedgerEnabled(livemode)) return;
   const paymentIntentId = stripeReferenceId(session.payment_intent);
   if (!paymentIntentId) return;
   const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, stripeWebhookRequestOptions);

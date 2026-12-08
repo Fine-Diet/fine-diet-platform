@@ -13,10 +13,30 @@ import { assertDisposablePostgresHost } from '@/lib/commercial/store/safety';
 import {
   assertOperationalFineDietTarget,
   FINE_DIET_SUPAVISOR_HOST,
+  fineDietProjectRef,
   isOperationalCommercialEnvironment,
 } from '@/lib/commercial/store/operationalTarget';
 
 const PRODUCTION_PROJECT_REF = 'tssvlflebugqhtogqdfs';
+const STAGING_PROJECT_REF = 'kifelefcrypszqmelokc';
+
+/**
+ * Default off. Production, preview, and live mode cannot turn it on.
+ * A disposable local test or the staging project can opt in with
+ * FD_VERIFIED_CHARGE_LEDGER=on while the deployment is not live.
+ * The caller must return before any provider read or database connection
+ * when this is false, so a disabled writer cannot block fulfillment.
+ */
+export function verifiedChargeLedgerEnabled(
+  livemode: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (livemode) return false;
+  if (env.FD_VERIFIED_CHARGE_LEDGER?.trim() !== 'on') return false;
+  if (env.NODE_ENV === 'production' || env.VERCEL_ENV?.trim() === 'production') return false;
+  if (isOperationalCommercialEnvironment(env) && fineDietProjectRef(env) !== STAGING_PROJECT_REF) return false;
+  return true;
+}
 
 export interface ProviderChargeSnapshot {
   id: string;
@@ -123,7 +143,10 @@ export async function closeVerifiedChargePool(): Promise<void> {
  * A missing checkout session can be filled later; a different amount is rejected
  * and the first amount stays. The statement rolls back if it does not commit.
  */
-export async function insertVerifiedChargeFact(fact: VerifiedChargeFact): Promise<'inserted' | 'duplicate'> {
+export async function insertVerifiedChargeFact(fact: VerifiedChargeFact, livemode = false): Promise<'inserted' | 'duplicate'> {
+  if (!verifiedChargeLedgerEnabled(livemode)) {
+    throw new Error('Verified charge ledger is disabled. Nothing was written.');
+  }
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');

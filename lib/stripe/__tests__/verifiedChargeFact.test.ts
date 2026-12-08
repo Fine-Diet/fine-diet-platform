@@ -1,4 +1,4 @@
-import { verifiedChargeFact } from '@/lib/stripe/verifiedChargeLedger';
+import { verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
 
 const captured = {
   id: 'ch_test_captured',
@@ -32,5 +32,30 @@ describe('verified charge facts', () => {
 
   test('refuses a live charge on a test deployment', () => {
     expect(() => verifiedChargeFact({ ...captured, livemode: true }, false, null)).toThrow(/livemode/);
+  });
+});
+
+describe('verified charge ledger gate', () => {
+  const staging = {
+    FD_VERIFIED_CHARGE_LEDGER: 'on',
+    NODE_ENV: 'development',
+    COMMERCIAL_PERSISTENCE: 'fine_diet',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://kifelefcrypszqmelokc.supabase.co',
+  };
+
+  test('stays off unless a server explicitly opts in', () => {
+    expect(verifiedChargeLedgerEnabled(false, { NODE_ENV: 'test' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { NODE_ENV: 'production', FD_VERIFIED_CHARGE_LEDGER: 'on' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { NODE_ENV: 'test', VERCEL_ENV: 'production', FD_VERIFIED_CHARGE_LEDGER: 'on' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(true, staging)).toBe(false);
+  });
+
+  test('allows only staging test mode or a disposable local test', () => {
+    expect(verifiedChargeLedgerEnabled(false, staging)).toBe(true);
+    expect(verifiedChargeLedgerEnabled(false, { FD_VERIFIED_CHARGE_LEDGER: 'on', NODE_ENV: 'test' })).toBe(true);
+    expect(verifiedChargeLedgerEnabled(false, {
+      ...staging,
+      NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co',
+    })).toBe(false);
   });
 });

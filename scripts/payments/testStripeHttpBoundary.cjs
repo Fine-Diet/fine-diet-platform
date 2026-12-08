@@ -383,6 +383,13 @@ async function main() {
   process.env.COMMERCIAL_PGUSER='commercial_runtime';
   process.env.COMMERCIAL_PGPASSWORD='isolated_fixture_only';
   process.env.COMMERCIAL_PGDATABASE='postgres';
+  delete process.env.FD_VERIFIED_CHARGE_LEDGER;
+  const disabledCharge=await seedCapturedPayment();
+  assert.equal((await deliver(eventFor(disabledCharge))).status,200);
+  assertActive(await readState(disabledCharge));
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[disabledCharge.charge.id])).rows[0].n,0);
+  pass('disabled charge writer fulfills the purchase and writes no amount');
+  process.env.FD_VERIFIED_CHARGE_LEDGER='on';
   const paidCharge=await seedCapturedPayment();
   const paidEvent=eventFor(paidCharge);
   assert.equal((await deliver(paidEvent)).status,200);
