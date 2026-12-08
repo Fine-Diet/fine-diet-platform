@@ -15,6 +15,7 @@ import { resolveEffectiveOfferEntitlementMappings } from '@/lib/access/offerEnti
 import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from '@/lib/stripe/stripeWebhookEventStore';
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
+import { insertVerifiedChargeFact, verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
 import { resolveRenewalAccess, type RenewalAccessDecision } from '@/lib/stripe/stripeRenewalCoverage';
 import { fetchWithSignal, startWebhookAttemptBudget, stripeWebhookRequestOptions, WEBHOOK_RELEASE_BUDGET_MS, WebhookAttemptBudgetExceeded } from '@/lib/stripe/stripeWebhookBudget';
 import { writeCheckoutEvent } from '@/lib/commercial/sourceEventWrite';
@@ -198,6 +199,10 @@ async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: s
     }
     return false;
   }
+  // A trial or no-payment-required session can grant access and still has no captured charge.
+  if (session.payment_status === 'paid') {
+    await recordPaidCheckoutCharge(session, attempt.context.livemode);
+  }
   let state: PurchaseAccessState = instance.status === 'ended' ? 'ended' : 'active';
   let paidThrough: string | null = null;
   if (session.mode === 'subscription') {
@@ -265,6 +270,37 @@ async function recordStripeRiskEvent(event: Stripe.Event, attempt: Attempt): Pro
     throw new Error('Risk review event was not durably recorded');
   }
   return true;
+}
+async function recordVerifiedProviderCharge(
+  chargeId: string | null,
+  livemode: boolean,
+  checkoutSessionId: string | null,
+): Promise<void> {
+  if (!verifiedChargeLedgerEnabled(livemode)) return;
+  if (!chargeId) return;
+  const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
+  if (charge.id !== chargeId) throw new Error('Retrieved charge identity mismatch');
+  const fact = verifiedChargeFact({
+    id: charge.id,
+    status: charge.status,
+    captured: charge.captured === true,
+    paid: charge.paid === true,
+    amount: charge.amount,
+    amount_captured: typeof charge.amount_captured === 'number' ? charge.amount_captured : 0,
+    currency: charge.currency,
+    livemode: charge.livemode,
+    created: charge.created,
+  }, livemode, checkoutSessionId);
+  if (!fact) return;
+  await insertVerifiedChargeFact(fact, livemode);
+}
+async function recordPaidCheckoutCharge(session: Stripe.Checkout.Session, livemode: boolean): Promise<void> {
+  if (!verifiedChargeLedgerEnabled(livemode)) return;
+  const paymentIntentId = stripeReferenceId(session.payment_intent);
+  if (!paymentIntentId) return;
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, stripeWebhookRequestOptions);
+  if (intent.id !== paymentIntentId) throw new Error('Retrieved payment intent identity mismatch');
+  await recordVerifiedProviderCharge(stripeReferenceId(intent.latest_charge), livemode, session.id);
 }
 function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
   const legacy = invoice as Stripe.Invoice & { subscription?: unknown };
@@ -342,6 +378,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         case 'charge.dispute.created':
         case 'radar.early_fraud_warning.created':
           committed = await recordStripeRiskEvent(event, attempt); break;
+        case 'charge.succeeded':
+          await recordVerifiedProviderCharge((event.data.object as Stripe.Charge).id, context.livemode, null); break;
         case 'checkout.session.completed':
         case 'checkout.session.async_payment_succeeded':
         case 'checkout.session.async_payment_failed':
@@ -358,7 +396,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         case 'invoice.payment_succeeded':
         case 'invoice.payment_failed':
         case 'invoice.payment_action_required': {
-          const subscriptionId = invoiceSubscriptionId(event.data.object as Stripe.Invoice);
+          const invoice = event.data.object as Stripe.Invoice;
+          if (event.type === 'invoice.paid' || event.type === 'invoice.payment_succeeded') {
+            const legacy = invoice as Stripe.Invoice & { charge?: unknown };
+            await recordVerifiedProviderCharge(stripeReferenceId(legacy.charge), context.livemode, null);
+          }
+          const subscriptionId = invoiceSubscriptionId(invoice);
           if (subscriptionId) committed = await reconcileSubscription(subscriptionId, attempt); break;
         }
         default: break;

@@ -3,13 +3,15 @@ import { useRouter } from 'next/router';
 import { FormEvent, useState } from 'react';
 
 import type { OperationalView } from '@/lib/commercial/operationalView';
+import { campaignLabel } from '@/lib/marketing/campaigns';
 
 function formatRatio(value: number | null): string {
   if (value == null) return '—';
   return `${Math.round(value * 1000) / 10}%`;
 }
 
-function moneyOrCount(row: { topic: string; value: number | null }): string {
+function moneyOrCount(row: { topic: string; state?: string; value: number | null }): string {
+  if (row.state === 'no_records') return 'No records';
   if (row.value == null) return 'Unavailable';
   if (/cash|charge|refund|dispute|processing|delivery|practitioner|contribution/i.test(row.topic)) {
     return formatCents(row.value);
@@ -190,7 +192,25 @@ function Overview({ view }: { view: OperationalView }) {
   return (
     <div className="space-y-4">
       <MetricGrid items={view.overview} />
-      <Card title="Funnel">
+      {view.trafficSource === 'measured' ? (
+        <Card title={`First-touch funnel (${view.marketing.windowDays}-day window)`}>
+          <MarketingStateNote marketing={view.marketing} />
+          <div className="mt-3">
+            <SimpleTable
+              headers={['Step', 'Mature journeys', 'Rate of mature cohort']}
+              rows={[
+                ['Journeys started', count(view.marketing.cohort.mature), '—'],
+                ['Assessment completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.assessmentCompleted), rate(view.marketing.cohort.rates.assessmentCompleted)],
+                ['Attributed checkout started', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutStarted), rate(view.marketing.cohort.rates.checkoutStarted)],
+                ['Attributed checkout completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutCompleted), rate(view.marketing.cohort.rates.checkoutCompleted)],
+                ['Verified paid conversion', 'Unavailable', 'Unavailable'],
+              ]}
+            />
+          </div>
+          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. Verified paid conversion stays unavailable until a captured provider charge is stored. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
+        </Card>
+      ) : (
+      <Card title="Funnel (fixture)">
         <SimpleTable
           headers={['Step', 'Count', 'Rate from previous']}
           rows={view.funnel.map((step) => [
@@ -201,6 +221,7 @@ function Overview({ view }: { view: OperationalView }) {
         />
         <p className="mt-2 text-xs text-brand-700">Completion rate is completed divided by started. It is not a visitor conversion rate. Collected cash stays unavailable until every completed session has a stored charge.</p>
       </Card>
+      )}
       <Card title="Commercial intelligence">
         <p className="mb-2 text-sm">{view.intelligence.periodLabel}</p>
         <SimpleTable
@@ -213,6 +234,9 @@ function Overview({ view }: { view: OperationalView }) {
           ])}
         />
         <p className="mt-2 text-xs text-brand-700">{view.intelligence.partnerAttributionReason}</p>
+        {view.trafficSource === 'measured' && (
+          <p className="mt-2 text-xs text-brand-700">Checkout started and Checkout completed are total checkout_events activity, the same counts as the cards above. Attributed rows are first-touch journeys. Verified paid conversion stays unavailable.</p>
+        )}
       </Card>
       <Card title="Offer reports">
         <SimpleTable
@@ -231,7 +255,20 @@ function Overview({ view }: { view: OperationalView }) {
         />
         <p className="mt-2 text-xs text-brand-700">Offer contribution stays unavailable. Costs are company-level and are not split across offers.</p>
       </Card>
-      <Card title="Checkout trend">
+      {view.trafficSource === 'measured' ? (
+        <Card title="Consented traffic trend">
+          {view.marketing.activity.byDay.length === 0 ? (
+            <p className="text-sm">No consented visit is stored in this period. This is not zero traffic.</p>
+          ) : (
+            <SimpleTable
+              headers={['Day (America/Chicago)', 'Page views', 'Sessions']}
+              rows={view.marketing.activity.byDay.map((row) => [row.day, row.pageViews, row.sessions])}
+            />
+          )}
+          <p className="mt-2 text-xs text-brand-700">Only days with a stored row are listed. Empty days are not filled in.</p>
+        </Card>
+      ) : (
+      <Card title="Checkout trend (fixture)">
         {view.traffic.trend.length === 0 ? (
           <p className="text-sm">Unavailable. No checkout events are stored in this period.</p>
         ) : (
@@ -242,6 +279,7 @@ function Overview({ view }: { view: OperationalView }) {
         )}
         <p className="mt-2 text-xs text-brand-700">Only days with a stored checkout event are listed. Empty days are not filled in.</p>
       </Card>
+      )}
       <Card title="Offer drill-down">
         <SimpleTable
           headers={['Offer', 'Status', 'Started', 'Completed', 'Completion', 'Landing conversion', 'Customers']}
@@ -388,9 +426,211 @@ function Pricing({ view }: { view: OperationalView }) {
   );
 }
 
-function Traffic({ view }: { view: OperationalView }) {
+type MarketingView = OperationalView['marketing'];
+
+function count(value: number | null): string {
+  return value == null ? 'Unavailable' : String(value);
+}
+
+function rate(value: number | null): string {
+  return value == null ? 'No mature cohort' : formatRatio(value);
+}
+
+function outcomeCount(marketing: MarketingView, value: number | null | undefined): string {
+  if (marketing.state === 'no_records') return 'No records';
+  if (marketing.state !== 'measured' || value == null) return 'Unavailable';
+  return String(value);
+}
+
+function MarketingStateNote({ marketing }: { marketing: MarketingView }) {
+  const period = marketing.period ? `${marketing.period.from} through ${marketing.period.to} (America/Chicago)` : 'No period';
+  return (
+    <p className="text-sm">
+      <Status label={marketing.state === 'measured' ? 'Measured' : marketing.state.replace('_', ' ')} tone={marketing.state === 'measured' ? 'good' : 'warn'} />
+      <span className="ml-2">{period}. {marketing.reason}</span>
+      {marketing.measurementStartDay && <span className="ml-1">Measurement started {marketing.measurementStartDay}; latest consented visit {marketing.freshAtDay ?? 'none'}.</span>}
+    </p>
+  );
+}
+
+function MarketingLimitations({ marketing }: { marketing: MarketingView }) {
+  return (
+    <ul className="mt-2 list-disc pl-5 text-xs text-brand-700">
+      {marketing.limitations.map((item) => <li key={item}>{item}</li>)}
+    </ul>
+  );
+}
+
+function CohortTable({ rows, label, keyLabel = (key) => key }: { rows: MarketingView['breakdowns']['source']; label: string; keyLabel?: (key: string) => string }) {
+  if (rows.length === 0) return <p className="text-sm">No consented journeys started in this period.</p>;
+  return (
+    <SimpleTable
+      headers={[label, 'Journeys', 'Mature', 'Assessment started', 'Checkout started', 'Checkout completed', 'Paid (verified)', 'Completed rate']}
+      rows={rows.map((row) => [
+        keyLabel(row.key),
+        row.journeys,
+        row.mature,
+        row.assessmentStarted,
+        row.checkoutStarted,
+        row.checkoutCompleted,
+        'Unavailable',
+        rate(row.rates.checkoutCompleted),
+      ])}
+    />
+  );
+}
+
+function MeasuredTraffic({ view }: { view: OperationalView }) {
+  const marketing = view.marketing;
+  const cohort = marketing.cohort;
   return (
     <div className="space-y-4">
+      <Card title="Consented traffic">
+        <MarketingStateNote marketing={marketing} />
+      </Card>
+      <MetricGrid items={[
+        { label: 'Page views', display: count(marketing.activity.pageViews), source: 'Consented public page views in the period.', meaning: marketing.activity.pageViews == null ? 'unknown' : 'value' },
+        { label: 'Sessions', display: count(marketing.activity.sessions), source: 'Consented sessions; 30 minutes of inactivity ends one.', meaning: marketing.activity.sessions == null ? 'unknown' : 'value' },
+        { label: 'Journeys started', display: count(cohort.journeys), source: 'First consented touch in the period. Journeys are browsers, not people.', meaning: cohort.journeys == null ? 'unknown' : 'value' },
+        { label: 'Checkout completed rate', display: rate(cohort.rates.checkoutCompleted), source: `Mature journeys (${count(cohort.mature)}) that completed checkout within ${marketing.windowDays} days of first touch. ${count(cohort.immature)} journeys are still inside their window and are excluded.`, meaning: cohort.rates.checkoutCompleted == null ? 'unknown' : 'value' },
+      ]} />
+      <Card title={`First-touch cohort funnel (${marketing.windowDays}-day window)`}>
+        <SimpleTable
+          headers={['Milestone', 'Mature journeys reaching it', 'Rate of mature cohort', 'Immature so far (no rate)']}
+          rows={[
+            ['Assessment started', cohort.matureOutcomes?.assessmentStarted ?? 'Unavailable', rate(cohort.rates.assessmentStarted), cohort.immatureOutcomesSoFar?.assessmentStarted ?? 'Unavailable'],
+            ['Assessment completed', cohort.matureOutcomes?.assessmentCompleted ?? 'Unavailable', rate(cohort.rates.assessmentCompleted), cohort.immatureOutcomesSoFar?.assessmentCompleted ?? 'Unavailable'],
+            ['Attributed checkout started', outcomeCount(marketing, cohort.matureOutcomes?.checkoutStarted), rate(cohort.rates.checkoutStarted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutStarted)],
+            ['Attributed checkout completed', outcomeCount(marketing, cohort.matureOutcomes?.checkoutCompleted), rate(cohort.rates.checkoutCompleted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutCompleted)],
+            ['Verified paid conversion', 'Unavailable', 'Unavailable', 'Unavailable'],
+          ]}
+        />
+        <p className="mt-2 text-xs text-brand-700">
+          Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.
+          Verified paid conversion stays unavailable until a captured provider charge is stored. This is not zero.
+          Returning journeys: {count(cohort.returning)}. Journeys touched by more than one source: {count(cohort.assisted)}.
+          Completed checkouts from single-source journeys: {count(cohort.checkoutCompletedDirect)}; from multi-source journeys: {count(cohort.checkoutCompletedAssisted)}.
+        </p>
+      </Card>
+      <Card title="Acquisition source (first touch)">
+        <CohortTable rows={marketing.breakdowns.source} label="Source" />
+        <p className="mt-2 text-xs text-brand-700">Unknown stays in the denominator as its own row.</p>
+      </Card>
+      <Card title="Access channel (first touch)">
+        <CohortTable rows={marketing.breakdowns.channel} label="Channel" />
+      </Card>
+      <Card title="Campaign (first touch)">
+        <CohortTable rows={marketing.breakdowns.campaign} label="Campaign" keyLabel={campaignLabel} />
+        <p className="mt-2 text-xs text-brand-700">Only campaign keys registered in lib/marketing/campaigns.ts are stored. Any other campaign value is grouped as Unregistered campaign without its text.</p>
+      </Card>
+      {marketing.offerScope && (
+        <Card title="Offer scope">
+          <p className="text-sm">
+            The cohort is journeys whose first landing page promotes {marketing.offerScope.offerKey}. Mature journeys that first landed elsewhere and completed a checkout for this offer: {count(marketing.offerScope.matureCheckoutCompletedOutsideCohort)}. They are not in these rates.
+          </p>
+        </Card>
+      )}
+      <Card title="Completion-date activity">
+        {marketing.completionActivity.scope === 'all' ? (
+          <p className="text-sm">Checkout completions dated in this period: {count(marketing.completionActivity.checkoutCompleted)} ({count(marketing.completionActivity.linked)} linked to a consented journey, {count(marketing.completionActivity.unlinked)} unlinked). This is an activity view by completion date, not a cohort rate.</p>
+        ) : (
+          <p className="text-sm">Checkout completions dated in this period that are linked to a consented journey matching the filters: {count(marketing.completionActivity.checkoutCompleted)}. Unlinked completions cannot be placed under a filter and are not shown. This is an activity view by completion date, not a cohort rate.</p>
+        )}
+        <SimpleTable headers={['First-touch source', 'Checkout completed']} rows={marketing.completionActivity.byFirstSource.map((row) => [row.key, row.checkoutCompleted])} />
+      </Card>
+      <Card title="Trends">
+        <SimpleTable headers={['Week starting (Monday)', 'Page views']} rows={marketing.activity.byWeek.map((row) => [row.weekStart, row.pageViews])} />
+        <div className="mt-3">
+          <SimpleTable
+            headers={['Cohort day', 'Journeys', 'Mature', 'Checkout completed', 'Completed rate']}
+            rows={marketing.cohortByDay.map((row) => [row.day, row.journeys, row.mature, row.checkoutCompleted, rate(row.checkoutCompletedRate)])}
+          />
+        </div>
+        <p className="mt-2 text-xs text-brand-700">Only days with a stored row are listed. Empty days are not filled in.</p>
+      </Card>
+      <Card title="Coverage and reconciliation">
+        <p className="text-sm">
+          Purchases started in this period: {count(marketing.coverage.purchasesStartedInPeriod)}; linked to a consented journey: {count(marketing.coverage.purchasesLinkedToJourney)}.
+          Checkout links with no purchase row: {count(marketing.coverage.unmatchedCheckoutLinks)}. Assessment links with no session row: {count(marketing.coverage.unmatchedAssessmentLinks)}.
+          Excluded probe events: {count(marketing.excludedProbeEvents)}.
+        </p>
+        <MarketingLimitations marketing={marketing} />
+      </Card>
+    </div>
+  );
+}
+
+function MeasuredLandings({ view }: { view: OperationalView }) {
+  const marketing = view.marketing;
+  const cohorts = new Map(marketing.breakdowns.landing.map((row) => [row.key, row]));
+  return (
+    <Card title="Landing pages">
+      <MarketingStateNote marketing={marketing} />
+      <div className="mt-3">
+        {marketing.activity.byLanding.length === 0 && marketing.breakdowns.landing.length === 0 ? (
+          <p className="text-sm">No consented visit to a published /start landing in this period.</p>
+        ) : (
+          <SimpleTable
+            headers={['Landing', 'Page views', 'CTA clicks', 'Sessions', 'Journeys first landing here', 'Mature', 'Checkout completed', 'Completed rate']}
+            rows={Array.from(new Set([...marketing.activity.byLanding.map((row) => row.key), ...marketing.breakdowns.landing.map((row) => row.key)])).map((key) => {
+              const activity = marketing.activity.byLanding.find((row) => row.key === key);
+              const cohort = cohorts.get(key);
+              return [
+                key === 'none' ? 'Not a /start landing' : `/start/${key}`,
+                activity?.pageViews ?? 0,
+                activity?.ctaClicks ?? 0,
+                activity?.sessions ?? 0,
+                cohort?.journeys ?? 0,
+                cohort?.mature ?? 0,
+                cohort?.checkoutCompleted ?? 0,
+                rate(cohort?.rates.checkoutCompleted ?? null),
+              ];
+            })}
+          />
+        )}
+      </div>
+      <div className="mt-3">
+        <SimpleTable headers={['CTA', 'Clicks', 'Sessions']} rows={marketing.activity.byCta.map((row) => [row.key, row.clicks, row.sessions])} />
+      </div>
+      <p className="mt-3 text-xs text-brand-700">Landing conversion is the first-touch cohort rate for journeys whose first consented page was that landing. Only published start_pages slugs are stored.</p>
+    </Card>
+  );
+}
+
+function MeasuredAssessments({ view }: { view: OperationalView }) {
+  const marketing = view.marketing;
+  const metric = (label: string) => view.measured.metrics.find((item) => item.label === label);
+  const completed = metric('Assessment completed');
+  const abandoned = metric('Assessment abandoned');
+  return (
+    <div className="space-y-4">
+      <MetricGrid items={[
+        { label: 'Completed sessions', display: completed?.value == null ? 'Unavailable' : String(completed.value), source: `${completed?.source ?? 'public.assessment_sessions'}. ${completed?.limitation ?? ''}`, meaning: completed?.value == null ? 'unknown' : 'value' },
+        { label: 'Abandoned sessions', display: abandoned?.value == null ? 'Unavailable' : String(abandoned.value), source: `${abandoned?.source ?? 'public.assessment_sessions'}. ${abandoned?.limitation ?? ''}`, meaning: abandoned?.value == null ? 'unknown' : 'value' },
+        { label: 'Journeys starting an assessment', display: rate(marketing.cohort.rates.assessmentStarted), source: `Mature first-touch journeys with a linked assessment session started within ${marketing.windowDays} days.`, meaning: marketing.cohort.rates.assessmentStarted == null ? 'unknown' : 'value' },
+        { label: 'Journeys completing an assessment', display: rate(marketing.cohort.rates.assessmentCompleted), source: 'Same mature cohort. Completion is read from assessment_sessions, not from the browser.', meaning: marketing.cohort.rates.assessmentCompleted == null ? 'unknown' : 'value' },
+      ]} />
+      <Card title="Assessment measurement">
+        <MarketingStateNote marketing={marketing} />
+        <p className="mt-2 text-xs text-brand-700">Session counts are all stored assessment sessions in the period, consented or not. Cohort rates cover consented journeys only. Answers, scores and results are never read by this report.</p>
+      </Card>
+    </div>
+  );
+}
+
+function FixtureNotice() {
+  return (
+    <p className="rounded-[14px] border border-[#ffe7c2] bg-[#fff6e5] p-3 text-sm text-[#5c3b08]">
+      Fixture data. This view is not reading the Fine Diet database, so these rows are workspace fixtures, not measured traffic.
+    </p>
+  );
+}
+
+function Traffic({ view }: { view: OperationalView }) {
+  if (view.trafficSource === 'measured') return <MeasuredTraffic view={view} />;
+  return (
+    <div className="space-y-4">
+      <FixtureNotice />
       <MetricGrid items={[
         { label: 'Started', display: String(view.traffic.started), source: 'Unique checkout sessions. America/Chicago dates.', meaning: 'value' },
         { label: 'Completed', display: String(view.traffic.completed), source: 'Deduped completed sessions. Retries are not extra sales.', meaning: 'value' },
@@ -413,8 +653,9 @@ function Traffic({ view }: { view: OperationalView }) {
 }
 
 function Landings({ view }: { view: OperationalView }) {
+  if (view.trafficSource === 'measured') return <MeasuredLandings view={view} />;
   return (
-    <Card title="Landing pages">
+    <Card title="Landing pages (fixture)">
       <SimpleTable
         headers={['Route', 'Role', 'State', 'Views', 'Checkouts', 'Conversion']}
         rows={view.traffic.landings.map((page) => [
@@ -432,9 +673,11 @@ function Landings({ view }: { view: OperationalView }) {
 }
 
 function Assessments({ view }: { view: OperationalView }) {
+  if (view.trafficSource === 'measured') return <MeasuredAssessments view={view} />;
   const assessment = view.traffic.assessment;
   return (
     <div className="space-y-4">
+      <FixtureNotice />
       <MetricGrid items={[
         { label: 'Completed', display: String(assessment.completed), source: 'Synthetic assessment observations. No answers are stored in this report.', meaning: 'value' },
         { label: 'Abandoned', display: String(assessment.abandoned), source: 'Abandoned observations in the selected period.', meaning: 'value' },

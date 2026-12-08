@@ -9,6 +9,7 @@ import type { ScoringResult } from '@/lib/assessmentScoring';
 import { scoreAssessmentRun } from '@/lib/assessments/scoring';
 import { convertAnswersToResponsesMap } from '@/lib/assessmentScoringV2';
 import { getOrCreateSessionId, getOrCreatePreviewSessionId, generateUUID } from '@/lib/assessmentSession';
+import { linkAssessmentSession } from '@/lib/marketing/client';
 import {
   trackAssessmentStarted,
   trackAssessmentCompleted,
@@ -304,6 +305,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
 
     // Track session started
     trackAssessmentStarted(config.assessmentType, config.assessmentVersion, sessionId, isPreview);
+    if (!isPreview) linkAssessmentSession(sessionId);
 
     // Update session in database (non-blocking). In preview mode the session
     // id is prefixed (fd-preview-) so the row is clearly a preview session and

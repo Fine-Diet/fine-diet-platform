@@ -19,6 +19,7 @@ import {
 
 import type { ProgramsHomeHeroSlide, ProgramsHomeHeroViewModel } from '@/lib/programs/home/types';
 import { cn } from '@/lib/utils';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 const CTA_ACTIVE =
   'bg-[#BCCCDC] text-[#1A1612] hover:bg-[#c5d0da] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
@@ -173,7 +174,7 @@ export function ProgramsHomeHero({
             slide.cta.action === 'navigate' &&
             !slide.cta.disabled ? (
             <a
-              href={slide.cta.href}
+              href={slide.cta.href} {...ctaAttributes(slide.cta.href)}
               className={cn(
                 'mt-4 inline-flex h-12 w-full items-center justify-center rounded-full px-6 text-sm font-semibold transition',
                 CTA_ACTIVE,

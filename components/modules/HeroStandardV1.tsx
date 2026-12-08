@@ -16,6 +16,7 @@ import { useRouter } from 'next/router';
 
 import { Button } from '@/components/ui/Button';
 import type { HeroStandardV1Content } from '@/lib/modules/types';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 // Wide pill treatment mirrors the shared PrimaryPillCta (denim gradient) used
 // across the public Programs surfaces, kept inline so this generic hero module
@@ -131,12 +132,12 @@ export function HeroStandardV1({ content }: Props) {
 
         {content.ctaPrimaryLabel && content.ctaPrimaryHref ? (
           <div className="w-full max-w-2xl">
-            <Link href={content.ctaPrimaryHref} className={HERO_PRIMARY_PILL}>
+            <Link href={content.ctaPrimaryHref} {...ctaAttributes(content.ctaPrimaryHref)} className={HERO_PRIMARY_PILL}>
               {content.ctaPrimaryLabel}
             </Link>
             {content.ctaSecondaryLabel && content.ctaSecondaryHref && (
               <div className="mt-4 flex justify-center">
-                <Link href={content.ctaSecondaryHref} className={HERO_SECONDARY_LINK}>
+                <Link href={content.ctaSecondaryHref} {...ctaAttributes(content.ctaSecondaryHref)} className={HERO_SECONDARY_LINK}>
                   {content.ctaSecondaryLabel}
                 </Link>
               </div>

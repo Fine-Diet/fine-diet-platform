@@ -11,6 +11,7 @@
 
 import Link from 'next/link';
 import type { PersuasionSimpleCtaV1Content } from '@/lib/modules/types';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: PersuasionSimpleCtaV1Content;
@@ -67,7 +68,7 @@ export function PersuasionSimpleCtaV1({ content }: Props) {
         )}
 
         <Link
-          href={content.ctaHref}
+          href={content.ctaHref} {...ctaAttributes(content.ctaHref)}
           className="block w-full rounded-full bg-gradient-to-bl from-denim-500 to-denim-900 px-8 py-4 text-center text-base font-semibold text-neutral-900 antialiased transition-opacity duration-200 hover:opacity-90 sm:py-5"
         >
           {content.ctaLabel}

@@ -2,8 +2,11 @@ import { STRATEGIC_TARGETS } from '@/lib/commercial/acceptedStrategy';
 import { catalogNotQueried, reconcileCatalog, type CatalogReconciliation } from '@/lib/commercial/catalogReconciliation';
 import { readCmsCatalog, readMeasuredReport } from '@/lib/commercial/cmsCatalogRead';
 import { contributionReport, type ContributionReport } from '@/lib/commercial/contribution';
-import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence } from '@/lib/commercial/intelligence';
+import { buildCommercialIntelligence, costsForPeriod, type CommercialIntelligence, type IntelligenceRow } from '@/lib/commercial/intelligence';
+import { marketingNotQueried, readMarketingReport, visitsMetric, type MarketingReport } from '@/lib/commercial/marketingReport';
 import { measuredNotQueried, type MeasuredReport } from '@/lib/commercial/measuredReport';
+import { queryOperational } from '@/lib/commercial/store/postgresStore';
+import { fineDietProjectRef } from '@/lib/commercial/store/operationalTarget';
 import { missingCommercialTransactions, reconcileCheckout, type MissingCommercialTransactions } from '@/lib/commercial/reconciliation';
 import { buildTrafficReport, matchesCheckout, type TrafficFilters } from '@/lib/commercial/traffic';
 import {
@@ -62,6 +65,14 @@ export interface OperationalView {
   overview: MetricView[];
   catalog: CatalogReconciliation;
   measured: MeasuredReport;
+  /** Consented first-party traffic and cohort conversion. */
+  marketing: MarketingReport;
+  /**
+   * measured: Traffic, Landings, Assessments and Overview render the marketing
+   * and measured reports. fixture: this view is not reading the Fine Diet
+   * database, so those tabs show workspace fixture rows, labelled as such.
+   */
+  trafficSource: 'measured' | 'fixture';
   contribution: ContributionReport;
   intelligence: CommercialIntelligence;
   partnerPerformance: {
@@ -113,23 +124,34 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
   const commercialGaps = missingCommercialTransactions(scopedCheckouts, state.amounts, filters);
   const offers = await listOffers(nowIso);
   const persistence = await commercialPersistence();
-  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters);
+  const sources = await loadOperationalSources(state.persistence, persistence.blocked, offers, filters, nowIso);
   const perOffer = offers.map((offer) => offerSlice(state, offer, filters));
   const chargedSessions = reconciliation.completedSessions - reconciliation.unreconciledCompletedSessions.length;
 
+  const trafficSource: OperationalView['trafficSource'] = state.persistence === 'fine_diet' ? 'measured' : 'fixture';
+  const overviewTraffic: MetricView[] = trafficSource === 'measured'
+    ? [
+        measuredOverviewMetric(sources.measured, 'Visits'),
+        measuredOverviewMetric(sources.measured, 'Checkout started'),
+        measuredOverviewMetric(sources.measured, 'Checkout completed'),
+      ]
+    : [
+        {
+          label: 'Checkout started',
+          display: formatCount(traffic.started),
+          source: 'Fixture checkout sessions, deduped by session id. Not a visitor count and not a live result.',
+          meaning: traffic.started === 0 ? 'zero' : 'value',
+        },
+        {
+          label: 'Checkout completed',
+          display: formatCount(traffic.completed),
+          source: 'Fixture checkout_completed rows, one per Stripe session. Retries are not extra sales.',
+          meaning: traffic.completed === 0 ? 'zero' : 'value',
+        },
+      ];
+
   const overview: MetricView[] = [
-    {
-      label: 'Checkout started',
-      display: formatCount(traffic.started),
-      source: 'Synthetic checkout sessions, deduped by session id. Not a visitor count.',
-      meaning: traffic.started === 0 ? 'zero' : 'value',
-    },
-    {
-      label: 'Checkout completed',
-      display: formatCount(traffic.completed),
-      source: 'Synthetic checkout_completed rows, one per Stripe session. Retries are not extra sales.',
-      meaning: traffic.completed === 0 ? 'zero' : 'value',
-    },
+    ...overviewTraffic,
     {
       label: 'Collected cash',
       display: formatCents(reconciliation.collectedCashCents),
@@ -240,11 +262,18 @@ export async function buildOperationalView(filters: TrafficFilters, nowIso: stri
     overview,
     catalog: sources.catalog,
     measured: sources.measured,
+    marketing: sources.marketing,
+    trafficSource,
     contribution: contributionReport(
       reconciliation.collectedCashCents,
       costsForPeriod(state.costs, { from: filters.from, to: filters.to }),
     ),
-    intelligence: buildCommercialIntelligence(state, filters),
+    intelligence: alignCheckoutActivity(
+      withMeasuredVisits(buildCommercialIntelligence(state, filters), trafficSource, sources.measured),
+      trafficSource,
+      sources.measured,
+      sources.marketing,
+    ),
     partnerPerformance: {
       scope: 'internal',
       attributedConversions: null,
@@ -272,7 +301,8 @@ async function loadOperationalSources(
   blocked: string | null,
   offers: OfferView[],
   filters: TrafficFilters,
-): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport }> {
+  nowIso: string,
+): Promise<{ catalog: CatalogReconciliation; measured: MeasuredReport; marketing: MarketingReport }> {
   if (persistence !== 'fine_diet' || blocked) {
     const reason = blocked
       ? blocked
@@ -280,33 +310,226 @@ async function loadOperationalSources(
     return {
       catalog: catalogNotQueried(reason, offers.length),
       measured: measuredNotQueried(reason),
+      marketing: marketingNotQueried(reason),
     };
   }
+  let catalog: CatalogReconciliation;
+  let measured: MeasuredReport;
   try {
-    return {
-      catalog: reconcileCatalog(await readCmsCatalog(), offers),
-      measured: await readMeasuredReport(filters),
-    };
+    catalog = reconcileCatalog(await readCmsCatalog(), offers);
+    measured = await readMeasuredReport(filters);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The operational catalog could not be read.';
     return {
       catalog: catalogNotQueried(message, offers.length),
       measured: measuredNotQueried(message),
+      marketing: marketingNotQueried(message),
     };
   }
+  let marketing: MarketingReport;
+  try {
+    marketing = await readMarketingReport(filters, nowIso, queryOperational);
+  } catch {
+    marketing = marketingNotQueried('The consented traffic aggregate could not be read. A blank is not zero visits.');
+  }
+  measured = {
+    ...measured,
+    metrics: measured.metrics.map((metric) => (metric.label === 'Visits' ? visitsMetric(marketing) : metric)),
+  };
+  return { catalog, measured, marketing };
+}
+
+function withMeasuredVisits(
+  intelligence: CommercialIntelligence,
+  trafficSource: OperationalView['trafficSource'],
+  measured: MeasuredReport,
+): CommercialIntelligence {
+  const visits = measured.metrics.find((metric) => metric.label === 'Visits');
+  if (trafficSource !== 'measured' || !visits) return intelligence;
+  return {
+    ...intelligence,
+    rows: intelligence.rows.map((row) => (row.topic === 'Site visits'
+      ? { ...row, state: visits.state, value: visits.value, source: visits.source, writer: visits.writer, limitation: visits.limitation }
+      : row)),
+  };
+}
+
+function measuredOverviewMetric(measured: MeasuredReport, label: string): MetricView {
+  const metric = measured.metrics.find((item) => item.label === label);
+  const activity = label === 'Checkout started' || label === 'Checkout completed'
+    ? 'Total checkout activity. Not an attributed first-touch conversion. '
+    : '';
+  if (!metric || metric.value == null) {
+    const display = metric?.state === 'no_records' ? 'No records' : 'Unavailable';
+    return { label, display, source: `${activity}${metric?.source ?? 'Not measured'}. ${metric?.limitation ?? 'Not measured.'}`, meaning: 'unknown' };
+  }
+  return {
+    label,
+    display: formatCount(metric.value),
+    source: `${activity}${metric.source}. ${metric.limitation}`,
+    meaning: metric.value === 0 ? 'zero' : 'value',
+  };
+}
+
+export const STAGING_PROJECT_REF = 'kifelefcrypszqmelokc';
+export const PRODUCTION_PROJECT_REF = 'tssvlflebugqhtogqdfs';
+
+export function reportingEnvironmentLabel(input: {
+  kind: 'synthetic' | 'local_postgres' | 'fine_diet';
+  blocked: string | null;
+  projectRef: string | null;
+}): string {
+  if (input.blocked) {
+    return `The commercial store could not be read, so it was left unchanged. ${input.blocked}`;
+  }
+  if (input.kind === 'fine_diet' && input.projectRef === STAGING_PROJECT_REF) {
+    return 'Staging project kifelefcrypszqmelokc. The rows in this workspace are synthetic test data, not live customers and not live payments.';
+  }
+  if (input.kind === 'fine_diet' && input.projectRef === PRODUCTION_PROJECT_REF) {
+    return 'Production project tssvlflebugqhtogqdfs. This is not the staging workspace.';
+  }
+  if (input.kind === 'fine_diet') {
+    return `Fine Diet project ${input.projectRef ?? 'unidentified'}. This is not staging project kifelefcrypszqmelokc.`;
+  }
+  if (input.kind === 'local_postgres') {
+    return 'Disposable local Postgres. Not staging project kifelefcrypszqmelokc and not live customers.';
+  }
+  return 'In-process synthetic fixture. Not staging project kifelefcrypszqmelokc and not live customers.';
+}
+
+export function alignCheckoutActivity(
+  intelligence: CommercialIntelligence,
+  trafficSource: OperationalView['trafficSource'],
+  measured: MeasuredReport,
+  marketing: MarketingReport,
+): CommercialIntelligence {
+  if (trafficSource !== 'measured') return intelligence;
+  const started = measured.metrics.find((metric) => metric.label === 'Checkout started');
+  const completed = measured.metrics.find((metric) => metric.label === 'Checkout completed');
+  if (!started || !completed) return intelligence;
+  const rows: IntelligenceRow[] = [];
+  for (const row of intelligence.rows) {
+    if (row.topic === 'Checkout started') {
+      rows.push(activityRow(started, 'Total checkout_events in the period. Not an attributed conversion and not a visitor count.', row.scope));
+      continue;
+    }
+    if (row.topic === 'Checkout completed') {
+      rows.push(activityRow(completed, 'Total checkout_completed events in the period. Retries are not extra sales. Not an attributed conversion.', row.scope));
+      continue;
+    }
+    if (row.topic === 'Checkout completion') {
+      rows.push(completionRow(started, completed, row.scope));
+      rows.push(attributedRow('Attributed checkout started', 'checkoutStarted', marketing, row.scope));
+      rows.push(attributedRow('Attributed checkout completed', 'checkoutCompleted', marketing, row.scope));
+      rows.push({
+        topic: 'Verified paid conversion',
+        state: 'unavailable',
+        value: null,
+        source: 'public.commercial_amount_facts',
+        writer: 'pages/api/webhooks/stripe.ts',
+        limitation: 'Verified payment reporting stays unavailable until a captured provider charge is stored by the charge writer on this database. A blank is not zero paid conversions. Trials and no-payment-required sessions are not paid conversions.',
+        scope: row.scope,
+      });
+      continue;
+    }
+    rows.push(row);
+  }
+  return { ...intelligence, rows };
+}
+
+function activityRow(metric: MeasuredReport['metrics'][number], limitation: string, scope: string): IntelligenceRow {
+  return {
+    topic: metric.label,
+    state: metric.state,
+    value: metric.value,
+    source: metric.source,
+    writer: metric.writer,
+    limitation,
+    scope,
+  };
+}
+
+function completionRow(
+  started: MeasuredReport['metrics'][number],
+  completed: MeasuredReport['metrics'][number],
+  scope: string,
+): IntelligenceRow {
+  const base = {
+    topic: 'Checkout completion',
+    source: 'public.checkout_events',
+    writer: started.writer,
+    scope,
+  };
+  if (started.state === 'no_records' || completed.state === 'no_records') {
+    return { ...base, state: 'no_records', value: null, limitation: 'No checkout_events in this filter. This is not a measured zero and not an attributed conversion rate.' };
+  }
+  if ((started.state !== 'measured' && started.state !== 'measured_zero') || started.value == null) {
+    return { ...base, state: started.state === 'not_instrumented' ? 'not_instrumented' : 'unavailable', value: null, limitation: started.limitation };
+  }
+  if ((completed.state !== 'measured' && completed.state !== 'measured_zero') || completed.value == null) {
+    return { ...base, state: completed.state === 'not_instrumented' ? 'not_instrumented' : 'unavailable', value: null, limitation: completed.limitation };
+  }
+  if (started.value <= 0) {
+    return { ...base, state: 'unavailable', value: null, limitation: 'Checkout completion needs a started count above zero. A blank is not zero percent.' };
+  }
+  return {
+    ...base,
+    state: 'measured',
+    value: completed.value / started.value,
+    limitation: 'Completed divided by started from checkout_events. Total activity, not a visitor rate and not an attributed cohort rate.',
+  };
+}
+
+function attributedRow(
+  topic: string,
+  key: 'checkoutStarted' | 'checkoutCompleted',
+  marketing: MarketingReport,
+  scope: string,
+): IntelligenceRow {
+  if (marketing.state === 'no_records') {
+    return {
+      topic,
+      state: 'no_records',
+      value: null,
+      source: marketing.source,
+      writer: marketing.writer,
+      limitation: 'No consented journeys in this period. This is not the checkout_events total and not a measured zero.',
+      scope,
+    };
+  }
+  if (marketing.state !== 'measured') {
+    return {
+      topic,
+      state: marketing.state === 'not_instrumented' ? 'not_instrumented' : 'unavailable',
+      value: null,
+      source: marketing.source,
+      writer: marketing.writer,
+      limitation: marketing.reason,
+      scope,
+    };
+  }
+  const mature = marketing.cohort.matureOutcomes?.[key] ?? 0;
+  const immature = marketing.cohort.immatureOutcomesSoFar?.[key] ?? 0;
+  const value = mature + immature;
+  return {
+    topic,
+    state: value === 0 ? 'measured_zero' : 'measured',
+    value,
+    source: 'marketing_measured_report first-touch cohort',
+    writer: marketing.writer,
+    limitation: `First-touch journeys. Mature ${mature} can enter a rate. Immature ${immature} are still inside the ${marketing.windowDays}-day window and are not a rate. This is not the checkout_events activity total.`,
+    scope,
+  };
 }
 
 async function workspaceBanner(): Promise<string> {
   const persistence = await commercialPersistence();
-  if (persistence.blocked) {
-    return `The commercial store could not be read, so it was left unchanged. ${persistence.blocked}`;
-  }
-  const place =
-    persistence.kind === 'fine_diet'
-      ? 'The existing Fine Diet database is the server store. Fixture initialization and reset stay off.'
-      : persistence.kind === 'local_postgres'
-        ? 'Disposable local Postgres is the server store.'
-        : 'The synthetic server store is in this process.';
+  const place = reportingEnvironmentLabel({
+    kind: persistence.kind,
+    blocked: persistence.blocked,
+    projectRef: persistence.kind === 'fine_diet' ? fineDietProjectRef() : null,
+  });
+  if (persistence.blocked) return place;
   return `${place} No .local JSON file is used. Nothing here is a live result, a Stripe price, or a payout. Amounts stay unavailable where a fact was not stored.`;
 }
 

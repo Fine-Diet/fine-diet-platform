@@ -12,7 +12,7 @@ const path = require('node:path');
 const http = require('node:http');
 const Module = require('node:module');
 const { randomUUID, randomBytes, createHmac } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { Pool } = require('pg');
 const { createClient } = require('@supabase/supabase-js');
 const Stripe = require('stripe');
@@ -37,6 +37,7 @@ const jwtSecret = randomBytes(48).toString('hex');
 const webhookSecret = `whsec_${randomBytes(32).toString('hex')}`;
 const account = 'acct_LocalHttpFixture';
 let startedContainer = false;
+let startedPostgrest = null;
 let gateway, provider, app;
 let serviceClient, stripe, handler;
 let droppedRpcResponse = false;
@@ -88,10 +89,12 @@ function loadSource(relative) {
       handleStripeCheckoutCompleted:()=>{throw new Error('Legacy program writer must never run in this test');},
     };
     let target;
-    if (name.startsWith('@/lib/stripe/') || name==='@/lib/access/offerEntitlementMappings') target=path.resolve(name.slice(2)+'.ts');
+    if (name.startsWith('@/lib/stripe/') || name==='@/lib/access/offerEntitlementMappings' ||
+        name==='@/lib/commercial/sourceEventWrite' || name==='@/lib/commercial/store/operationalTarget' ||
+        name==='@/lib/commercial/store/safety') target=path.resolve(name.slice(2)+'.ts');
     else if (name.startsWith('./') && filename.includes('/lib/stripe/')) target=path.resolve(path.dirname(filename),name+'.ts');
     if (target) return loadSource(target);
-    if (['micro','stripe','node:crypto'].includes(name)) return require(name);
+    if (['micro','stripe','node:crypto','pg','fs','path'].includes(name)) return require(name);
     throw new Error(`Unexpected dependency in isolated application test: ${name}`);
   };
   result._compile(compiled,filename);
@@ -105,9 +108,19 @@ async function start() {
     'PGRST_SERVER_HOST=127.0.0.1',`PGRST_SERVER_PORT=${POSTGREST_PORT}`,
     'PGRST_DB_POOL=16','PGRST_LOG_LEVEL=error',
   ].join('\n')+'\n',{mode:0o600});
-  execFileSync('docker',['run','--rm','-d','--name',containerName,'--network','host',
-    '--env-file',envFile,POSTGREST_IMAGE],{stdio:'pipe',timeout:120000});
-  startedContainer=true;
+  if (process.env.FD_POSTGREST_BIN) {
+    startedPostgrest = spawn(process.env.FD_POSTGREST_BIN, [], {
+      env: { ...process.env, ...Object.fromEntries(fs.readFileSync(envFile,'utf8').trim().split('\n').map(line => {
+        const index = line.indexOf('=');
+        return [line.slice(0, index), line.slice(index + 1)];
+      })), ...(process.env.FD_POSTGREST_LIB ? { DYLD_LIBRARY_PATH: process.env.FD_POSTGREST_LIB } : {}) },
+      stdio: 'ignore',
+    });
+  } else {
+    execFileSync('docker',['run','--rm','-d','--name',containerName,'--network','host',
+      '--env-file',envFile,POSTGREST_IMAGE],{stdio:'pipe',timeout:120000});
+    startedContainer=true;
+  }
   for(let i=0;i<60;i++) {
     try { const response=await fetch(`http://127.0.0.1:${POSTGREST_PORT}/`,{signal:AbortSignal.timeout(1000)});
       if(response.ok) break; if(i===59) throw new Error('PostgREST did not initialize');
@@ -136,11 +149,15 @@ async function start() {
     let fixture;
     if(url.pathname.startsWith('/v1/checkout/sessions/')) fixture=[...snapshots.values()].find(f=>f.session.id===segments.at(-1));
     else if(url.pathname.startsWith('/v1/subscriptions/')) fixture=snapshots.get(segments.at(-1));
+    else if(url.pathname.startsWith('/v1/payment_intents/')) fixture=[...snapshots.values()].find(f=>f.paymentIntent&&f.paymentIntent.id===segments.at(-1));
+    else if(url.pathname.startsWith('/v1/charges/')) fixture=[...snapshots.values()].find(f=>f.charge&&f.charge.id===segments.at(-1));
     else if(url.pathname==='/v1/invoices') fixture=snapshots.get(url.searchParams.get('subscription'));
     if(!fixture) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
     if(fixture.providerFailure) return json(res,503,{error:{type:'api_error',message:'Simulated provider outage'}});
     if(url.pathname.startsWith('/v1/checkout/sessions/')) return json(res,200,fixture.session);
     if(url.pathname.startsWith('/v1/subscriptions/')) return json(res,200,fixture.subscription);
+    if(url.pathname.startsWith('/v1/payment_intents/')) return json(res,200,fixture.paymentIntent);
+    if(url.pathname.startsWith('/v1/charges/')) return json(res,200,fixture.charge);
     return json(res,200,{object:'list',data:fixture.paidInvoices,has_more:false,url:'/v1/invoices'});
   });
   const providerUrl=new URL(await listen(provider));
@@ -182,8 +199,12 @@ async function seed(options={}) {
   snapshots.set(f.sub,f);return f;
 }
 function eventFor(f,type='checkout.session.completed') {
+  const object=type.startsWith('checkout.')?structuredClone(f.session)
+    :type.startsWith('invoice.')?structuredClone(f.invoice)
+    :type==='charge.succeeded'?structuredClone(f.charge)
+    :structuredClone(f.subscription);
   return {id:`evt_${randomUUID().replace(/-/g,'')}`,object:'event',type,created:Math.floor(Date.now()/1000),livemode:false,
-    data:{object:type.startsWith('checkout.')?structuredClone(f.session):type.startsWith('invoice.')?structuredClone(f.invoice):structuredClone(f.subscription)}};
+    data:{object}};
 }
 async function deliver(event,options={}) {
   const payload=JSON.stringify(event);
@@ -316,13 +337,110 @@ async function main() {
   assert((await receipt(expiredEvent)).processed_at);
   pass('signed event reclaims an expired lease and completes fulfillment over HTTP');
 
+  await pool.query(`CREATE TABLE IF NOT EXISTS public.commercial_amount_facts (
+    id TEXT PRIMARY KEY,
+    stripe_object_id TEXT NOT NULL,
+    checkout_session_id TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('charge', 'refund', 'dispute')),
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL CHECK (currency = 'usd'),
+    occurred_at TIMESTAMPTZ NOT NULL,
+    source TEXT NOT NULL CHECK (source = 'stripe_amount_ledger')
+  )`);
+  await pool.query('ALTER TABLE public.commercial_amount_facts ENABLE ROW LEVEL SECURITY');
+  await pool.query(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'commercial_runtime') THEN
+      CREATE ROLE commercial_runtime LOGIN PASSWORD 'isolated_fixture_only' NOSUPERUSER NOBYPASSRLS NOINHERIT;
+    ELSE
+      ALTER ROLE commercial_runtime LOGIN PASSWORD 'isolated_fixture_only' NOSUPERUSER NOBYPASSRLS NOINHERIT;
+    END IF;
+  END $$`);
+  await pool.query('GRANT CONNECT ON DATABASE postgres TO commercial_runtime');
+  await pool.query('GRANT USAGE ON SCHEMA public TO commercial_runtime');
+  await pool.query('REVOKE ALL ON TABLE public.commercial_amount_facts FROM PUBLIC, anon, authenticated, service_role, commercial_runtime');
+  await pool.query(`DO $$ BEGIN
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'commercial_amount_facts' AND policyname = 'commercial_runtime_all'
+    ) THEN
+      CREATE POLICY commercial_runtime_all ON public.commercial_amount_facts FOR ALL TO commercial_runtime USING (true) WITH CHECK (true);
+    END IF;
+  END $$`);
+  const denied = await pool.connect();
+  try {
+    await denied.query('BEGIN');
+    await denied.query('SET LOCAL ROLE service_role');
+    await assert.rejects(denied.query(`INSERT INTO public.commercial_amount_facts (
+      id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source
+    ) VALUES ('ch_denied', 'ch_denied', NULL, 'charge', 100, 'usd', now(), 'stripe_amount_ledger')`), /permission denied/);
+    await denied.query('ROLLBACK');
+  } finally {
+    denied.release();
+  }
+  pass('service_role cannot insert a charge fact');
+  await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
+  process.env.COMMERCIAL_PGHOST='127.0.0.1';
+  process.env.COMMERCIAL_PGPORT='5432';
+  process.env.COMMERCIAL_PGUSER='commercial_runtime';
+  process.env.COMMERCIAL_PGPASSWORD='isolated_fixture_only';
+  process.env.COMMERCIAL_PGDATABASE='postgres';
+  delete process.env.FD_VERIFIED_CHARGE_LEDGER;
+  const disabledCharge=await seedCapturedPayment();
+  assert.equal((await deliver(eventFor(disabledCharge))).status,200);
+  assertActive(await readState(disabledCharge));
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[disabledCharge.charge.id])).rows[0].n,0);
+  pass('disabled charge writer fulfills the purchase and writes no amount');
+  process.env.FD_VERIFIED_CHARGE_LEDGER='on';
+  const paidCharge=await seedCapturedPayment();
+  const paidEvent=eventFor(paidCharge);
+  assert.equal((await deliver(paidEvent)).status,200);
+  const stored=async()=> (await pool.query('SELECT count(*)::int AS n, coalesce(max(amount_cents),0)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[paidCharge.charge.id])).rows[0];
+  let row=await stored();
+  assert.equal(row.n,1);assert.equal(row.amount,2499);assert.equal(row.session,paidCharge.sessionId);
+  assert.equal((await deliver(paidEvent)).body.duplicate,true);
+  assert.equal((await deliver(eventFor(paidCharge,'charge.succeeded'))).status,200);
+  assert.equal((await deliver(eventFor(paidCharge,'invoice.paid'))).status,200);
+  row=await stored();
+  assert.equal(row.n,1);assert.equal(row.amount,2499);
+  pass('captured charge is stored once across checkout, charge, and invoice retries');
+  const trialCharge=await seedCapturedPayment({paymentStatus:'no_payment_required',intent:false});
+  assert.equal((await deliver(eventFor(trialCharge))).status,200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[trialCharge.sessionId])).rows[0].n,0);
+  pass('no-payment-required session does not store a paid charge');
+  const uncaptured=await seedCapturedPayment({captured:false});
+  assert.equal((await deliver(eventFor(uncaptured))).status,200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[uncaptured.charge.id])).rows[0].n,0);
+  pass('uncaptured charge is not a verified payment');
+
   assert(providerTraffic.every(route=>route.startsWith('/v1/')));
   console.log(`RESULT: ${passed} application/PostgREST HTTP scenarios passed`);
   console.log('BOUNDARY: Stripe service is loopback-simulated; no hosted Auth, Checkout UI or external webhook delivery tested.');
 }
+async function seedCapturedPayment(options={}) {
+  const id=randomUUID(),person=randomUUID(),suffix=id.replace(/-/g,'');
+  const sessionId=`cs_${suffix}`,pi=`pi_${suffix}`,ch=`ch_${suffix}`;
+  const f={id,person,offer:`pay-${suffix}`,customer:`cus_${suffix}`,sessionId,paidInvoices:[]};
+  await pool.query('INSERT INTO public.people(id) VALUES($1)',[person]);
+  await pool.query("INSERT INTO public.offers(offer_key,assigns_program_slug,billing_model) VALUES($1,'baseline','one_time')",[f.offer]);
+  await pool.query('INSERT INTO public.offer_entitlements(offer_key,entitlement_key,duration_days) VALUES($1,$2,NULL)',[f.offer,'journal']);
+  await pool.query('INSERT INTO public.stripe_customer_accounts(person_id,stripe_account_id,livemode,stripe_customer_id) VALUES($1,$2,false,$3)',[person,account,f.customer]);
+  const intent=options.intent===false?null:pi;
+  await pool.query('INSERT INTO public.stripe_offer_instances(id,person_id,offer_key,stripe_customer_id,stripe_checkout_session_id,stripe_payment_intent_id) VALUES($1,$2,$3,$4,$5,$6)',[id,person,f.offer,f.customer,sessionId,intent]);
+  const meta={person_id:person,offer_key:f.offer,billing_model:'one_time'};
+  const captured=options.captured!==false;
+  const now=Math.floor(Date.now()/1000);
+  f.session={id:sessionId,object:'checkout.session',livemode:false,customer:f.customer,mode:'payment',status:'complete',
+    payment_status:options.paymentStatus||'paid',subscription:null,payment_intent:intent,metadata:meta};
+  f.paymentIntent={id:pi,object:'payment_intent',livemode:false,customer:f.customer,latest_charge:captured?ch:ch};
+  f.charge={id:ch,object:'charge',livemode:false,customer:f.customer,status:captured?'succeeded':'pending',captured,paid:captured,
+    amount:2499,amount_captured:captured?2499:0,currency:'usd',created:now};
+  f.invoice={id:`in_${suffix}`,object:'invoice',livemode:false,customer:f.customer,charge:ch};
+  snapshots.set(sessionId,f);
+  return f;
+}
 main().catch(error=>{console.error('HTTP integration failed:',error.message);process.exitCode=1;}).finally(async()=>{
   for(const server of [app,provider,gateway]) if(server) {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   await pool.end();
+  if(startedPostgrest) startedPostgrest.kill('SIGTERM');
   if(startedContainer) {try{execFileSync('docker',['rm','-f',containerName],{stdio:'pipe',timeout:15000});}catch{process.exitCode=1;}}
   fs.rmSync(tmp,{recursive:true,force:true});
 });

@@ -18,6 +18,7 @@
 import React from 'react';
 import Link from 'next/link';
 import type { AssessmentCoverConfig } from '@/lib/assessments/coverConfig';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface AssessmentCoverHeroProps {
   cover: AssessmentCoverConfig;
@@ -105,7 +106,7 @@ export function AssessmentCoverHero({ cover, startHref }: AssessmentCoverHeroPro
 
             <div className="mt-10 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
               <Link
-                href={startHref}
+                href={startHref} {...ctaAttributes(startHref)}
                 className="inline-flex items-center justify-center rounded-full bg-denim-500 px-8 py-4 text-base font-bold text-neutral-900 transition-colors hover:bg-denim-300 antialiased"
               >
                 {cover.ctaLabel}

@@ -40,6 +40,7 @@ import { normalizeHeroRailItem, isSafeRailHref } from '@/lib/startPages/heroRail
 import { isSafeCtaHref } from '@/lib/startPages/ctaHref';
 import { SeoHead } from '@/components/seo/SeoHead';
 import type { SeoMeta } from '@/lib/seo/getSeo';
+import { ctaAttributes } from '@/lib/marketing/cta';
 
 export interface StartPlanOption {
   offerKey: string;
@@ -413,13 +414,13 @@ function PrimaryCta({
     const isAbsolute = /^https?:\/\//i.test(resolved.href);
     if (isAbsolute) {
       return (
-        <a href={resolved.href} className={PRIMARY_CTA_CLASS}>
+        <a href={resolved.href} {...ctaAttributes(resolved.href)} className={PRIMARY_CTA_CLASS}>
           {resolved.label}
         </a>
       );
     }
     return (
-      <Link href={resolved.href} className={PRIMARY_CTA_CLASS}>
+      <Link href={resolved.href} {...ctaAttributes(resolved.href)} className={PRIMARY_CTA_CLASS}>
         {resolved.label}
       </Link>
     );
@@ -853,7 +854,7 @@ export default function StartView({
                     {visiblePlanOptions.map((plan) => (
                       <Link
                         key={plan.offerKey}
-                        href={planHref(plan.offerKey)}
+                        href={planHref(plan.offerKey)} {...ctaAttributes(planHref(plan.offerKey))}
                         className="group flex min-h-[360px] flex-col rounded-[1.5rem] border border-neutral-300 bg-white p-7 text-neutral-950 shadow-sm transition hover:border-denim-300/70 focus:outline-none focus:ring-2 focus:ring-denim-400"
                       >
                         <div className="flex items-start justify-between gap-4">

@@ -15,6 +15,7 @@ import { clearPersistedAuthContext } from '@/lib/auth/authContext';
 import { bindNdsAuthContext } from '@/lib/nds/ndsDayStore';
 import { startNdsClientLifecycle } from '@/lib/nds/ndsClientLifecycle';
 import { isAppShellRoute } from '@/lib/routes/appRoutes';
+import { MarketingMeasurement } from '@/components/analytics/MarketingMeasurement';
 import Link from 'next/link';
 
 interface MyAppProps extends AppProps {
@@ -138,6 +139,7 @@ function MyApp({ Component, pageProps, navigation, footerContent, globalContent 
     return (
       <main className="bg-brand-900 min-h-screen">
         <Component {...pageProps} />
+        <MarketingMeasurement />
       </main>
     );
   }
@@ -206,6 +208,7 @@ function MyApp({ Component, pageProps, navigation, footerContent, globalContent 
         <Component {...pageProps} />
       </main>
       <Footer footerContent={footerContent} />
+      <MarketingMeasurement />
     </>
   );
 }
