@@ -160,7 +160,7 @@ CREATE OR REPLACE FUNCTION public.record_marketing_event(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 DECLARE
   journey_started TIMESTAMPTZ;
@@ -260,7 +260,7 @@ CREATE OR REPLACE FUNCTION public.record_marketing_checkout_link(
 RETURNS TEXT
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 DECLARE
   journey_started TIMESTAMPTZ;
@@ -316,7 +316,7 @@ RETURNS TABLE (
 )
 LANGUAGE sql
 STABLE
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, public, pg_temp
 AS $fn$
   WITH cohort AS (
     SELECT j.*,
@@ -328,11 +328,20 @@ AS $fn$
       AND j.started_at < p_hi
       AND j.started_at <= p_as_of
   ),
+  -- A source row counts for the earliest visitor journey that linked it, so a
+  -- reused assessment session id or a relinked checkout is never counted twice.
   links AS (
     SELECT l.journey_id, l.link_kind, l.ref_digest
     FROM public.marketing_journey_links l
     JOIN cohort c ON c.journey_id = l.journey_id
     WHERE l.linked_at < c.horizon
+      AND NOT EXISTS (
+        SELECT 1 FROM public.marketing_journey_links prior
+        JOIN public.marketing_journeys pj ON pj.journey_id = prior.journey_id AND pj.traffic_class = 'visitor'
+        WHERE prior.link_kind = l.link_kind
+          AND prior.ref_digest = l.ref_digest
+          AND (prior.linked_at, prior.journey_id) < (l.linked_at, l.journey_id)
+      )
   ),
   asmt AS (
     SELECT sha256(convert_to(s.session_id::text, 'UTF8')) AS d, s.started_at, s.status, s.updated_at
@@ -389,10 +398,15 @@ AS $fn$
     c.window_end <= p_as_of,
     COALESCE(t.sessions, 0),
     COALESCE(t.distinct_sources, 0),
-    EXISTS (SELECT 1 FROM links l JOIN asmt a ON a.d = l.ref_digest
-            WHERE l.journey_id = c.journey_id AND l.link_kind = 'assessment' AND a.started_at < c.horizon),
+    -- assessment_sessions keeps its first started_at when a session id is
+    -- reused, so a session counts only if it started inside this journey
+    -- (5 minutes covers the page view and session write racing at first touch).
     EXISTS (SELECT 1 FROM links l JOIN asmt a ON a.d = l.ref_digest
             WHERE l.journey_id = c.journey_id AND l.link_kind = 'assessment'
+              AND a.started_at >= c.started_at - interval '5 minutes' AND a.started_at < c.horizon),
+    EXISTS (SELECT 1 FROM links l JOIN asmt a ON a.d = l.ref_digest
+            WHERE l.journey_id = c.journey_id AND l.link_kind = 'assessment'
+              AND a.started_at >= c.started_at - interval '5 minutes' AND a.started_at < c.horizon
               AND a.status = 'completed' AND a.updated_at < c.horizon),
     EXISTS (SELECT 1 FROM links l JOIN purchase p ON p.d = l.ref_digest
             WHERE l.journey_id = c.journey_id AND l.link_kind = 'checkout' AND p.created_at < c.horizon),
@@ -421,11 +435,12 @@ RETURNS JSONB
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 DECLARE
   lo TIMESTAMPTZ;
   hi TIMESTAMPTZ;
+  as_of TIMESTAMPTZ := LEAST(COALESCE(p_as_of, now()), now());
   result JSONB;
 BEGIN
   IF p_from IS NULL OR p_to IS NULL OR p_to < p_from OR p_to - p_from > 400 THEN
@@ -439,7 +454,7 @@ BEGIN
 
   WITH outcomes AS (
     SELECT o.*
-    FROM public.marketing_journey_outcomes(lo, hi, p_window_days, p_as_of, p_offer_key) o
+    FROM public.marketing_journey_outcomes(lo, hi, p_window_days, as_of, p_offer_key) o
     WHERE (p_source IS NULL OR o.first_source = p_source)
       AND (p_channel IS NULL OR o.first_channel = p_channel)
       AND (p_campaign_key IS NULL OR o.first_campaign_key = p_campaign_key)
@@ -448,7 +463,7 @@ BEGIN
   activity AS (
     SELECT e.*
     FROM public.marketing_events e
-    WHERE e.received_at >= lo AND e.received_at < hi AND e.received_at <= p_as_of
+    WHERE e.received_at >= lo AND e.received_at < hi AND e.received_at <= as_of
       AND e.traffic_class = 'visitor'
       AND (p_source IS NULL OR e.source = p_source)
       AND (p_channel IS NULL OR e.channel = p_channel)
@@ -459,7 +474,7 @@ BEGIN
     SELECT sha256(convert_to(o.stripe_checkout_session_id, 'UTF8')) AS d
     FROM public.stripe_offer_instances o
     WHERE o.stripe_checkout_session_id IS NOT NULL
-      AND o.created_at >= lo AND o.created_at < hi AND o.created_at <= p_as_of
+      AND o.created_at >= lo AND o.created_at < hi AND o.created_at <= as_of
       AND (p_offer_key IS NULL OR o.offer_key = p_offer_key)
     GROUP BY 1
   ),
@@ -468,7 +483,7 @@ BEGIN
     FROM public.checkout_events ce
     WHERE ce.event_type = 'checkout_completed'
       AND ce.stripe_checkout_session_id IS NOT NULL
-      AND ce.created_at >= lo AND ce.created_at < hi AND ce.created_at <= p_as_of
+      AND ce.created_at >= lo AND ce.created_at < hi AND ce.created_at <= as_of
     GROUP BY 1
   ),
   completion_source AS (
@@ -490,7 +505,7 @@ BEGIN
   SELECT jsonb_build_object(
     'available', true,
     'window_days', p_window_days,
-    'as_of_day', (p_as_of AT TIME ZONE 'America/Chicago')::date,
+    'as_of_day', (as_of AT TIME ZONE 'America/Chicago')::date,
     'measurement_start_day', (SELECT (min(j.started_at) AT TIME ZONE 'America/Chicago')::date FROM public.marketing_journeys j WHERE j.traffic_class = 'visitor'),
     'fresh_at_day', (SELECT (max(e.received_at) AT TIME ZONE 'America/Chicago')::date FROM public.marketing_events e WHERE e.traffic_class = 'visitor'),
     'activity', jsonb_build_object(
@@ -574,12 +589,16 @@ BEGIN
          WHERE l.link_kind = 'checkout' AND l.linked_at >= lo AND l.linked_at < hi
            AND NOT EXISTS (SELECT 1 FROM public.stripe_offer_instances o
                            WHERE o.stripe_checkout_session_id IS NOT NULL
+                             AND o.created_at >= l.linked_at - interval '1 day'
+                             AND o.created_at < l.linked_at + interval '1 day'
                              AND sha256(convert_to(o.stripe_checkout_session_id, 'UTF8')) = l.ref_digest)),
       'unmatched_assessment_links', (SELECT count(*) FROM public.marketing_journey_links l
          JOIN public.marketing_journeys j ON j.journey_id = l.journey_id AND j.traffic_class = 'visitor'
          WHERE l.link_kind = 'assessment' AND l.linked_at >= lo AND l.linked_at < hi
            AND NOT EXISTS (SELECT 1 FROM public.assessment_sessions s
-                           WHERE sha256(convert_to(s.session_id::text, 'UTF8')) = l.ref_digest))
+                           WHERE s.started_at >= l.linked_at - interval '1 day'
+                             AND s.started_at < l.linked_at + interval '1 day'
+                             AND sha256(convert_to(s.session_id::text, 'UTF8')) = l.ref_digest))
     ),
     'completion_activity', jsonb_build_object(
       'checkout_completed', (SELECT count(*) FROM completion_source),
@@ -601,7 +620,7 @@ CREATE OR REPLACE FUNCTION public.purge_marketing_raw(p_retention_days INTEGER D
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 DECLARE
   cutoff TIMESTAMPTZ;

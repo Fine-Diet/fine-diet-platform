@@ -512,7 +512,7 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
         <p className="mt-2 text-xs text-brand-700">Only registered campaign keys are stored. Anything else is recorded as none.</p>
       </Card>
       <Card title="Completion-date activity">
-        <p className="text-sm">Checkout completions dated in this period: {count(marketing.completionActivity.checkoutCompleted)}. This is an activity view by completion date, not a cohort rate.</p>
+        <p className="text-sm">Checkout completions dated in this period: {count(marketing.completionActivity.checkoutCompleted)}. This is an activity view by completion date, not a cohort rate, and it is not filtered by source, channel, campaign or landing.</p>
         <SimpleTable headers={['First-touch source', 'Checkout completed']} rows={marketing.completionActivity.byFirstSource.map((row) => [row.key, row.checkoutCompleted])} />
       </Card>
       <Card title="Trends">

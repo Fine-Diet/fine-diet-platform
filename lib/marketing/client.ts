@@ -28,8 +28,10 @@ export function readBrowserConsent(): ConsentChoice | null {
   return parseConsent(readCookie(document.cookie, CONSENT_COOKIE));
 }
 
+let withdrawnThisPage = false;
+
 function canSend(): boolean {
-  return isMeasurementEnabledInBrowser() && !browserHasGpc() && readBrowserConsent() === 'granted';
+  return !withdrawnThisPage && isMeasurementEnabledInBrowser() && !browserHasGpc() && readBrowserConsent() === 'granted';
 }
 
 function newEventId(): string | null {
@@ -87,6 +89,7 @@ export function linkAssessmentSession(assessmentSessionId: string): void {
 }
 
 export async function saveConsent(choice: ConsentChoice): Promise<ConsentChoice | null> {
+  withdrawnThisPage = choice === 'denied';
   try {
     const response = await fetch('/api/analytics/consent', {
       method: 'POST',
@@ -96,6 +99,7 @@ export async function saveConsent(choice: ConsentChoice): Promise<ConsentChoice 
     });
     if (!response.ok) return null;
     const result = (await response.json()) as { choice?: ConsentChoice };
+    withdrawnThisPage = result.choice !== 'granted';
     window.dispatchEvent(new CustomEvent(CONSENT_CHANGED_EVENT, { detail: result.choice ?? null }));
     return result.choice ?? null;
   } catch {

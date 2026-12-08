@@ -8,7 +8,7 @@ jest.mock('@/lib/authServer', () => ({ getCurrentUserWithRoleFromMiddleware: (..
 
 import { POST as postEvent } from '@/app/api/analytics/events/route';
 import { POST as postConsent } from '@/app/api/analytics/consent/route';
-import { resetPublicAcquisitionRateLimitForTests } from '@/lib/security/publicAcquisition';
+import { resetMarketingLimitsForTests } from '@/lib/marketing/rateLimit';
 
 const ORIGIN = 'http://localhost:3000';
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15';
@@ -50,7 +50,7 @@ const priorFlag = process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT;
 
 beforeEach(() => {
   jest.resetAllMocks();
-  resetPublicAcquisitionRateLimitForTests();
+  resetMarketingLimitsForTests();
   process.env.NEXT_PUBLIC_MARKETING_MEASUREMENT = 'on';
   mockRecord.mockResolvedValue({ status: 'stored', journeyStartedAt: new Date().toISOString() });
   mockGetUser.mockResolvedValue({ id: 'u', role: 'user' });
@@ -124,6 +124,30 @@ describe('POST /api/analytics/events', () => {
     expect(mockRecord).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['declined consent', { cookie: `fd_analytics_consent=denied; fd_aj=${JOURNEY}; fd_as=${SESSION}` }],
+    ['Global Privacy Control', { cookie: `fd_analytics_consent=granted; fd_aj=${JOURNEY}`, 'sec-gpc': '1' }],
+  ])('clears lingering identifiers on %s', async (_label, headers) => {
+    const response = await postEvent(eventRequest(pageView(), headers as Record<string, string>));
+    expect(response.status).toBe(204);
+    const cookies = setCookies(response);
+    expect(cookies.find((c) => c.startsWith('fd_aj='))).toMatch(/Max-Age=0/);
+    expect(cookies.find((c) => c.startsWith('fd_as='))).toMatch(/Max-Age=0/);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it('caps new journeys from one client address', async () => {
+    let limited = 0;
+    for (let i = 0; i < 32; i += 1) {
+      const request = eventRequest(pageView()) as NextRequest & { ip?: string };
+      Object.defineProperty(request, 'ip', { value: '203.0.113.7' });
+      const response = await postEvent(request);
+      if (response.status === 429) limited += 1;
+    }
+    expect(limited).toBe(2);
+    expect(mockRecord).toHaveBeenCalledTimes(30);
+  });
+
   it('writes nothing for admin, editor and staff sessions', async () => {
     for (const role of ['admin', 'editor', 'staff', 'coach']) {
       mockGetUser.mockResolvedValue({ id: 'u', role });
@@ -187,7 +211,7 @@ describe('POST /api/analytics/events', () => {
       if (response.status === 429) limited += 1;
     }
     expect(limited).toBe(5);
-    resetPublicAcquisitionRateLimitForTests();
+    resetMarketingLimitsForTests();
     mockRecord.mockResolvedValue({ status: 'volume_limited', journeyStartedAt: null });
     expect((await postEvent(eventRequest(pageView(), { cookie }))).status).toBe(429);
   });

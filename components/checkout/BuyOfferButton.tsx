@@ -138,6 +138,7 @@ export default function BuyOfferButton({
     <div className={`inline-flex flex-col items-start ${wrapperClassName}`}>
       <button
         type="button"
+        data-analytics-cta="checkout"
         onClick={handleClick}
         disabled={loading}
         className={`

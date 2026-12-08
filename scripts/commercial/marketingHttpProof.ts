@@ -55,7 +55,16 @@ const cases: Case[] = [
 ];
 
 async function run(): Promise<void> {
-  const results = [];
+  const results: Array<{
+    case: string;
+    status: number;
+    pass: boolean;
+    outcome: string | null;
+    cacheControl: string | null;
+    cookies: string[];
+    body: string | undefined;
+    leaksInfra: boolean;
+  }> = [];
   for (const item of cases) {
     const response = await fetch(`${BASE}/api/analytics/${item.route}`, {
       method: 'POST',

@@ -125,7 +125,7 @@ describe('012 marketing measurement on a disposable cluster', () => {
     return asRole('commercial_runtime', async () => {
       const result = await db.query(
         `SELECT public.marketing_measured_report($1::date, $2::date, $3, $4, $5, $6, $7, 30, $8::timestamptz) AS r`,
-        [from, to, extra.source ?? null, null, extra.campaign ?? null, extra.landing ?? null, extra.offer ?? null, AS_OF],
+        [from, to, extra.source ?? null, null, extra.campaign ?? null, extra.landing ?? null, extra.offer ?? null, extra.asOf ?? AS_OF],
       );
       return result.rows[0].r;
     });
@@ -313,6 +313,12 @@ describe('012 marketing measurement on a disposable cluster', () => {
       `INSERT INTO public.stripe_offer_instances (offer_key, status, stripe_checkout_session_id, created_at) VALUES ('fd-program', 'pending', 'cs_test_noconsent0001', '2026-11-10T15:00:00Z')`,
     );
 
+    // Production writes a checkout link right after the Stripe session exists.
+    await db.query(`
+      UPDATE public.marketing_journey_links l SET linked_at = o.created_at
+      FROM public.stripe_offer_instances o
+      WHERE l.link_kind = 'checkout' AND l.ref_digest = sha256(convert_to(o.stripe_checkout_session_id, 'UTF8'))`);
+
     const r = await report(PERIOD.from, PERIOD.to);
     expect(r.cohort).toEqual({
       journeys: 5,
@@ -371,6 +377,32 @@ describe('012 marketing measurement on a disposable cluster', () => {
     expect(landing.cohort.mature_outcomes.paid_verified).toBe(1);
     const otherOffer = await report(PERIOD.from, PERIOD.to, { offer: 'fd-other' });
     expect(otherOffer.cohort.mature_outcomes.checkout_started).toBe(0);
+  });
+
+  test('a reused or pre-journey assessment session is never credited to a later journey', async () => {
+    await db.query(`INSERT INTO public.assessment_sessions VALUES
+      ('sess-reused0001', 'completed', '2026-10-10T15:02:00Z', '2026-10-10T15:30:00Z'),
+      ('sess-oldsess001', 'completed', '2026-09-01T15:00:00Z', '2026-10-11T16:10:00Z')`);
+    const first = uuid();
+    await record({ journey: first, session: uuid(), type: 'assessment_link', route: 'assessment', assessmentSessionId: 'sess-reused0001' });
+    await backdate(first, '2026-10-10T15:00:00Z');
+    const relinked = uuid();
+    await record({ journey: relinked, session: uuid(), type: 'assessment_link', route: 'assessment', assessmentSessionId: 'sess-reused0001' });
+    await backdate(relinked, '2026-10-11T15:00:00Z');
+    const preJourney = uuid();
+    await record({ journey: preJourney, session: uuid(), type: 'assessment_link', route: 'assessment', assessmentSessionId: 'sess-oldsess001' });
+    await backdate(preJourney, '2026-10-11T16:00:00Z');
+
+    const r = await report('2026-10-10', '2026-10-12');
+    expect(r.cohort.journeys).toBe(3);
+    expect(r.cohort.mature_outcomes.assessment_started).toBe(1);
+    expect(r.cohort.mature_outcomes.assessment_completed).toBe(1);
+  });
+
+  test('a future as-of is clamped to now, so immature cohorts never enter rates', async () => {
+    const r = await report('2026-11-16', '2026-12-07', { asOf: '2027-06-01T00:00:00Z' });
+    expect(r.cohort.immature).toBeGreaterThanOrEqual(1);
+    expect(r.cohort.immature_outcomes_so_far.checkout_completed).toBe(1);
   });
 
   test('the report refuses an unbounded period', async () => {

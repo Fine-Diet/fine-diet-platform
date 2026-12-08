@@ -97,6 +97,13 @@ const LIMITATIONS = [
   'Checkout completed is not paid. Paid requires a stored Stripe charge amount for the same checkout session.',
   'Assessment and checkout milestones come from assessment_sessions, stripe_offer_instances, checkout_events and commercial_amount_facts, joined through digests stored at the time of the event.',
   'Lead (newsletter, waitlist) conversion is not linked to journeys in this pass.',
+  'An assessment counts only if its session started inside the journey, and each linked session or checkout counts for the earliest journey that linked it. A retake that reuses an earlier session id is not counted again.',
+  'Assessment completion time is the session row update time. A completed session touched again after the window is not counted.',
+  'CTA clicks cover elements tagged with data-analytics-cta only (currently the checkout button). Untagged CMS buttons are not counted.',
+  'The offer filter narrows checkout and paid milestones; the cohort itself is not filtered by offer.',
+  'Completion-date activity is not filtered by source, channel, campaign or landing.',
+  'Pages served by the app router (for example /journal-waitlist) are not measured in this pass.',
+  'Raw rows older than the retention window are rolled up by purge_marketing_raw. This report reads raw rows only, so older periods show no records.',
 ];
 
 const NO_RATES: CohortRates = {

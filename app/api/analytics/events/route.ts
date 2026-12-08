@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { getCurrentUserWithRoleFromMiddleware } from '@/lib/authServer';
 import {
+  clearCookie,
   isMeasurementId,
   JOURNEY_COOKIE,
   JOURNEY_MAX_AGE_SECONDS,
@@ -24,13 +25,9 @@ import {
   readJourneyCookie,
 } from '@/lib/marketing/requestPolicy';
 import { classifyAcquisition, classifyRoute, CTA_KEYS, isAutomatedUserAgent } from '@/lib/marketing/taxonomy';
+import { consumeMarketingLimit } from '@/lib/marketing/rateLimit';
 import { recordMarketingEvent, type MarketingEventRow } from '@/lib/marketing/writer';
-import {
-  checkScopedRateLimit,
-  getTrustedClientIp,
-  isTrustedAcquisitionIngress,
-  readBoundedJson,
-} from '@/lib/security/publicAcquisition';
+import { getTrustedClientIp, isTrustedAcquisitionIngress, readBoundedJson } from '@/lib/security/publicAcquisition';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -98,7 +95,12 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return respond(400, 'refused:invalid_payload');
   const event = parsed.data;
 
-  if (!hasEffectiveConsent(request.headers)) return respond(204, 'skipped:no_consent');
+  if (!hasEffectiveConsent(request.headers)) {
+    const cookies = request.headers.get('cookie') ?? '';
+    const lingering = /(^|;\s*)(fd_aj|fd_as)=/.test(cookies);
+    const secure = shouldUseSecureCookies(request.url);
+    return respond(204, 'skipped:no_consent', lingering ? [clearCookie(JOURNEY_COOKIE, secure), clearCookie(SESSION_COOKIE, secure)] : []);
+  }
   if (isAutomatedUserAgent(request.headers.get('user-agent'))) return respond(204, 'skipped:automated');
   if (hasPreviewCookie(request.headers)) return respond(204, 'skipped:preview');
 
@@ -107,14 +109,16 @@ export async function POST(request: NextRequest) {
   if (event.type === 'assessment_link' && route.routeKey !== 'assessment') return respond(400, 'refused:invalid_payload');
 
   const ip = getTrustedClientIp(request, true);
-  if (ip) {
-    const byIp = checkScopedRateLimit('marketing-ip', ip, 120, 60_000);
-    if (!byIp.allowed) return respond(429, 'refused:rate_limited');
-  }
+  if (ip && !consumeMarketingLimit('ip', ip, 120, 60_000)) return respond(429, 'refused:rate_limited');
   const priorJourney = readJourneyCookie(request.headers);
-  if (priorJourney) {
-    const byJourney = checkScopedRateLimit('marketing-journey', priorJourney, 60, 60_000);
-    if (!byJourney.allowed) return respond(429, 'refused:rate_limited');
+  if (priorJourney && !consumeMarketingLimit('journey', priorJourney, 60, 60_000)) {
+    return respond(429, 'refused:rate_limited');
+  }
+  // Minting is what inflates cohort denominators, so new journeys have their
+  // own per-IP and per-instance caps.
+  if (!priorJourney) {
+    if (ip && !consumeMarketingLimit('new-journey-ip', ip, 30, 60 * 60_000)) return respond(429, 'refused:rate_limited');
+    if (!consumeMarketingLimit('new-journey-instance', 'all', 600, 60_000)) return respond(429, 'refused:rate_limited');
   }
 
   if (hasSupabaseAuthCookie(request.headers)) {

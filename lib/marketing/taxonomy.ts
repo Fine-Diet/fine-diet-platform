@@ -102,7 +102,7 @@ export function classifyRoute(rawPath: string): RouteClassification | null {
 const SEARCH_HOSTS = /(^|\.)(google|bing|duckduckgo|yahoo|ecosia|baidu|yandex|brave)\.[a-z.]+$/;
 const SOCIAL_HOSTS = /(^|\.)(facebook|instagram|t\.co|twitter|x|linkedin|pinterest|reddit|tiktok|youtube|threads|lnkd\.in)(\.[a-z.]+)?$/;
 const EMAIL_HOSTS = /(^|\.)(mail\.google|outlook\.live|mail\.yahoo|outlook\.office)\.[a-z.]+$/;
-const AI_HOSTS = /(^|\.)(chatgpt|openai|perplexity|claude|gemini|copilot\.microsoft)\.[a-z.]+$/;
+const AI_HOSTS = /(^|\.)(chatgpt|openai|perplexity|claude|gemini\.google|gemini|copilot\.microsoft)\.[a-z.]+$/;
 const HOST = /^[a-z0-9.-]{1,253}$/;
 
 export function categorizeReferrer(rawHost: string | null | undefined, siteHost: string | null): ReferrerCategory {
@@ -110,14 +110,16 @@ export function categorizeReferrer(rawHost: string | null | undefined, siteHost:
   const host = rawHost.trim().toLowerCase().replace(/^www\./, '');
   if (!HOST.test(host)) return 'other';
   if (siteHost && host === siteHost.toLowerCase().replace(/^www\./, '')) return 'internal';
-  if (SEARCH_HOSTS.test(host)) return 'search';
   if (EMAIL_HOSTS.test(host)) return 'email';
   if (AI_HOSTS.test(host)) return 'ai_agent';
+  if (SEARCH_HOSTS.test(host)) return 'search';
   if (SOCIAL_HOSTS.test(host)) return 'social';
   return 'other';
 }
 
 const UTM_TOKEN = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+/** Matches the marketing_events.campaign_key CHECK in 012. */
+const CAMPAIGN_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function normalizeUtm(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -158,7 +160,7 @@ export function classifyAcquisition(input: AcquisitionInput): Acquisition {
   const medium = normalizeUtm(input.utmMedium);
   const utmSource = normalizeUtm(input.utmSource);
   const campaign = normalizeUtm(input.utmCampaign);
-  const campaignKey = campaign && CAMPAIGN_KEYS.includes(campaign) ? campaign : null;
+  const campaignKey = campaign && CAMPAIGN_KEY.test(campaign) && CAMPAIGN_KEYS.includes(campaign) ? campaign : null;
 
   const fromUtm = sourceFromUtm(medium, utmSource);
   let source: MarketingSource;

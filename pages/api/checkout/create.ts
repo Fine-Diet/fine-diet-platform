@@ -129,7 +129,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
     // A URL is returned only after the durable attribution row exists.
     unpersistedSessionId = null;
-    await linkCheckoutToJourney(consentedJourneyFromHeaders(req.headers.cookie, req.headers['sec-gpc']), session.id);
+    await linkCheckoutToJourney(consentedJourneyFromHeaders(req.headers.cookie, req.headers['sec-gpc']), session.id, undefined, 800);
     return res.status(200).json({ url: session.url });
   } catch (error) {
     if (unpersistedSessionId) {

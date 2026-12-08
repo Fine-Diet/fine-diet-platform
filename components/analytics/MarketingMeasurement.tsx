@@ -26,7 +26,7 @@ export function MarketingMeasurement() {
   const [open, setOpen] = useState(false);
   const [gpc, setGpc] = useState(false);
   const [saving, setSaving] = useState(false);
-  const firstViewSent = useRef(false);
+  const lastTrackedPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -44,11 +44,14 @@ export function MarketingMeasurement() {
 
   useEffect(() => {
     if (!enabled || choice !== 'granted' || !router.isReady) return;
-    if (!firstViewSent.current) {
-      firstViewSent.current = true;
-      trackPageView(true);
-    }
-    const onRoute = () => trackPageView(false);
+    const track = (isFirstOfPageLoad: boolean) => {
+      const path = window.location.pathname;
+      if (path === lastTrackedPath.current) return;
+      lastTrackedPath.current = path;
+      trackPageView(isFirstOfPageLoad);
+    };
+    track(lastTrackedPath.current === null);
+    const onRoute = () => track(false);
     router.events.on('routeChangeComplete', onRoute);
     return () => router.events.off('routeChangeComplete', onRoute);
   }, [enabled, choice, router.isReady, router.events]);
@@ -68,6 +71,7 @@ export function MarketingMeasurement() {
     setSaving(true);
     const saved = await saveConsent(next);
     setSaving(false);
+    if (saved !== 'granted') lastTrackedPath.current = null;
     setChoice(saved ?? readBrowserConsent());
     setOpen(false);
   }, []);

@@ -58,6 +58,13 @@ describe('classifyAcquisition', () => {
     expect(classifyAcquisition({ utmCampaign: 'jane.doe@example.com', siteHost: site }).campaignKey).toBeNull();
   });
 
+  it('classifies webmail and Google AI hosts before generic search', () => {
+    expect(categorizeReferrer('mail.google.com', site)).toBe('email');
+    expect(categorizeReferrer('outlook.live.com', site)).toBe('email');
+    expect(categorizeReferrer('gemini.google.com', site)).toBe('ai_agent');
+    expect(categorizeReferrer('www.google.com', site)).toBe('search');
+  });
+
   it('reduces malformed referrer hosts to other', () => {
     expect(categorizeReferrer('user:pass@host', site)).toBe('other');
     expect(categorizeReferrer('', site)).toBe('none');
