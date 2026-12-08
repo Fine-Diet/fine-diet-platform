@@ -324,4 +324,64 @@ describe('POST /api/analytics/consent', () => {
     expect((await postConsent(consentRequest('granted', { origin: 'https://evil.example' }))).status).toBe(403);
     expect((await postConsent(consentRequest('maybe'))).status).toBe(400);
   });
+
+  describe('production ingress', () => {
+    const edgeSecret = 'edge-test-secret-0123456789abcdef';
+    const mutableEnv = process.env as unknown as Record<string, string | undefined>;
+    const priorEnv = process.env.NODE_ENV;
+    const priorSecret = process.env.ACQUISITION_EDGE_SECRET;
+
+    afterEach(() => {
+      if (priorEnv === undefined) delete mutableEnv.NODE_ENV;
+      else mutableEnv.NODE_ENV = priorEnv;
+      if (priorSecret === undefined) delete process.env.ACQUISITION_EDGE_SECRET;
+      else process.env.ACQUISITION_EDGE_SECRET = priorSecret;
+    });
+
+    function productionConsent(choice: string, headers: Record<string, string> = {}, secret?: string) {
+      mutableEnv.NODE_ENV = 'production';
+      if (secret === undefined) delete process.env.ACQUISITION_EDGE_SECRET;
+      else process.env.ACQUISITION_EDGE_SECRET = secret;
+      return postConsent(consentRequest(choice, headers));
+    }
+
+    it('fails closed before setting a cookie when the edge secret is missing or wrong', async () => {
+      const missing = await productionConsent('granted', { cookie: `fd_aj=${JOURNEY}` });
+      expect(missing.status).toBe(503);
+      expect(missing.headers.get('x-fd-measurement')).toBe('refused:ingress');
+      expect(setCookies(missing)).toEqual([]);
+
+      const wrong = await productionConsent('granted', { 'x-fd-edge-auth': 'wrong', cookie: `fd_aj=${JOURNEY}` }, edgeSecret);
+      expect(wrong.status).toBe(403);
+      expect(wrong.headers.get('x-fd-measurement')).toBe('refused:ingress');
+      expect(setCookies(wrong)).toEqual([]);
+    });
+
+    it('keeps same-origin grant, withdrawal, and Global Privacy Control once the edge matches', async () => {
+      const granted = await productionConsent('granted', { 'x-fd-edge-auth': edgeSecret }, edgeSecret);
+      expect(granted.status).toBe(200);
+      expect(await granted.json()).toEqual({ choice: 'granted', gpc: false });
+      expect(setCookies(granted)[0]).toMatch(/^fd_analytics_consent=granted; Path=\/; Max-Age=15552000; SameSite=Lax; Secure$/);
+
+      const withdrawn = await productionConsent('denied', {
+        'x-fd-edge-auth': edgeSecret,
+        cookie: `fd_analytics_consent=granted; fd_aj=${JOURNEY}; fd_as=${SESSION}`,
+      }, edgeSecret);
+      const cookies = setCookies(withdrawn);
+      expect(cookies.find((cookie) => cookie.startsWith('fd_analytics_consent='))).toMatch(/=denied/);
+      expect(cookies.find((cookie) => cookie.startsWith('fd_aj='))).toMatch(/^fd_aj=; Path=\/; Max-Age=0; SameSite=Lax; HttpOnly; Secure$/);
+      expect(cookies.find((cookie) => cookie.startsWith('fd_as='))).toMatch(/^fd_as=; Path=\/; Max-Age=0; SameSite=Lax; HttpOnly; Secure$/);
+
+      const gpc = await productionConsent('granted', { 'x-fd-edge-auth': edgeSecret, 'sec-gpc': '1' }, edgeSecret);
+      expect(await gpc.json()).toEqual({ choice: 'denied', gpc: true });
+      expect(setCookies(gpc).some((cookie) => cookie.startsWith('fd_aj=; Path=/; Max-Age=0'))).toBe(true);
+
+      const crossOrigin = await productionConsent('granted', {
+        'x-fd-edge-auth': edgeSecret,
+        origin: 'https://evil.example',
+      }, edgeSecret);
+      expect(crossOrigin.status).toBe(403);
+      expect(setCookies(crossOrigin)).toEqual([]);
+    });
+  });
 });
