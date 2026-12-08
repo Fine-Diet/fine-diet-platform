@@ -10,7 +10,8 @@ function formatRatio(value: number | null): string {
   return `${Math.round(value * 1000) / 10}%`;
 }
 
-function moneyOrCount(row: { topic: string; value: number | null }): string {
+function moneyOrCount(row: { topic: string; state?: string; value: number | null }): string {
+  if (row.state === 'no_records') return 'No records';
   if (row.value == null) return 'Unavailable';
   if (/cash|charge|refund|dispute|processing|delivery|practitioner|contribution/i.test(row.topic)) {
     return formatCents(row.value);
@@ -199,14 +200,14 @@ function Overview({ view }: { view: OperationalView }) {
               headers={['Step', 'Mature journeys', 'Rate of mature cohort']}
               rows={[
                 ['Journeys started', count(view.marketing.cohort.mature), '—'],
-                ['Assessment completed', view.marketing.cohort.matureOutcomes?.assessmentCompleted ?? 'Unavailable', rate(view.marketing.cohort.rates.assessmentCompleted)],
-                ['Checkout started', view.marketing.cohort.matureOutcomes?.checkoutStarted ?? 'Unavailable', rate(view.marketing.cohort.rates.checkoutStarted)],
-                ['Checkout completed', view.marketing.cohort.matureOutcomes?.checkoutCompleted ?? 'Unavailable', rate(view.marketing.cohort.rates.checkoutCompleted)],
-                ['Paid (stored Stripe charge)', view.marketing.cohort.matureOutcomes?.paidVerified ?? 'Unavailable', rate(view.marketing.cohort.rates.paidVerified)],
+                ['Assessment completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.assessmentCompleted), rate(view.marketing.cohort.rates.assessmentCompleted)],
+                ['Attributed checkout started', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutStarted), rate(view.marketing.cohort.rates.checkoutStarted)],
+                ['Attributed checkout completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutCompleted), rate(view.marketing.cohort.rates.checkoutCompleted)],
+                ['Verified paid conversion', 'Unavailable', 'Unavailable'],
               ]}
             />
           </div>
-          <p className="mt-2 text-xs text-brand-700">Same source as Traffic & conversion. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
+          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. Verified paid conversion stays unavailable until a captured provider charge is stored. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
         </Card>
       ) : (
       <Card title="Funnel (fixture)">
@@ -233,6 +234,9 @@ function Overview({ view }: { view: OperationalView }) {
           ])}
         />
         <p className="mt-2 text-xs text-brand-700">{view.intelligence.partnerAttributionReason}</p>
+        {view.trafficSource === 'measured' && (
+          <p className="mt-2 text-xs text-brand-700">Checkout started and Checkout completed are total checkout_events activity, the same counts as the cards above. Attributed rows are first-touch journeys. Verified paid conversion stays unavailable.</p>
+        )}
       </Card>
       <Card title="Offer reports">
         <SimpleTable
@@ -432,6 +436,12 @@ function rate(value: number | null): string {
   return value == null ? 'No mature cohort' : formatRatio(value);
 }
 
+function outcomeCount(marketing: MarketingView, value: number | null | undefined): string {
+  if (marketing.state === 'no_records') return 'No records';
+  if (marketing.state !== 'measured' || value == null) return 'Unavailable';
+  return String(value);
+}
+
 function MarketingStateNote({ marketing }: { marketing: MarketingView }) {
   const period = marketing.period ? `${marketing.period.from} through ${marketing.period.to} (America/Chicago)` : 'No period';
   return (
@@ -463,7 +473,7 @@ function CohortTable({ rows, label, keyLabel = (key) => key }: { rows: Marketing
         row.assessmentStarted,
         row.checkoutStarted,
         row.checkoutCompleted,
-        row.paidVerified,
+        'Unavailable',
         rate(row.rates.checkoutCompleted),
       ])}
     />
@@ -490,13 +500,14 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
           rows={[
             ['Assessment started', cohort.matureOutcomes?.assessmentStarted ?? 'Unavailable', rate(cohort.rates.assessmentStarted), cohort.immatureOutcomesSoFar?.assessmentStarted ?? 'Unavailable'],
             ['Assessment completed', cohort.matureOutcomes?.assessmentCompleted ?? 'Unavailable', rate(cohort.rates.assessmentCompleted), cohort.immatureOutcomesSoFar?.assessmentCompleted ?? 'Unavailable'],
-            ['Checkout started', cohort.matureOutcomes?.checkoutStarted ?? 'Unavailable', rate(cohort.rates.checkoutStarted), cohort.immatureOutcomesSoFar?.checkoutStarted ?? 'Unavailable'],
-            ['Checkout completed', cohort.matureOutcomes?.checkoutCompleted ?? 'Unavailable', rate(cohort.rates.checkoutCompleted), cohort.immatureOutcomesSoFar?.checkoutCompleted ?? 'Unavailable'],
-            ['Paid (stored Stripe charge)', cohort.matureOutcomes?.paidVerified ?? 'Unavailable', rate(cohort.rates.paidVerified), cohort.immatureOutcomesSoFar?.paidVerified ?? 'Unavailable'],
+            ['Attributed checkout started', outcomeCount(marketing, cohort.matureOutcomes?.checkoutStarted), rate(cohort.rates.checkoutStarted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutStarted)],
+            ['Attributed checkout completed', outcomeCount(marketing, cohort.matureOutcomes?.checkoutCompleted), rate(cohort.rates.checkoutCompleted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutCompleted)],
+            ['Verified paid conversion', 'Unavailable', 'Unavailable', 'Unavailable'],
           ]}
         />
         <p className="mt-2 text-xs text-brand-700">
           Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.
+          Verified paid conversion stays unavailable until a captured provider charge is stored. This is not zero.
           Returning journeys: {count(cohort.returning)}. Journeys touched by more than one source: {count(cohort.assisted)}.
           Completed checkouts from single-source journeys: {count(cohort.checkoutCompletedDirect)}; from multi-source journeys: {count(cohort.checkoutCompletedAssisted)}.
         </p>
