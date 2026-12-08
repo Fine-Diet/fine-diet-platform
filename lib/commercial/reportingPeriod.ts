@@ -40,6 +40,24 @@ function pad(value: number): string {
  * Calendar day from a driver DATE. UTC midnight stays on that UTC day.
  * Local midnight, used by some drivers east of UTC, stays on the local day.
  */
+/**
+ * A driver timestamptz may arrive as a Date. Server props need a UTC ISO
+ * string. Null stays null. An invalid or non-timestamp value is rejected
+ * instead of being coerced into a string.
+ */
+export function driverTimestamp(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new Error('measurement freshness is not a valid timestamp');
+    return value.toISOString();
+  }
+  if (typeof value === 'string') {
+    if (Number.isNaN(Date.parse(value))) throw new Error('measurement freshness is not a valid timestamp');
+    return new Date(value).toISOString();
+  }
+  throw new Error('measurement freshness is not a timestamp');
+}
+
 export function calendarDayFromDriver(value: Date | string | null): string | null {
   if (value == null) return null;
   if (typeof value === 'string') return value.slice(0, 10);

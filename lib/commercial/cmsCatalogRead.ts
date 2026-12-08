@@ -1,6 +1,6 @@
 import type { CmsCatalogOffer } from '@/lib/commercial/catalogReconciliation';
 import { buildMeasuredReport, type CountRow, type MeasuredInputs } from '@/lib/commercial/measuredReport';
-import type { PeriodFilter } from '@/lib/commercial/reportingPeriod';
+import { driverTimestamp, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
 import { queryOperational } from '@/lib/commercial/store/postgresStore';
 
 interface OfferSql {
@@ -50,7 +50,7 @@ interface RenewalSql {
 }
 
 interface FreshSql {
-  fresh_at: string | null;
+  fresh_at: Date | string | null;
 }
 
 interface AcquisitionSql {
@@ -238,7 +238,7 @@ export async function readMeasuredInputs(period: PeriodFilter = {}): Promise<Mea
 
 async function latest(sql: string, params: Array<string | null>): Promise<string | null> {
   const rows = await queryOperational<FreshSql>(sql, params);
-  return rows[0]?.fresh_at ?? null;
+  return driverTimestamp(rows[0]?.fresh_at ?? null);
 }
 
 export async function readMeasuredReport(period: PeriodFilter = {}) {

@@ -1,5 +1,5 @@
 import type { MeasuredMetric } from '@/lib/commercial/measuredReport';
-import { chicagoDay, isDayKey, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
+import { calendarDayFromDriver, chicagoDay, isDayKey, type PeriodFilter } from '@/lib/commercial/reportingPeriod';
 
 /**
  * Consented first-party traffic and first-touch cohort conversion, read from
@@ -187,6 +187,14 @@ export function marketingNotQueried(reason: string): MarketingReport {
 
 type Raw = Record<string, any>;
 
+function reportDay(value: unknown): string | null {
+  if (value == null) return null;
+  if (!(value instanceof Date) && typeof value !== 'string') throw new Error('report day is not a calendar day');
+  const day = calendarDayFromDriver(value);
+  if (!day || !isDayKey(day)) throw new Error('report day is not a calendar day');
+  return day;
+}
+
 function n(value: unknown): number {
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -216,7 +224,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
     return emptyReport('unavailable', 'The marketing report function returned no result.', period);
   }
   const history = {
-    rawRetainedFromDay: raw.history?.raw_retained_from_day ?? null,
+    rawRetainedFromDay: reportDay(raw.history?.raw_retained_from_day ?? null),
     cohortComplete: raw.history?.cohort_complete !== false,
     activityComplete: raw.history?.activity_complete !== false,
   };
@@ -234,12 +242,12 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   const report = emptyReport('measured', '', period);
   report.history = history;
   report.windowDays = n(raw.window_days) || 30;
-  report.asOfDay = raw.as_of_day ?? null;
-  report.measurementStartDay = raw.measurement_start_day ?? null;
-  report.freshAtDay = raw.fresh_at_day ?? null;
+  report.asOfDay = reportDay(raw.as_of_day ?? null);
+  report.measurementStartDay = reportDay(raw.measurement_start_day ?? null);
+  report.freshAtDay = reportDay(raw.fresh_at_day ?? null);
 
   const activity = raw.activity ?? {};
-  const byDay = (activity.by_day ?? []).map((row: Raw) => ({ day: String(row.day), pageViews: n(row.page_views), sessions: n(row.sessions) }));
+  const byDay = (activity.by_day ?? []).map((row: Raw) => ({ day: reportDay(row.day) ?? '', pageViews: n(row.page_views), sessions: n(row.sessions) }));
   const weeks = new Map<string, number>();
   for (const row of byDay) weeks.set(weekStart(row.day), (weeks.get(weekStart(row.day)) ?? 0) + row.pageViews);
   report.activity = {
@@ -285,7 +293,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   }
 
   report.cohortByDay = (raw.cohort_by_day ?? []).map((row: Raw) => ({
-    day: String(row.day),
+    day: reportDay(row.day) ?? '',
     journeys: n(row.journeys),
     mature: n(row.mature),
     checkoutCompleted: n(row.checkout_completed),

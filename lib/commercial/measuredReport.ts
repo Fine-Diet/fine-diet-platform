@@ -1,3 +1,5 @@
+import { driverTimestamp } from '@/lib/commercial/reportingPeriod';
+
 export type MeasuredState = 'measured' | 'measured_zero' | 'no_records' | 'unavailable' | 'not_instrumented';
 
 export interface MeasuredMetric {
@@ -51,7 +53,8 @@ export interface MeasuredInputs {
   renewalStored: number | null;
   renewalRenewed: number | null;
   acquisitionRecorded?: number | null;
-  freshness?: Record<string, string | null>;
+  /** Driver timestamps may still be Date objects. buildMeasuredReport normalizes them. */
+  freshness?: Record<string, Date | string | null>;
   gaps?: SourceGapReport;
 }
 
@@ -130,7 +133,7 @@ export function buildMeasuredReport(input: MeasuredInputs): MeasuredReport {
 }
 
 function fresh(input: MeasuredInputs, key: string): string | null {
-  return input.freshness?.[key] ?? null;
+  return driverTimestamp(input.freshness?.[key] ?? null);
 }
 
 function owned(
