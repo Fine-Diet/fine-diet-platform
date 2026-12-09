@@ -145,24 +145,61 @@ async function start() {
     req.pipe(outgoing);
   });
   gatewayUrl=await listen(gateway); serviceClient=client('service_role');
+  const findCharge=(id)=>{
+    for(const fixture of snapshots.values()) {
+      if(fixture.charge&&fixture.charge.id===id) return {fixture,charge:fixture.charge};
+      if(fixture.charges&&fixture.charges[id]) return {fixture,charge:fixture.charges[id]};
+    }
+    return null;
+  };
+  const findInvoice=(id)=>{
+    for(const fixture of snapshots.values()) {
+      if(fixture.invoice&&fixture.invoice.id===id) return {fixture,invoice:fixture.invoice};
+      const extra=(fixture.extraInvoices||[]).find(invoice=>invoice.id===id);
+      if(extra) return {fixture,invoice:extra};
+    }
+    return null;
+  };
   provider=http.createServer((req,res)=>{
     const url=new URL(req.url,'http://127.0.0.1');providerTraffic.push(url.pathname);
     if(req.method!=='GET') return json(res,405,{error:{type:'invalid_request_error',message:'No fixture mutations'}});
-    const segments=url.pathname.split('/');
+    const segments=url.pathname.split('/').filter(Boolean);
+    if(segments[0]==='v1' && segments[1]==='invoices' && segments.length===3) {
+      const found=findInvoice(segments[2]);
+      if(!found) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
+      if(found.fixture.invoiceFailure||found.fixture.providerFailure) return json(res,503,{error:{type:'api_error',message:'Simulated invoice outage'}});
+      return json(res,200,found.invoice);
+    }
+    if(url.pathname==='/v1/invoice_payments') {
+      const found=findInvoice(url.searchParams.get('invoice'));
+      if(!found) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
+      const payments=found.invoice.payments||{data:[],has_more:false};
+      return json(res,200,{object:'list',data:payments.data||[],has_more:payments.has_more===true,url:'/v1/invoice_payments'});
+    }
     let fixture;
-    if(url.pathname.startsWith('/v1/checkout/sessions/')) fixture=[...snapshots.values()].find(f=>f.session.id===segments.at(-1));
+    if(url.pathname.startsWith('/v1/checkout/sessions/')) fixture=[...snapshots.values()].find(f=>f.session&&f.session.id===segments.at(-1));
     else if(url.pathname.startsWith('/v1/subscriptions/')) fixture=snapshots.get(segments.at(-1));
-    else if(url.pathname.startsWith('/v1/payment_intents/')) fixture=[...snapshots.values()].find(f=>f.paymentIntent&&f.paymentIntent.id===segments.at(-1));
-    else if(url.pathname.startsWith('/v1/charges/')) fixture=[...snapshots.values()].find(f=>f.charge&&f.charge.id===segments.at(-1));
+    else if(url.pathname.startsWith('/v1/payment_intents/')) {
+      const intentId=segments.at(-1);
+      const owner=[...snapshots.values()].find(f=>(f.paymentIntent&&f.paymentIntent.id===intentId)||(f.paymentIntents&&f.paymentIntents[intentId]));
+      if(!owner) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
+      if(owner.providerFailure) return json(res,503,{error:{type:'api_error',message:'Simulated provider outage'}});
+      return json(res,200,owner.paymentIntent&&owner.paymentIntent.id===intentId?owner.paymentIntent:owner.paymentIntents[intentId]);
+    }
+    else if(url.pathname.startsWith('/v1/charges/')) {
+      const found=findCharge(segments.at(-1));
+      if(!found) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
+      if(found.fixture.providerFailure) return json(res,503,{error:{type:'api_error',message:'Simulated provider outage'}});
+      if(found.fixture.chargeFailure) return json(res,503,{error:{type:'api_error',message:'Simulated charge outage'}});
+      if(found.fixture.failedChargeIds&&found.fixture.failedChargeIds.includes(found.charge.id)) return json(res,503,{error:{type:'api_error',message:'Simulated charge outage'}});
+      return json(res,200,found.charge);
+    }
     else if(url.pathname==='/v1/invoices') fixture=snapshots.get(url.searchParams.get('subscription'));
     if(!fixture) return json(res,404,{error:{type:'invalid_request_error',message:'Unknown fixture'}});
-    if(fixture.chargeFailure && url.pathname.startsWith('/v1/charges/')) return json(res,503,{error:{type:'api_error',message:'Simulated charge outage'}});
     if(fixture.providerFailure) return json(res,503,{error:{type:'api_error',message:'Simulated provider outage'}});
     if(url.pathname.startsWith('/v1/checkout/sessions/')) return json(res,200,fixture.session);
     if(url.pathname.startsWith('/v1/subscriptions/')) return json(res,200,fixture.subscription);
-    if(url.pathname.startsWith('/v1/payment_intents/')) return json(res,200,fixture.paymentIntent);
-    if(url.pathname.startsWith('/v1/charges/')) return json(res,200,fixture.charge);
-    return json(res,200,{object:'list',data:fixture.paidInvoices,has_more:false,url:'/v1/invoices'});
+    return json(res,200,{object:'list',data:fixture.paidInvoices||[],has_more:fixture.invoiceListHasMore===true,url:'/v1/invoices'});
   });
   const providerUrl=new URL(await listen(provider));
   stripe=new Stripe('sk_test_local_fixture_only',{host:providerUrl.hostname,port:Number(providerUrl.port),
@@ -573,14 +610,243 @@ async function main() {
     process.env.STRIPE_ATOMIC_FULFILLMENT='1';
     await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
   }
-  const groups=await pool.query(`SELECT checkout_session_id, count(*)::int AS n, sum(amount_cents)::int AS cents FROM public.commercial_amount_facts WHERE kind='charge' GROUP BY checkout_session_id`);
+  const immediate=await seed();
+  assert.equal((await deliver(eventFor(immediate))).status,200);
+  assertActive(await readState(immediate));
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[immediate.sessionId])).rows[0].n,0);
+  const armed=armInvoice(immediate,{amountCaptured:2499});
+  const decoyCharge=coverWithDecoy(immediate);
+  const immediateEvent=eventFor(immediate,'invoice.paid');
+  const immediateRoutes=providerTraffic.length;
+  assert.equal((await deliver(immediateEvent)).status,200);
+  const immediateRow=(await pool.query('SELECT count(*)::int AS n, max(amount_cents)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[armed.ch])).rows[0];
+  assert.equal(immediateRow.n,1);assert.equal(immediateRow.amount,2499);assert.equal(immediateRow.session,immediate.sessionId);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[decoyCharge])).rows[0].n,0);
+  const immediateTraffic=providerTraffic.slice(immediateRoutes);
+  assert(immediateTraffic.includes(`/v1/invoices/${armed.invoiceId}`));
+  assert(immediateTraffic.includes(`/v1/charges/${armed.ch}`));
+  assert(!immediateTraffic.includes(`/v1/charges/${decoyCharge}`));
+  const immediateState=await readState(immediate);
+  assert.equal(immediateState.grants.length,1);assert.equal(immediateState.checkout,1);
+  assert.equal((await deliver(immediateEvent)).body.duplicate,true);
+  assert.deepEqual(await readState(immediate),immediateState);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[armed.ch])).rows[0].n,1);
+  pass('immediate subscription invoice stores captured cents on the original checkout and redelivery does not grant again');
+
+  const trialFirst=await seed();
+  trialFirst.session.payment_status='no_payment_required';
+  trialFirst.subscription.status='trialing';
+  trialFirst.subscription.trial_end=Math.floor(Date.now()/1000)+86400;
+  assert.equal((await deliver(eventFor(trialFirst))).status,200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[trialFirst.sessionId])).rows[0].n,0);
+  trialFirst.subscription.status='active';
+  const zeroInvoice={id:`in_zero_${trialFirst.id.replace(/-/g,'')}`,object:'invoice',status:'paid',amount_paid:0,livemode:false,customer:trialFirst.customer,created:Math.floor(Date.now()/1000)-86400,currency:'usd',billing_reason:'subscription_create',parent:trialFirst.invoice.parent,payments:{object:'list',has_more:false,data:[]}};
+  const firstPaid=armInvoice(trialFirst,{billingReason:'subscription_cycle',invoiceId:`in_first_${trialFirst.id.replace(/-/g,'')}`,extraInvoices:[zeroInvoice]});
+  const trialEvent=eventFor(trialFirst,'invoice.paid');
+  assert.equal((await deliver(trialEvent)).status,200);
+  const trialRow=(await pool.query('SELECT count(*)::int AS n, max(amount_cents)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[firstPaid.ch])).rows[0];
+  assert.equal(trialRow.n,1);assert.equal(trialRow.amount,2499);assert.equal(trialRow.session,trialFirst.sessionId);
+  assert.equal((await readState(trialFirst)).grants.length,1);
+  const firstInvoice=structuredClone(trialFirst.invoice);
+  const firstCharge=structuredClone(trialFirst.charge);
+  const firstIntent=structuredClone(trialFirst.paymentIntent);
+  const cycleArm=armInvoice(trialFirst,{billingReason:'subscription_cycle',suffix:`${trialFirst.id}renew`,invoiceId:`in_renew_${trialFirst.id.replace(/-/g,'')}`,extraInvoices:[firstInvoice],earlierCharge:firstCharge,earlierIntent:firstIntent});
+  const renewalEvent=eventFor(trialFirst,'invoice.paid');
+  assert.equal((await deliver(renewalEvent)).status,200);
+  const renewalRow=(await pool.query('SELECT count(*)::int AS n, max(amount_cents)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[cycleArm.ch])).rows[0];
+  assert.equal(renewalRow.n,1);assert.equal(renewalRow.amount,2499);assert.equal(renewalRow.session,null);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[trialFirst.sessionId])).rows[0].n,1);
+  assert.equal((await readState(trialFirst)).grants.length,1);
+  assert.equal((await deliver(renewalEvent)).body.duplicate,true);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[cycleArm.ch])).rows[0].n,1);
+  pass('first payment after a zero trial stays on the checkout, and the next cycle is renewal cash without a second grant');
+
+  const delayed=await seed();
+  assert.equal((await deliver(eventFor(delayed))).status,200);
+  const earlierChargeId=`ch_earlier_${delayed.id.replace(/-/g,'')}`;
+  const earlierIntentId=`pi_earlier_${delayed.id.replace(/-/g,'')}`;
+  const earlierInvoice={id:`in_earlier_${delayed.id.replace(/-/g,'')}`,object:'invoice',status:'paid',amount_paid:2499,livemode:false,customer:delayed.customer,created:Math.floor(Date.now()/1000)-86400,currency:'usd',billing_reason:'subscription_create',parent:delayed.invoice.parent,payments:{object:'list',has_more:false,data:[{id:`inpay_earlier_${delayed.id.replace(/-/g,'')}`,object:'invoice_payment',status:'paid',payment:{type:'payment_intent',payment_intent:earlierIntentId}}]}};
+  const delayedArm=armInvoice(delayed,{billingReason:'subscription_cycle',suffix:`${delayed.id}late`,invoiceId:`in_late_${delayed.id.replace(/-/g,'')}`,extraInvoices:[earlierInvoice],earlierCharge:{id:earlierChargeId,object:'charge',livemode:false,customer:delayed.customer,payment_intent:earlierIntentId,status:'succeeded',captured:true,paid:true,amount:2499,amount_captured:2499,currency:'usd',created:Math.floor(Date.now()/1000)-86400},earlierIntent:{id:earlierIntentId,object:'payment_intent',livemode:false,customer:delayed.customer,latest_charge:earlierChargeId},failedChargeIds:[earlierChargeId]});
+  const delayedEvent=eventFor(delayed,'invoice.paid');
+  assert.equal((await deliver(delayedEvent)).status,500);
+  assert.equal((await readState(delayed)).grants.length,1);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[delayedArm.ch])).rows[0].n,0);
+  delayed.failedChargeIds=[];
+  assert.equal((await deliver(delayedEvent)).status,200);
+  const delayedRow=(await pool.query('SELECT count(*)::int AS n, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[delayedArm.ch])).rows[0];
+  assert.equal(delayedRow.n,1);assert.equal(delayedRow.session,null);
+  assert.equal((await readState(delayed)).grants.length,1);
+  pass('an unproven earlier invoice retries, then the recovered cycle is stored as renewal cash');
+
+  await pool.query('REVOKE INSERT, UPDATE ON TABLE public.commercial_amount_facts FROM commercial_runtime');
+  const blockedInvoice=await seed();
+  assert.equal((await deliver(eventFor(blockedInvoice))).status,200);
+  const blockedArm=armInvoice(blockedInvoice,{billingReason:'subscription_create'});
+  const blockedInvoiceEvent=eventFor(blockedInvoice,'invoice.paid');
+  assert.equal((await deliver(blockedInvoiceEvent)).status,500);
+  const blockedInvoiceState=await readState(blockedInvoice);
+  assert.equal(blockedInvoiceState.grants.length,1);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[blockedArm.ch])).rows[0].n,0);
+  assert.equal((await deliver(blockedInvoiceEvent)).status,500);
+  assert.deepEqual(await readState(blockedInvoice),blockedInvoiceState);
+  await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
+  assert.equal((await deliver(blockedInvoiceEvent)).status,200);
+  const blockedInvoiceRow=(await pool.query('SELECT count(*)::int AS n, max(amount_cents)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[blockedArm.ch])).rows[0];
+  assert.equal(blockedInvoiceRow.n,1);assert.equal(blockedInvoiceRow.amount,2499);assert.equal(blockedInvoiceRow.session,blockedInvoice.sessionId);
+  assert.deepEqual(await readState(blockedInvoice),blockedInvoiceState);
+  pass('a failed invoice write stays retryable and the recovered redelivery stores it once');
+
+  const mismatchInvoice=await seed();
+  assert.equal((await deliver(eventFor(mismatchInvoice))).status,200);
+  armInvoice(mismatchInvoice,{invoiceCustomer:'cus_OtherFixture'});
+  assert.equal((await deliver(eventFor(mismatchInvoice,'invoice.paid'))).status,200);
+  assert.equal((await readState(mismatchInvoice)).grants.length,1);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[mismatchInvoice.sessionId])).rows[0].n,0);
+  pass('invoice customer mismatch stores nothing and does not grant again');
+
+  const ambiguous=await seed();
+  assert.equal((await deliver(eventFor(ambiguous))).status,200);
+  const ambiguousArm=armInvoice(ambiguous);
+  ambiguous.invoice.payments={object:'list',has_more:false,data:[
+    {id:'inpay_one',object:'invoice_payment',status:'paid',payment:{type:'payment_intent',payment_intent:ambiguousArm.pi}},
+    {id:'inpay_two',object:'invoice_payment',status:'paid',payment:{type:'payment_intent',payment_intent:'pi_other_fixture'}},
+  ]};
+  ambiguous.paidInvoices=[ambiguous.invoice];
+  assert.equal((await deliver(eventFor(ambiguous,'invoice.paid'))).status,200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[ambiguousArm.ch])).rows[0].n,0);
+  assert.equal((await readState(ambiguous)).grants.length,1);
+  pass('two paid invoice payment intents are not guessed into one charge');
+
+  delete process.env.FD_VERIFIED_CHARGE_LEDGER;
+  const quiet=await seed();
+  assert.equal((await deliver(eventFor(quiet))).status,200);
+  armInvoice(quiet);
+  const quietEvent=eventFor(quiet,'invoice.paid');
+  const quietMark=providerTraffic.length;
+  assert.equal((await deliver(quietEvent)).status,200);
+  const quietRoutes=providerTraffic.slice(quietMark);
+  assert(!quietRoutes.some(route=>route===`/v1/invoices/${quiet.invoice.id}`||route==='/v1/invoice_payments'||route.startsWith('/v1/charges/')||route.startsWith('/v1/payment_intents/')));
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[quiet.sessionId])).rows[0].n,0);
+  const quietAgain=providerTraffic.length;
+  assert.equal((await deliver(quietEvent)).body.duplicate,true);
+  assert.equal(providerTraffic.length,quietAgain);
+  process.env.FD_VERIFIED_CHARGE_LEDGER='on';
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE checkout_session_id=$1',[quiet.sessionId])).rows[0].n,0);
+  pass('flag-off invoice work does not read a payment, and enabling the flag does not replay it');
+
+  const bare=await seed();
+  assert.equal((await deliver(eventFor(bare))).status,200);
+  const bareArm=armInvoice(bare,{bare:true,billingReason:'subscription_create'});
+  assert.equal((await deliver(eventFor(bare,'invoice.paid'))).status,200);
+  const bareRow=(await pool.query('SELECT count(*)::int AS n, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[bareArm.ch])).rows[0];
+  assert.equal(bareRow.n,1);assert.equal(bareRow.session,bare.sessionId);
+  pass('a legacy invoice charge with no payment intent is accepted only from the invoice payment');
+
+  const loose=detachedPaidInvoice();
+  assert.equal((await deliver(eventFor(loose,'invoice.paid'))).status,200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[loose.charge.id])).rows[0].n,0);
+  pass('a subscription invoice with no durable purchase is not stored as collected cash');
+
+  process.env.FD_STRIPE_HTTP_LEGACY_STUB='allow';
+  process.env.STRIPE_ATOMIC_FULFILLMENT='0';
+  try {
+    await pool.query('REVOKE INSERT, UPDATE ON TABLE public.commercial_amount_facts FROM commercial_runtime');
+    const legacyInvoice=await seed();
+    assert.equal((await deliver(eventFor(legacyInvoice))).status,200);
+    const beforeInvoice=await readState(legacyInvoice);
+    const legacyArm=armInvoice(legacyInvoice,{billingReason:'subscription_create'});
+    const legacyInvoiceEvent=eventFor(legacyInvoice,'invoice.paid');
+    assert.equal((await deliver(legacyInvoiceEvent)).status,500);
+    const afterFailure=await readState(legacyInvoice);
+    assert.equal(afterFailure.grants.length,1);
+    assert.equal(afterFailure.grants[0].id,beforeInvoice.grants[0].id);
+    assert.equal(afterFailure.checkout,beforeInvoice.checkout);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[legacyArm.ch])).rows[0].n,0);
+    await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
+    assert.equal((await deliver(legacyInvoiceEvent)).status,200);
+    const legacyInvoiceRow=(await pool.query('SELECT count(*)::int AS n, max(amount_cents)::int AS amount, max(checkout_session_id) AS session FROM public.commercial_amount_facts WHERE id=$1',[legacyArm.ch])).rows[0];
+    assert.equal(legacyInvoiceRow.n,1);assert.equal(legacyInvoiceRow.amount,2499);assert.equal(legacyInvoiceRow.session,legacyInvoice.sessionId);
+    assert.deepEqual(await readState(legacyInvoice),afterFailure);
+    assert.equal((await deliver(legacyInvoiceEvent)).body.duplicate,true);
+    assert.deepEqual(await readState(legacyInvoice),afterFailure);
+    pass('non-atomic invoice repair stores one charge and does not grant again');
+  } finally {
+    delete process.env.FD_STRIPE_HTTP_LEGACY_STUB;
+    process.env.STRIPE_ATOMIC_FULFILLMENT='1';
+    await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
+  }
+
+  const groups=await pool.query(`SELECT checkout_session_id, count(*)::int AS n, sum(amount_cents)::int AS cents FROM public.commercial_amount_facts WHERE kind='charge' AND checkout_session_id IS NOT NULL GROUP BY checkout_session_id`);
   assert(groups.rows.length>0);
   assert(groups.rows.every(group=>group.n===1 && group.cents>0));
-  pass('each linked checkout has one charge fact and its captured cents');
+  const renewalCash=await pool.query(`SELECT count(*)::int AS n, coalesce(sum(amount_cents),0)::int AS cents FROM public.commercial_amount_facts WHERE kind='charge' AND checkout_session_id IS NULL`);
+  assert(renewalCash.rows[0].n>=2);assert(renewalCash.rows[0].cents>0);
+  pass('each linked checkout has one charge fact and renewal cash stays unlinked');
 
   assert(providerTraffic.every(route=>route.startsWith('/v1/')));
   console.log(`RESULT: ${passed} application/PostgREST HTTP scenarios passed`);
   console.log('BOUNDARY: Stripe service is loopback-simulated; no hosted Auth, Checkout UI or external webhook delivery tested.');
+}
+function armInvoice(f, options={}) {
+  const now=Math.floor(Date.now()/1000);
+  const suffix=String(options.suffix||f.id).replace(/-/g,'');
+  const pi=options.paymentIntentId||`pi_${suffix}`;
+  const ch=options.chargeId||`ch_${suffix}`;
+  const amount=options.amount??2499;
+  const amountCaptured=options.amountCaptured??amount;
+  f.paymentIntent={id:pi,object:'payment_intent',livemode:false,customer:options.intentCustomer||f.customer,latest_charge:ch};
+  f.charge={id:ch,object:'charge',livemode:false,customer:options.chargeCustomer||f.customer,payment_intent:options.bare?null:pi,status:'succeeded',captured:true,paid:true,amount,amount_captured:amountCaptured,currency:'usd',created:options.created||now};
+  f.charges=f.charges||{};
+  f.charges[ch]=f.charge;
+  if(options.earlierCharge) f.charges[options.earlierCharge.id]=options.earlierCharge;
+  if(options.earlierIntent) {
+    f.paymentIntents=f.paymentIntents||{};
+    f.paymentIntents[options.earlierIntent.id]=options.earlierIntent;
+  }
+  const invoiceId=options.invoiceId||f.invoice.id;
+  f.invoice={
+    ...f.invoice,
+    id:invoiceId,
+    status:'paid',
+    amount_paid:options.amountPaid??amountCaptured,
+    amount_remaining:0,
+    billing_reason:options.billingReason||'subscription_create',
+    created:options.created||now,
+    customer:options.invoiceCustomer||f.customer,
+    livemode:false,
+    currency:'usd',
+    payments:options.payments||{object:'list',has_more:false,data:[{
+      id:`inpay_${suffix}`,object:'invoice_payment',status:'paid',
+      payment:options.bare?{type:'charge',charge:ch}:{type:'payment_intent',payment_intent:pi},
+    }]},
+  };
+  f.extraInvoices=options.extraInvoices||[];
+  f.paidInvoices=[f.invoice, ...f.extraInvoices];
+  f.invoiceListHasMore=options.listHasMore===true;
+  f.failedChargeIds=options.failedChargeIds||[];
+  return {pi,ch,invoiceId};
+}
+function coverWithDecoy(f) {
+  const id=`in_decoy_${f.id.replace(/-/g,'')}`;
+  const charge=`ch_decoy_${f.id.replace(/-/g,'')}`;
+  const decoy=structuredClone(f.invoice);
+  decoy.id=id;
+  decoy.amount_paid=99999;
+  decoy.payments={object:'list',has_more:false,data:[]};
+  delete decoy.charge;
+  if(decoy.lines&&Array.isArray(decoy.lines.data)) {
+    for(const line of decoy.lines.data) line.invoice=id;
+  }
+  f.subscription.latest_invoice=decoy;
+  return charge;
+}
+function detachedPaidInvoice() {
+  const suffix=randomUUID().replace(/-/g,'');
+  const sub=`sub_${suffix}`,customer=`cus_${suffix}`,pi=`pi_${suffix}`,ch=`ch_${suffix}`,now=Math.floor(Date.now()/1000);
+  const invoice={id:`in_${suffix}`,object:'invoice',status:'paid',amount_paid:2499,billing_reason:'subscription_create',customer,livemode:false,created:now,currency:'usd',parent:{type:'subscription_details',subscription_details:{subscription:sub}},payments:{object:'list',has_more:false,data:[{id:`inpay_${suffix}`,object:'invoice_payment',status:'paid',payment:{type:'payment_intent',payment_intent:pi}}]}};
+  const f={customer,sub,invoice,paidInvoices:[invoice],charge:{id:ch,object:'charge',livemode:false,customer,payment_intent:pi,status:'succeeded',captured:true,paid:true,amount:2499,amount_captured:2499,currency:'usd',created:now},paymentIntent:{id:pi,object:'payment_intent',livemode:false,customer,latest_charge:ch},subscription:{id:sub,object:'subscription',livemode:false,customer,status:'active',metadata:{},latest_invoice:{id:`in_latest_${suffix}`,status:'paid'},items:{object:'list',has_more:false,data:[]}}};
+  snapshots.set(sub,f);
+  return f;
 }
 async function seedCapturedPayment(options={}) {
   const id=randomUUID(),person=randomUUID(),suffix=id.replace(/-/g,'');

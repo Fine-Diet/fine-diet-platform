@@ -611,4 +611,82 @@ describe('012 marketing measurement on a disposable cluster', () => {
     await applySqlFile(db, RECONCILE);
     await db.query('DELETE FROM public.marketing_journeys WHERE journey_id = $1', [regressed]);
   });
+
+  test('captured cents stay outside the unchanged 30-day acquired-customer count', async () => {
+    await expect(asRole('commercial_runtime', () => db.query(
+      `SELECT public.marketing_measured_report('2026-08-01'::date, '2026-08-01'::date, NULL, NULL, NULL, NULL, NULL, 31, '2026-12-07T18:00:00Z'::timestamptz)`,
+    ))).rejects.toThrow(/window must be 1 to 30/);
+
+    const start = '2026-08-01T12:00:00Z';
+    async function payer(session: string, when: string, cents: number, source: string): Promise<void> {
+      const journey = uuid();
+      await record({ journey, session: uuid(), source });
+      expect(await linkCheckout(journey, session)).toBe('linked');
+      await backdate(journey, start);
+      await db.query(
+        `INSERT INTO public.stripe_offer_instances (offer_key, status, stripe_checkout_session_id, created_at)
+         VALUES ('fd-program', 'active', $1, $2)`,
+        [session, start],
+      );
+      await db.query(
+        `INSERT INTO public.checkout_events (event_type, stripe_checkout_session_id, created_at)
+         VALUES ('checkout_completed', $1, $2)`,
+        [session, start],
+      );
+      await db.query(
+        `INSERT INTO public.commercial_amount_facts
+         VALUES ($1, $1, $2, 'charge', $3, 'usd', $4, 'stripe_amount_ledger')`,
+        [`ch_${session}`, session, cents, when],
+      );
+    }
+
+    await payer('cs_test_covinside0001', '2026-08-30T12:00:00Z', 4900, 'organic');
+    await payer('cs_test_covinside0002', '2026-08-10T12:00:00Z', 2500, 'email');
+    await payer('cs_test_covboundary01', '2026-08-31T12:00:00Z', 4900, 'direct');
+    await payer('cs_test_covoutside001', '2026-09-01T12:00:00Z', 4900, 'organic');
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       VALUES ('ch_cov_same_session', 'ch_cov_same_session', 'cs_test_covinside0001', 'charge', 100, 'usd', '2026-08-20T12:00:00Z', 'stripe_amount_ledger')`,
+    );
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       VALUES ('ch_cs_test_covinside0001', 'ch_cs_test_covinside0001', 'cs_test_covother00001', 'charge', 1, 'usd', '2026-08-10T12:00:00Z', 'stripe_amount_ledger')
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await db.query(
+      `INSERT INTO public.stripe_offer_instances (offer_key, status, stripe_checkout_session_id, created_at)
+       VALUES ('fd-program', 'active', 'cs_test_covnoconsent', $1)`,
+      [start],
+    );
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       VALUES ('ch_cov_noconsent', 'ch_cov_noconsent', 'cs_test_covnoconsent', 'charge', 4900, 'usd', '2026-08-20T12:00:00Z', 'stripe_amount_ledger')`,
+    );
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       VALUES ('ch_cov_renewal', 'ch_cov_renewal', NULL, 'charge', 4900, 'usd', '2026-09-15T12:00:00Z', 'stripe_amount_ledger')`,
+    );
+
+    const measured = await report('2026-08-01', '2026-08-01');
+    expect(measured.cohort.journeys).toBe(4);
+    expect(measured.cohort.mature_outcomes.paid_verified).toBe(2);
+    expect(JSON.stringify(measured)).not.toMatch(/cs_test_cov|ch_cov/);
+    const kept = await db.query(
+      `SELECT amount_cents, checkout_session_id FROM public.commercial_amount_facts WHERE id = 'ch_cs_test_covinside0001'`,
+    );
+    expect(kept.rows[0]).toEqual({ amount_cents: 4900, checkout_session_id: 'cs_test_covinside0001' });
+    const cash = await db.query(
+      `SELECT
+         coalesce(sum(amount_cents) FILTER (WHERE checkout_session_id IS NOT NULL), 0)::int AS linked_cents,
+         coalesce(sum(amount_cents) FILTER (WHERE checkout_session_id IS NULL), 0)::int AS renewal_cents,
+         count(DISTINCT checkout_session_id)::int AS linked_checkouts
+       FROM public.commercial_amount_facts
+       WHERE id = ANY($1::text[])`,
+      [[
+        'ch_cs_test_covinside0001', 'ch_cs_test_covinside0002', 'ch_cs_test_covboundary01', 'ch_cs_test_covoutside001',
+        'ch_cov_same_session', 'ch_cov_noconsent', 'ch_cov_renewal',
+      ]],
+    );
+    expect(cash.rows[0]).toEqual({ linked_cents: 22200, renewal_cents: 4900, linked_checkouts: 5 });
+  });
 });

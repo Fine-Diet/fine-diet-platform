@@ -4,6 +4,7 @@
  * cannot insert a second amount. Trials, uncaptured charges, and
  * no-payment-required sessions never reach this insert.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
 
@@ -69,9 +70,9 @@ let pool: Pool | null = null;
 
 /**
  * A verified acquisition charge is a captured charge tied to the checkout
- * session that started it. A charge with no session can be a renewal or the
- * first invoice after a trial. Those are left unrecorded instead of being
- * classified by guesswork. Refunds and disputes stay on the risk-review path.
+ * session that started it. Subscription renewals are stored by the invoice
+ * planner without that session, so they remain cash and cannot become another
+ * paid_verified customer. Refunds and disputes stay on the risk-review path.
  */
 export function provenCheckoutCharge(
   charge: ProviderChargeSnapshot,
@@ -105,6 +106,89 @@ export function verifiedChargeFact(
     amountCents: charge.amount_captured,
     occurredAt: new Date(charge.created * 1000).toISOString(),
   };
+}
+
+/**
+ * Safe operator reference for one webhook delivery. It is not a provider id,
+ * a customer, or a payload. An operator can match it to the stored event id
+ * by comparing this prefix of sha256(event id).
+ */
+export function internalLedgerRef(eventId: string): string {
+  if (!eventId) return 'unknown';
+  return createHash('sha256').update(eventId).digest('hex').slice(0, 12);
+}
+
+export interface InvoicePaymentProof {
+  status: string;
+  type: string;
+  paymentIntentId: string | null;
+  chargeId: string | null;
+}
+
+export interface EarlierInvoiceProof {
+  /** Another invoice on this subscription has a proven positive captured charge. */
+  captured: boolean;
+  /** Another invoice may hold captured cash, but that charge is not proven yet. */
+  unproven: boolean;
+}
+
+export type InvoiceChargeRole = 'subscription_initial' | 'subscription_first_after_trial' | 'subscription_renewal';
+
+export type SubscriptionInvoicePlan =
+  | { outcome: 'ready'; reason: 'ineligible' | 'ambiguous' | 'conflict' }
+  | { outcome: 'retry' }
+  | { outcome: 'store'; role: InvoiceChargeRole; paymentIntentId: string | null; chargeId: string | null };
+
+function unique(values: string[]): string[] {
+  return values.filter((value, index) => values.indexOf(value) === index);
+}
+
+/**
+ * Classifies one subscription invoice after the provider objects are already
+ * proven. It does not read an API and it does not treat the invoice total,
+ * the customer, or the subscription's latest invoice as the captured charge.
+ * A renewal is planned without a checkout session. The 30-day cohort function
+ * is unchanged; a payment_role column is still required before unlinked cash
+ * can be stored beside renewal cash.
+ */
+export function planSubscriptionInvoiceCharge(input: {
+  billingReason: string | null;
+  paymentsComplete: boolean;
+  payments: InvoicePaymentProof[];
+  historyComplete: boolean;
+  earlier: EarlierInvoiceProof;
+}): SubscriptionInvoicePlan {
+  if (!input.paymentsComplete || !input.historyComplete || input.earlier.unproven) return { outcome: 'retry' };
+  const paid = input.payments.filter((payment) => payment.status === 'paid');
+  const intents = unique(paid.filter((payment) => payment.type === 'payment_intent' && payment.paymentIntentId).map((payment) => payment.paymentIntentId as string));
+  const bareCharges = unique(paid.filter((payment) => payment.type === 'charge' && payment.chargeId).map((payment) => payment.chargeId as string));
+  const recordsOnly = paid.some((payment) => payment.type === 'payment_record') && intents.length === 0 && bareCharges.length === 0;
+  if (recordsOnly) return { outcome: 'ready', reason: 'ineligible' };
+  if (intents.length > 1 || bareCharges.length > 1 || (intents.length > 0 && bareCharges.length > 0)) {
+    return { outcome: 'ready', reason: 'ambiguous' };
+  }
+  if (intents.length === 0 && bareCharges.length === 0) return { outcome: 'ready', reason: 'ineligible' };
+  const link = intents.length === 1
+    ? { paymentIntentId: intents[0], chargeId: null }
+    : { paymentIntentId: null, chargeId: bareCharges[0] };
+  if (input.billingReason === 'subscription_create') {
+    if (input.earlier.captured) return { outcome: 'ready', reason: 'conflict' };
+    return { outcome: 'store', role: 'subscription_initial', ...link };
+  }
+  if (input.billingReason === 'subscription_cycle') {
+    return {
+      outcome: 'store',
+      role: input.earlier.captured ? 'subscription_renewal' : 'subscription_first_after_trial',
+      ...link,
+    };
+  }
+  return { outcome: 'ready', reason: 'ineligible' };
+}
+
+/** Renewal cash keeps a null checkout session so it cannot count as a new acquired customer. */
+export function invoiceCheckoutSession(role: InvoiceChargeRole, checkoutSessionId: string | null): string | null {
+  if (role === 'subscription_renewal') return null;
+  return checkoutSessionId;
 }
 
 function operationalSsl(host: string): { rejectUnauthorized: true; ca: string; servername: string } {
