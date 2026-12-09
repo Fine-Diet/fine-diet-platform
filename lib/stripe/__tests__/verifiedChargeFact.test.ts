@@ -1,4 +1,4 @@
-import { verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
+import { provenCheckoutCharge, verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
 
 const captured = {
   id: 'ch_test_captured',
@@ -32,6 +32,12 @@ describe('verified charge facts', () => {
 
   test('refuses a live charge on a test deployment', () => {
     expect(() => verifiedChargeFact({ ...captured, livemode: true }, false, null)).toThrow(/livemode/);
+  });
+
+  test('records an acquisition only when the checkout session is proven', () => {
+    expect(provenCheckoutCharge(captured, false, 'cs_test_session')?.checkoutSessionId).toBe('cs_test_session');
+    expect(provenCheckoutCharge(captured, false, null)).toBeNull();
+    expect(provenCheckoutCharge({ ...captured, captured: false }, false, 'cs_test_session')).toBeNull();
   });
 });
 

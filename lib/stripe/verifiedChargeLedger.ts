@@ -59,6 +59,21 @@ export interface VerifiedChargeFact {
 
 let pool: Pool | null = null;
 
+/**
+ * A verified acquisition charge is a captured charge tied to the checkout
+ * session that started it. A charge with no session can be a renewal or the
+ * first invoice after a trial. Those are left unrecorded instead of being
+ * classified by guesswork. Refunds and disputes stay on the risk-review path.
+ */
+export function provenCheckoutCharge(
+  charge: ProviderChargeSnapshot,
+  expectedLivemode: boolean,
+  checkoutSessionId: string | null,
+): VerifiedChargeFact | null {
+  if (!checkoutSessionId) return null;
+  return verifiedChargeFact(charge, expectedLivemode, checkoutSessionId);
+}
+
 export function verifiedChargeFact(
   charge: ProviderChargeSnapshot,
   expectedLivemode: boolean,

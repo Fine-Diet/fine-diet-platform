@@ -410,6 +410,18 @@ async function main() {
   assert.equal((await deliver(eventFor(uncaptured))).status,200);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1',[uncaptured.charge.id])).rows[0].n,0);
   pass('uncaptured charge is not a verified payment');
+  const renewal = await seedCapturedPayment();
+  assert.equal((await deliver(eventFor(renewal, 'invoice.paid'))).status, 200);
+  assert.equal((await deliver(eventFor(renewal, 'charge.succeeded'))).status, 200);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1', [renewal.charge.id])).rows[0].n, 0);
+  pass('a charge without its checkout session is not stored as a paid acquisition');
+  await pool.query('REVOKE INSERT, UPDATE ON TABLE public.commercial_amount_facts FROM commercial_runtime');
+  const blocked = await seedCapturedPayment();
+  assert.equal((await deliver(eventFor(blocked))).status, 200);
+  assertActive(await readState(blocked));
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM public.commercial_amount_facts WHERE id=$1', [blocked.charge.id])).rows[0].n, 0);
+  await pool.query('GRANT SELECT, INSERT, UPDATE ON TABLE public.commercial_amount_facts TO commercial_runtime');
+  pass('a failed charge write still fulfills the purchase and stores nothing');
 
   assert(providerTraffic.every(route=>route.startsWith('/v1/')));
   console.log(`RESULT: ${passed} application/PostgREST HTTP scenarios passed`);

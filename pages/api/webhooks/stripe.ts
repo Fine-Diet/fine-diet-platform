@@ -15,7 +15,7 @@ import { resolveEffectiveOfferEntitlementMappings } from '@/lib/access/offerEnti
 import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from '@/lib/stripe/stripeWebhookEventStore';
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
-import { insertVerifiedChargeFact, verifiedChargeFact, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
+import { insertVerifiedChargeFact, provenCheckoutCharge, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
 import { resolveRenewalAccess, type RenewalAccessDecision } from '@/lib/stripe/stripeRenewalCoverage';
 import { fetchWithSignal, startWebhookAttemptBudget, stripeWebhookRequestOptions, WEBHOOK_RELEASE_BUDGET_MS, WebhookAttemptBudgetExceeded } from '@/lib/stripe/stripeWebhookBudget';
 import { writeCheckoutEvent } from '@/lib/commercial/sourceEventWrite';
@@ -200,8 +200,13 @@ async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: s
     return false;
   }
   // A trial or no-payment-required session can grant access and still has no captured charge.
+  // Recording the charge is optional. A ledger or provider failure must not stop access.
   if (session.payment_status === 'paid') {
-    await recordPaidCheckoutCharge(session, attempt.context.livemode);
+    try {
+      await recordPaidCheckoutCharge(session, attempt.context.livemode);
+    } catch (error) {
+      console.error('[stripe-webhook] Verified charge was not recorded:', error);
+    }
   }
   let state: PurchaseAccessState = instance.status === 'ended' ? 'ended' : 'active';
   let paidThrough: string | null = null;
@@ -277,10 +282,13 @@ async function recordVerifiedProviderCharge(
   checkoutSessionId: string | null,
 ): Promise<void> {
   if (!verifiedChargeLedgerEnabled(livemode)) return;
+  // Charge and invoice events do not carry the checkout session. Without that
+  // link the charge is not an acquired-customer payment, so it is not stored.
+  if (!checkoutSessionId) return;
   if (!chargeId) return;
   const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
   if (charge.id !== chargeId) throw new Error('Retrieved charge identity mismatch');
-  const fact = verifiedChargeFact({
+  const fact = provenCheckoutCharge({
     id: charge.id,
     status: charge.status,
     captured: charge.captured === true,
