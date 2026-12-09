@@ -23,7 +23,7 @@ export interface MarketingOutcomes {
   assessmentCompleted: number;
   checkoutStarted: number;
   checkoutCompleted: number;
-  paidVerified: number;
+  paidVerified: number | null;
 }
 
 export interface CohortRates {
@@ -41,6 +41,18 @@ export interface CohortBreakdownRow extends MarketingOutcomes {
   journeys: number;
   mature: number;
   rates: CohortRates;
+}
+
+export interface ObservedCash {
+  grossCapturedCents: number;
+  firstPaymentCents: number;
+  firstAfterTrialCents: number;
+  renewalCents: number;
+  unclassifiedCents: number;
+  unclassifiedRows: number;
+  firstPaymentCheckouts: number;
+  consentLinkedCents: number;
+  unlinkedCents: number;
 }
 
 export interface MarketingReport {
@@ -97,6 +109,7 @@ export interface MarketingReport {
   offerScope: { offerKey: string; matureCheckoutCompletedOutsideCohort: number } | null;
   history: { rawRetainedFromDay: string | null; cohortComplete: boolean; activityComplete: boolean };
   excludedProbeEvents: number | null;
+  observedCash: ObservedCash | null;
   limitations: string[];
 }
 
@@ -104,7 +117,8 @@ const LIMITATIONS = [
   'Counts consented, non-automated public visits only. Declined, GPC, admin, preview and bot traffic is not recorded, so totals understate all traffic.',
   'A journey is one browser for up to 30 days from its first consented visit. It is not a person: no account, email or device stitching.',
   'Conversion is first-touch: the journey keeps the source of its first session. Rates use only mature cohorts whose full window has elapsed.',
-  'Checkout completed is not paid. Paid requires a stored Stripe charge amount for the same checkout session.',
+  'Checkout completion and first payment are separate milestones. Verified first payment requires a classified capture on the same checkout inside the acquisition window.',
+  'Paid rates cover classified payments observed in the ledger. Unclassified captures and renewals do not count toward acquisition.',
   'Assessment and checkout milestones come from assessment_sessions, stripe_offer_instances, checkout_events and commercial_amount_facts, joined through digests stored at the time of the event.',
   'Lead (newsletter, waitlist) conversion is not linked to journeys in this pass.',
   'An assessment counts only if its session started inside the journey, and each linked session or checkout counts for the earliest journey that linked it. A retake that reuses an earlier session id is not counted again.',
@@ -129,8 +143,8 @@ const NO_RATES: CohortRates = {
   checkoutCompletion: null,
 };
 
-function ratio(numerator: number, denominator: number | null): number | null {
-  if (denominator == null || denominator <= 0) return null;
+function ratio(numerator: number | null, denominator: number | null): number | null {
+  if (numerator == null || denominator == null || denominator <= 0) return null;
   return numerator / denominator;
 }
 
@@ -177,6 +191,7 @@ function emptyReport(state: MarketingState, reason: string, period: MarketingRep
     offerScope: null,
     history: { rawRetainedFromDay: null, cohortComplete: true, activityComplete: true },
     excludedProbeEvents: null,
+    observedCash: null,
     limitations: [...LIMITATIONS],
   };
 }
@@ -200,14 +215,14 @@ function n(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function outcomesFrom(raw: Raw | null | undefined): MarketingOutcomes | null {
+function outcomesFrom(raw: Raw | null | undefined, paidObserved: boolean): MarketingOutcomes | null {
   if (!raw) return null;
   return {
     assessmentStarted: n(raw.assessment_started),
     assessmentCompleted: n(raw.assessment_completed),
     checkoutStarted: n(raw.checkout_started),
     checkoutCompleted: n(raw.checkout_completed),
-    paidVerified: n(raw.paid_verified),
+    paidVerified: paidObserved ? n(raw.paid_verified) : null,
   };
 }
 
@@ -219,7 +234,7 @@ export function weekStart(day: string): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function buildMarketingReport(raw: Raw | null, period: { from: string; to: string }): MarketingReport {
+export function buildMarketingReport(raw: Raw | null, period: { from: string; to: string }, classifiedPayments = false): MarketingReport {
   if (!raw || raw.available !== true) {
     return emptyReport('unavailable', 'The marketing report function returned no result.', period);
   }
@@ -264,7 +279,9 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   };
 
   const cohort = raw.cohort ?? {};
-  const matureOutcomes = outcomesFrom(cohort.mature_outcomes);
+  const paidObserved = classifiedPayments &&
+    (n(cohort.mature_outcomes?.paid_verified) > 0 || n(cohort.immature_outcomes_so_far?.paid_verified) > 0);
+  const matureOutcomes = outcomesFrom(cohort.mature_outcomes, paidObserved);
   const mature = n(cohort.mature);
   report.cohort = {
     journeys: n(cohort.journeys),
@@ -273,7 +290,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
     returning: n(cohort.returning),
     assisted: n(cohort.assisted),
     matureOutcomes,
-    immatureOutcomesSoFar: outcomesFrom(cohort.immature_outcomes_so_far),
+    immatureOutcomesSoFar: outcomesFrom(cohort.immature_outcomes_so_far, paidObserved),
     checkoutCompletedDirect: n(cohort.mature_outcomes?.checkout_completed_direct),
     checkoutCompletedAssisted: n(cohort.mature_outcomes?.checkout_completed_assisted),
     rates: cohortRates(matureOutcomes, mature),
@@ -282,7 +299,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   for (const row of (raw.breakdowns ?? []) as Raw[]) {
     const dimension = row.dimension as keyof MarketingReport['breakdowns'];
     if (!(dimension in report.breakdowns)) continue;
-    const outcomes = outcomesFrom(row)!;
+    const outcomes = outcomesFrom(row, paidObserved)!;
     report.breakdowns[dimension].push({
       key: String(row.key),
       journeys: n(row.journeys),
@@ -359,21 +376,50 @@ export interface MarketingFilters extends PeriodFilter {
 
 export type OperationalQuery = <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 
+const CASH_SIGNATURE = 'public.commercial_observed_cash_summary(date,date,timestamptz)';
+
+function observedCashFrom(raw: Raw | null | undefined): ObservedCash | null {
+  if (raw?.available !== true) return null;
+  const fields = {
+    grossCapturedCents: raw.gross_captured_cents,
+    firstPaymentCents: raw.first_payment_cents,
+    firstAfterTrialCents: raw.first_after_trial_cents,
+    renewalCents: raw.renewal_cents,
+    unclassifiedCents: raw.unclassified_cents,
+    unclassifiedRows: raw.unclassified_rows,
+    firstPaymentCheckouts: raw.first_payment_checkouts,
+    consentLinkedCents: raw.consent_linked_cents,
+    unlinkedCents: raw.unlinked_cents,
+  };
+  if (Object.values(fields).some(value => !Number.isSafeInteger(value) || value < 0)) return null;
+  if (fields.grossCapturedCents <= 0 ||
+      fields.grossCapturedCents !== fields.consentLinkedCents + fields.unlinkedCents ||
+      fields.grossCapturedCents !== fields.firstPaymentCents + fields.firstAfterTrialCents + fields.renewalCents + fields.unclassifiedCents) return null;
+  return fields;
+}
+
 const REPORT_SIGNATURE = 'public.marketing_measured_report(date,date,text,text,text,text,text,integer,timestamptz)';
 
 export async function readMarketingReport(filters: MarketingFilters, nowIso: string, query: OperationalQuery): Promise<MarketingReport> {
   const period = resolveMarketingPeriod(filters, nowIso);
   if ('error' in period) return emptyReport('unavailable', period.error, null);
-  const installed = await query<{ ok: boolean }>(`SELECT to_regprocedure($1) IS NOT NULL AS ok`, [REPORT_SIGNATURE]);
+  const installed = await query<{ ok: boolean; cash?: boolean }>(
+    'SELECT to_regprocedure($1) IS NOT NULL AS ok, to_regprocedure($2) IS NOT NULL AS cash',
+    [REPORT_SIGNATURE, CASH_SIGNATURE],
+  );
   if (!installed[0]?.ok) {
     return emptyReport('not_instrumented', 'Migration 012 is not installed in this database, so no consented traffic is stored. A blank is not zero visits.', period);
   }
   const landing = filters.route?.startsWith('/start/') ? filters.route.slice('/start/'.length) : null;
-  const rows = await query<{ report: Raw }>(
-    `SELECT public.marketing_measured_report($1::date, $2::date, $3, $4, NULL, $5, $6, 30, $7::timestamptz) AS report`,
+  const cashInstalled = installed[0]?.cash === true;
+  const rows = await query<{ report: Raw; cash?: Raw }>(
+    `SELECT public.marketing_measured_report($1::date, $2::date, $3, $4, NULL, $5, $6, 30, $7::timestamptz) AS report${
+      cashInstalled ? ', public.commercial_observed_cash_summary($1::date, $2::date, $7::timestamptz) AS cash' : ''
+    }`,
     [period.from, period.to, filters.source ?? null, filters.channel ?? null, landing, filters.offerKey ?? null, nowIso],
   );
-  const report = buildMarketingReport(rows[0]?.report ?? null, period);
+  const report = buildMarketingReport(rows[0]?.report ?? null, period, cashInstalled);
+  report.observedCash = observedCashFrom(rows[0]?.cash);
   const offerScope = rows[0]?.report?.offer_scope;
   if (filters.offerKey && offerScope && report.state !== 'unavailable') {
     report.offerScope = { offerKey: filters.offerKey, matureCheckoutCompletedOutsideCohort: n(offerScope.mature_checkout_completed_outside_cohort) };

@@ -19,35 +19,50 @@ import {
 } from '@/lib/commercial/store/operationalTarget';
 
 const PRODUCTION_PROJECT_REF = 'tssvlflebugqhtogqdfs';
+const PRODUCTION_VERCEL_PROJECT_ID = 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I';
+const PRODUCTION_STRIPE_ACCOUNT = 'acct_1T1s7CAYq7P6MYjH';
+const PRODUCTION_HOST = /^fine-diet-platform-[a-z0-9]+-fine-diet\.vercel\.app$/;
 const STAGING_PROJECT_REF = 'kifelefcrypszqmelokc';
 const STAGING_VERCEL_PROJECT_ID = 'prj_F2jPUL8H0Z42nskzha5Rbvma7pC7';
 const SANDBOX_STRIPE_ACCOUNT = 'acct_1T1s86ARcbgSDadA';
 const STAGING_HOST = /^fine-diet-traffic-conversion-v1-[a-z0-9]+-fine-diet\.vercel\.app$/;
 
 /**
- * Default off. The request Host is not an input.
- * A disposable proof can opt in only when NODE_ENV is test, no Vercel identity
- * is present, and any operational database is the staging project.
- * A hosted writer can opt in only when Vercel itself reports the empty
- * traffic-conversion project, a preview deployment on that project's
- * generated vercel.app host, the sandbox account, a test-mode key, and the
- * staging database. NODE_ENV=production alone does not open it: Vercel sets
- * that value for every built deployment, and VERCEL_ENV plus the project id
- * are the platform identity. Production, live mode, and any missing field stay off.
- * The caller must return before any provider read or database connection
- * when this is false, so a disabled writer cannot block fulfillment.
+ * Default off. Trust Vercel's deployment identity, never the request Host.
+ * Reject unsafe or cross-project production targets before provider or SQL IO.
  */
 export function verifiedChargeLedgerEnabled(
   livemode: boolean,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  if (livemode) return false;
   if (env.FD_VERIFIED_CHARGE_LEDGER?.trim() !== 'on') return false;
+  if (livemode) return hostedProductionLedger(env);
   if (env.VERCEL_ENV?.trim() === 'production') return false;
   if (vercelIdentityPresent(env)) return hostedStagingLedger(env);
   if (env.NODE_ENV !== 'test') return false;
   if (isOperationalCommercialEnvironment(env) && fineDietProjectRef(env) !== STAGING_PROJECT_REF) return false;
   return true;
+}
+
+function hostedProductionLedger(env: NodeJS.ProcessEnv): boolean {
+  if (env.VERCEL_ENV !== 'production' || env.VERCEL_PROJECT_ID !== PRODUCTION_VERCEL_PROJECT_ID) return false;
+  if (env.VERCEL_TARGET_ENV && env.VERCEL_TARGET_ENV !== 'production') return false;
+  if (!PRODUCTION_HOST.test(env.VERCEL_URL ?? '')) return false;
+  if (env.STRIPE_ATOMIC_FULFILLMENT !== '1' || env.STRIPE_ACCOUNT_ID !== PRODUCTION_STRIPE_ACCOUNT) return false;
+  if (!/^(?:sk|rk)_live_[a-zA-Z0-9_]+$/.test(env.STRIPE_SECRET_KEY ?? '')) return false;
+  try {
+    const api = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? env.SUPABASE_URL ?? '');
+    const sql = new URL(env.SUPABASE_DB_URL ?? '');
+    const modes = sql.searchParams.getAll('sslmode');
+    const target = assertOperationalFineDietTarget(env);
+    return api.origin === 'https://' + PRODUCTION_PROJECT_REF + '.supabase.co'
+      && api.pathname === '/' && !api.username && !api.password && !api.search && !api.hash
+      && (sql.protocol === 'postgres:' || sql.protocol === 'postgresql:')
+      && modes.length === 1 && modes[0] === 'verify-full'
+      && target.projectRef === PRODUCTION_PROJECT_REF && target.transport === 'supavisor';
+  } catch {
+    return false;
+  }
 }
 
 function vercelIdentityPresent(env: NodeJS.ProcessEnv): boolean {
@@ -92,6 +107,7 @@ export class VerifiedChargeConflict extends Error {
 }
 
 let pool: Pool | null = null;
+let liveAccountVerified = false;
 
 /**
  * A verified acquisition charge is a captured charge tied to the checkout
@@ -242,6 +258,20 @@ export function planSubscriptionInvoiceCharge(input: {
   return { outcome: 'ready', reason: 'ineligible' };
 }
 
+/** A live first-after-trial label requires the subscription and the paid service period. */
+export function confirmedInvoiceTrial(
+  trialStart: number | null,
+  trialEnd: number | null,
+  zeroInvoiceTimes: number[],
+  servicePeriodStart: number | undefined,
+  capturedAt: number,
+): boolean {
+  return typeof trialStart === 'number' && Number.isSafeInteger(trialStart) && trialStart > 0
+    && typeof trialEnd === 'number' && Number.isSafeInteger(trialEnd) && trialEnd > trialStart
+    && servicePeriodStart === trialEnd && capturedAt >= trialEnd
+    && zeroInvoiceTimes.some((created) => created >= trialStart && created < trialEnd);
+}
+
 /** Renewal cash keeps a null checkout session so it cannot count as a new acquired customer. */
 export function invoiceCheckoutSession(role: InvoiceChargeRole, checkoutSessionId: string | null): string | null {
   if (role === 'subscription_renewal') return null;
@@ -263,11 +293,11 @@ function operationalSsl(host: string): { rejectUnauthorized: true; ca: string; s
   return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8'), servername: host };
 }
 
-function ledgerConfig() {
+function ledgerConfig(livemode: boolean) {
   if (isOperationalCommercialEnvironment()) {
     const target = assertOperationalFineDietTarget();
-    if (target.projectRef === PRODUCTION_PROJECT_REF) {
-      throw new Error('Verified charge facts are refused on the production project.');
+    if (livemode !== (target.projectRef === PRODUCTION_PROJECT_REF)) {
+      throw new Error('Verified charge facts require the database matching Stripe mode.');
     }
     return {
       host: target.sqlHost,
@@ -290,8 +320,8 @@ function ledgerConfig() {
   return { host, user, database, password, port, ssl: false as const };
 }
 
-function getPool(): Pool {
-  if (!pool) pool = new Pool({ ...ledgerConfig(), max: 2 });
+function getPool(livemode: boolean): Pool {
+  if (!pool) pool = new Pool({ ...ledgerConfig(livemode), max: 2, ...(livemode ? { connectionTimeoutMillis: 2000 } : {}) });
   return pool;
 }
 
@@ -318,7 +348,13 @@ export async function insertVerifiedChargeFact(
   if (!verifiedChargeLedgerEnabled(livemode)) {
     throw new Error('Verified charge ledger is disabled. Nothing was written.');
   }
-  const client = await getPool().connect();
+  if (livemode && !liveAccountVerified) {
+    const { stripe } = await import('./stripeServer');
+    const account = await stripe.accounts.retrieve({ timeout: 2000, maxNetworkRetries: 0 });
+    if (account.id !== PRODUCTION_STRIPE_ACCOUNT) throw new Error('Stripe credential account mismatch.');
+    liveAccountVerified = true;
+  }
+  const client = await getPool(livemode).connect();
   try {
     await client.query('BEGIN');
     const inserted = await client.query(

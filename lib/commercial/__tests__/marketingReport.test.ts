@@ -45,7 +45,7 @@ function raw(overrides: Record<string, unknown> = {}) {
 
 describe('buildMarketingReport', () => {
   it('computes rates only over the mature cohort and never from immature outcomes', () => {
-    const report = buildMarketingReport(raw(), PERIOD);
+    const report = buildMarketingReport(raw(), PERIOD, true);
     expect(report.state).toBe('measured');
     expect(report.cohort.rates).toEqual({
       assessmentStarted: 0.25,
@@ -157,4 +157,23 @@ describe('readMarketingReport', () => {
     expect(report.offerScope).toEqual({ offerKey: 'fd-program', matureCheckoutCompletedOutsideCohort: 3 });
     expect(report.limitations.join(' ')).toMatch(/first landing page promotes this offer/);
   });
+});
+
+test('keeps verified first payment unavailable on the legacy report and observed cash independent of traffic coverage', async () => {
+  expect(buildMarketingReport(raw(), PERIOD).cohort.rates.paidVerified).toBeNull();
+  const cash = { available: true, gross_captured_cents: 900, first_payment_cents: 300, first_after_trial_cents: 200,
+    renewal_cents: 200, unclassified_cents: 200, unclassified_rows: 1, first_payment_checkouts: 2,
+    consent_linked_cents: 500, unlinked_cents: 400 };
+  const query: OperationalQuery = async <T,>(sql: string) => (sql.includes('to_regprocedure')
+    ? [{ ok: true, cash: true }]
+    : [{ report: raw({ measurement_start_day: null }), cash }]) as unknown as T[];
+  const report = await readMarketingReport(PERIOD, '2026-12-07T18:00:00Z', query);
+  expect(report.state).toBe('no_records');
+  expect(report.observedCash).toMatchObject({ grossCapturedCents: 900, firstPaymentCheckouts: 2, renewalCents: 200 });
+  const empty: OperationalQuery = async <T,>(sql: string) => (sql.includes('to_regprocedure')
+    ? [{ ok: true, cash: true }]
+    : [{ report: raw({ cohort: { mature: 4, mature_outcomes: { paid_verified: 0 } } }), cash: { available: false } }]) as unknown as T[];
+  const unobserved = await readMarketingReport(PERIOD, '2026-12-07T18:00:00Z', empty);
+  expect(unobserved.observedCash).toBeNull();
+  expect(unobserved.cohort.rates.paidVerified).toBeNull();
 });

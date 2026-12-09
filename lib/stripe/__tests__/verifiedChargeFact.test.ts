@@ -1,7 +1,12 @@
 import {
-  internalLedgerRef, invoiceCheckoutSession, planSubscriptionInvoiceCharge,
+  confirmedInvoiceTrial, insertVerifiedChargeFact, internalLedgerRef, invoiceCheckoutSession, planSubscriptionInvoiceCharge,
   provenCheckoutCharge, verifiedChargeFact, verifiedChargeLedgerEnabled,
 } from '@/lib/stripe/verifiedChargeLedger';
+
+const mockAccount = jest.fn();
+const mockPool = jest.fn();
+jest.mock('@/lib/stripe/stripeServer', () => ({ stripe: { accounts: { retrieve: mockAccount } } }));
+jest.mock('pg', () => ({ Pool: function Pool(...args: unknown[]) { return mockPool(...args); } }));
 
 const captured = {
   id: 'ch_test_captured',
@@ -169,5 +174,76 @@ describe('subscription invoice lineage', () => {
     expect(ref).toMatch(/^[0-9a-f]{12}$/);
     expect(ref).not.toContain('evt_');
     expect(internalLedgerRef('evt_test_fixture_only')).toBe(ref);
+  });
+});
+
+describe('production verified-charge gate', () => {
+  const env = {
+    FD_VERIFIED_CHARGE_LEDGER: 'on',
+    VERCEL_ENV: 'production',
+    VERCEL_TARGET_ENV: 'production',
+    VERCEL_PROJECT_ID: 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I',
+    VERCEL_URL: 'fine-diet-platform-build42-fine-diet.vercel.app',
+    STRIPE_ATOMIC_FULFILLMENT: '1',
+    STRIPE_ACCOUNT_ID: 'acct_1T1s7CAYq7P6MYjH',
+    STRIPE_SECRET_KEY: 'rk_live_fixture_only',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co',
+    SUPABASE_DB_URL: 'postgresql://commercial_runtime.tssvlflebugqhtogqdfs:fixture@aws-1-us-east-2.pooler.supabase.com:6543/postgres?sslmode=verify-full',
+  };
+
+  test('requires the exact live identity, restricted pooler and both flags', () => {
+    expect(verifiedChargeLedgerEnabled(true, env)).toBe(true);
+    expect(verifiedChargeLedgerEnabled(false, env)).toBe(false);
+    for (const key of Object.keys(env).filter(key => key !== 'VERCEL_TARGET_ENV')) {
+      expect(verifiedChargeLedgerEnabled(true, { ...env, [key]: undefined })).toBe(false);
+    }
+    for (const overrides of [
+      { VERCEL_ENV: 'preview' }, { VERCEL_TARGET_ENV: 'preview' },
+      { VERCEL_PROJECT_ID: 'prj_F2jPUL8H0Z42nskzha5Rbvma7pC7' },
+      { VERCEL_URL: 'fine-diet-platform.vercel.app' },
+      { STRIPE_ACCOUNT_ID: 'acct_1T1s86ARcbgSDadA' },
+      { STRIPE_SECRET_KEY: 'sk_test_fixture_only' },
+      { STRIPE_ATOMIC_FULFILLMENT: '0' },
+      { NEXT_PUBLIC_SUPABASE_URL: 'https://kifelefcrypszqmelokc.supabase.co' },
+      { SUPABASE_DB_URL: env.SUPABASE_DB_URL.replace('tssvlflebugqhtogqdfs', 'kifelefcrypszqmelokc') },
+      { SUPABASE_DB_URL: env.SUPABASE_DB_URL.replace('commercial_runtime.', 'postgres.') },
+      { SUPABASE_DB_URL: env.SUPABASE_DB_URL.replace('verify-full', 'require') },
+      { SUPABASE_DB_URL: 'postgresql://commercial_runtime:fixture@db.tssvlflebugqhtogqdfs.supabase.co:5432/postgres?sslmode=verify-full' },
+    ]) expect(verifiedChargeLedgerEnabled(true, { ...env, ...overrides })).toBe(false);
+  });
+
+  test('checks the credential account before opening a verified TLS pool', async () => {
+    const replacement = jest.replaceProperty(process, 'env', { ...process.env, ...env });
+    const fact = { id: 'ch_fixture', checkoutSessionId: 'cs_fixture', amountCents: 125, occurredAt: '2025-03-22T14:59:59Z' };
+    const query = jest.fn()
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({});
+    const release = jest.fn();
+    mockPool.mockImplementation(() => ({ connect: async () => ({ query, release }) }));
+    try {
+      mockAccount.mockResolvedValueOnce({ id: 'acct_other' });
+      await expect(insertVerifiedChargeFact(fact, true, 'subscription_initial')).rejects.toThrow('Stripe credential account mismatch');
+      expect(mockPool).not.toHaveBeenCalled();
+
+      mockAccount.mockResolvedValueOnce({ id: env.STRIPE_ACCOUNT_ID });
+      await expect(insertVerifiedChargeFact(fact, true, 'subscription_initial')).resolves.toBe('inserted');
+      expect(mockPool).toHaveBeenCalledWith(expect.objectContaining({
+        user: 'commercial_runtime.tssvlflebugqhtogqdfs',
+        ssl: expect.objectContaining({ rejectUnauthorized: true, servername: 'aws-1-us-east-2.pooler.supabase.com', ca: expect.any(String) }),
+      }));
+      expect(query).toHaveBeenLastCalledWith('COMMIT');
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      replacement.restore();
+    }
+  });
+
+  test('requires provider-confirmed trial dates and the paid period boundary', () => {
+    expect(confirmedInvoiceTrial(100, 200, [100], 200, 201)).toBe(true);
+    expect(confirmedInvoiceTrial(null, null, [100], 200, 201)).toBe(false);
+    expect(confirmedInvoiceTrial(100, 200, [99], 200, 201)).toBe(false);
+    expect(confirmedInvoiceTrial(100, 200, [100], 199, 201)).toBe(false);
+    expect(confirmedInvoiceTrial(100, 200, [100], 200, 199)).toBe(false);
   });
 });

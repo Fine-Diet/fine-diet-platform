@@ -16,7 +16,7 @@ import { claimStripeEvent, completeStripeEvent, releaseStripeEvent, type StripeE
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
 import {
-  insertVerifiedChargeFact, internalLedgerRef, invoiceCheckoutSession, planSubscriptionInvoiceCharge,
+  confirmedInvoiceTrial, insertVerifiedChargeFact, internalLedgerRef, invoiceCheckoutSession, planSubscriptionInvoiceCharge,
   resolveSubscriptionInvoicePayment,
   provenCheckoutCharge, verifiedChargeFact, verifiedChargeLedgerEnabled, VerifiedChargeConflict,
   type InvoicePaymentProof,
@@ -650,6 +650,23 @@ async function settlePaidInvoiceCharge(snapshot: Stripe.Invoice, attempt: Attemp
     if ((plan.paymentIntentId && plan.paymentIntentId !== linked.paymentIntentId) || (plan.chargeId && plan.chargeId !== linked.chargeId)) {
       ledgerDiagnostic('verified_charge_identity_conflict', ref);
       return 'ready';
+    }
+    if (livemode && plan.role === 'subscription_first_after_trial') {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId, {}, stripeWebhookRequestOptions);
+      if (subscription.id !== subscriptionId || !subscription.livemode || stripeReferenceId(subscription.customer) !== customerId) {
+        ledgerDiagnostic('verified_charge_identity_conflict', ref);
+        return 'ready';
+      }
+      const line = invoice.lines.has_more || invoice.lines.data.length !== 1 ? undefined : invoice.lines.data[0];
+      const details = line?.parent?.subscription_item_details;
+      const servicePeriodStart = details?.proration === false && stripeReferenceId(details.subscription) === subscriptionId
+        ? line?.period.start
+        : undefined;
+      if (!confirmedInvoiceTrial(subscription.trial_start, subscription.trial_end, earlier.trialInvoiceCreated, servicePeriodStart, retrieved.created)) {
+        // Keep captured cash with unknown classification and without acquisition attribution.
+        await insertVerifiedChargeFact({ ...fact, checkoutSessionId: null }, livemode);
+        return 'ready';
+      }
     }
     await insertVerifiedChargeFact(fact, livemode, plan.role);
     return 'ready';
