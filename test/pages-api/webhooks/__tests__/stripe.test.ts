@@ -175,7 +175,8 @@ describe('Stripe webhook route failure and isolation contracts', () => {
   });
   it('acknowledges a previously completed duplicate without business writes', async () => {
     mockClaim.mockResolvedValue({ status: 'processed' }); const res = response(); await handler(request(), res);
-    expect(res.statusCode).toBe(200); expect(queries).toHaveLength(0); expect(mockComplete).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200); expect(queries).toHaveLength(0);
+    expect(mockComplete).not.toHaveBeenCalled(); expect(mockRelease).not.toHaveBeenCalled();
   });
   it('completes the receipt only after the purchased access is granted', async () => {
     const res = response(); await handler(request(), res);

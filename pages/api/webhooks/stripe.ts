@@ -12,7 +12,7 @@ import { getStripeAccountContext } from '@/lib/stripe/stripeAccountContext';
 import { createSupabaseAdmin } from '@/lib/supabaseServerClient';
 import { handleStripeCheckoutCompleted as ensureProgramAssignmentFromStripe } from '@/lib/plans/programAssignmentAutomationServerService';
 import { resolveEffectiveOfferEntitlementMappings } from '@/lib/access/offerEntitlementMappings';
-import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from '@/lib/stripe/stripeWebhookEventStore';
+import { claimStripeEvent, completeStripeEvent, releaseStripeEvent, type StripeEventClaim } from '@/lib/stripe/stripeWebhookEventStore';
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
 import {
@@ -780,21 +780,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Keep the token before the insert response returns. An aborted response can
     // hide a lease that was already stored, and this is the only value that can release it.
     token = preparedToken;
-    let alreadyProcessed = false;
+    let claim: StripeEventClaim;
     try {
-      const claim = await claimStripeEvent(event, { token: preparedToken, db: attemptDb });
-      if (claim.status === 'processed') {
-        token = undefined;
-        alreadyProcessed = true;
-      } else {
-        token = claim.token;
-      }
+      claim = await claimStripeEvent(event, { token: preparedToken, db: attemptDb });
     } catch (error) {
       if (budget.signal.aborted) throw new WebhookAttemptBudgetExceeded();
       console.error('[stripe-webhook] Could not claim event:', error);
       return 'claim_rejected' as const;
     }
-    if (alreadyProcessed) {
+    if (claim.status === 'processed') {
+      // This attempt does not own a lease. Clear it before repair so a later
+      // failure cannot release another worker's row.
+      token = undefined;
       // Flag-off duplicates stop here: no provider read and no ledger query.
       // A paid checkout or invoice redelivery repairs only that event's charge.
       // It does not scan older events and it does not grant access again.
@@ -809,7 +806,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return 'duplicate' as const;
     }
-    const attempt: Attempt = { context, atomic, receipt: { eventId: event.id, token }, db: attemptDb };
+    token = claim.token;
+    const attempt: Attempt = { context, atomic, receipt: { eventId: event.id, token: claim.token }, db: attemptDb };
     try {
       let committed = false;
       let ledger: 'ready' | 'retry' = 'ready';
@@ -853,7 +851,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       // The SQL path completed this marker in the SAME transaction as access.
       // A non-atomic receipt is completed before a ledger retry, so the retry
       // cannot release the lease or run fulfillment again.
-      if (!committed) await completeStripeEvent(event.id, token, attemptDb);
+      if (!committed) await completeStripeEvent(event.id, claim.token, attemptDb);
       if (ledger === 'retry') {
         token = undefined;
         return 'ledger_retry' as const;
