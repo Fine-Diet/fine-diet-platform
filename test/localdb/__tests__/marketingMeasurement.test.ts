@@ -389,6 +389,22 @@ describe('012 marketing measurement on a disposable cluster', () => {
     const landing = await report(PERIOD.from, PERIOD.to, { landing: 'gut-reset' });
     expect(landing.cohort.journeys).toBe(1);
     expect(landing.cohort.mature_outcomes.paid_verified).toBe(1);
+    const cash = await db.query(
+      `SELECT count(*)::int AS n, coalesce(sum(amount_cents),0)::int AS cents
+       FROM public.commercial_amount_facts
+       WHERE kind = 'charge' AND checkout_session_id = 'cs_test_journeyone001'`,
+    );
+    expect(cash.rows[0]).toEqual({ n: 1, cents: 4900 });
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts VALUES
+         ('ch_1', 'ch_1', 'cs_test_other_session', 'charge', 4900, 'usd', '2026-11-20T15:05:00Z', 'stripe_amount_ledger')
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    const stillOnce = await db.query(
+      `SELECT count(*)::int AS n, coalesce(sum(amount_cents),0)::int AS cents, max(checkout_session_id) AS session
+       FROM public.commercial_amount_facts WHERE id = 'ch_1'`,
+    );
+    expect(stillOnce.rows[0]).toEqual({ n: 1, cents: 4900, session: 'cs_test_journeyone001' });
     const otherOffer = await report(PERIOD.from, PERIOD.to, { offer: 'fd-other' });
     expect(otherOffer.cohort.mature_outcomes.checkout_started).toBe(0);
   });

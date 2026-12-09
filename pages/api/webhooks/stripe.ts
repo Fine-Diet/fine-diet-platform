@@ -15,7 +15,7 @@ import { resolveEffectiveOfferEntitlementMappings } from '@/lib/access/offerEnti
 import { claimStripeEvent, completeStripeEvent, releaseStripeEvent } from '@/lib/stripe/stripeWebhookEventStore';
 import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInstance, type FulfillmentReceipt } from '@/lib/stripe/stripeAtomicFulfillment';
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
-import { insertVerifiedChargeFact, provenCheckoutCharge, verifiedChargeLedgerEnabled } from '@/lib/stripe/verifiedChargeLedger';
+import { insertVerifiedChargeFact, provenCheckoutCharge, verifiedChargeLedgerEnabled, VerifiedChargeConflict } from '@/lib/stripe/verifiedChargeLedger';
 import { resolveRenewalAccess, type RenewalAccessDecision } from '@/lib/stripe/stripeRenewalCoverage';
 import { fetchWithSignal, startWebhookAttemptBudget, stripeWebhookRequestOptions, WEBHOOK_RELEASE_BUDGET_MS, WebhookAttemptBudgetExceeded } from '@/lib/stripe/stripeWebhookBudget';
 import { writeCheckoutEvent } from '@/lib/commercial/sourceEventWrite';
@@ -175,7 +175,7 @@ async function recordCompletedCheckout(session: Stripe.Checkout.Session, instanc
     return error;
   });
 }
-async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: string, attempt: Attempt): Promise<boolean> {
+async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: string, attempt: Attempt): Promise<{ committed: boolean; ledger: 'ready' | 'retry' }> {
   // Capture the database revision BEFORE the provider read. Reversing this order
   // can apply stale provider data after a competing event has already committed.
   const instance = await findInstance('stripe_checkout_session_id', snapshot.id, attempt.atomic, attempt.db);
@@ -184,7 +184,7 @@ async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: s
   assertObjectMode(session);
   const attribution = readFineDietAttribution(session.metadata), originalAttribution = readFineDietAttribution(snapshot.metadata);
   if (!instance) {
-    if (!attribution && !originalAttribution) return false;
+    if (!attribution && !originalAttribution) return { committed: false, ledger: 'ready' };
     throw new Error('Attributed checkout has no durable purchase instance yet');
   }
   assertAttribution(instance, session.metadata); assertAttribution(instance, snapshot.metadata); assertCustomer(instance, session.customer);
@@ -195,18 +195,9 @@ async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: s
   const identifiers = { stripe_subscription_id: subscriptionId, stripe_payment_intent_id: paymentIntentId };
   if (!checkoutPaymentReady(session)) {
     if (eventType === 'checkout.session.async_payment_failed') {
-      return applyPurchaseState(instance, instance.status === 'ended' ? 'ended' : 'canceled', sourceRef, attempt, identifiers);
+      return { committed: await applyPurchaseState(instance, instance.status === 'ended' ? 'ended' : 'canceled', sourceRef, attempt, identifiers), ledger: 'ready' };
     }
-    return false;
-  }
-  // A trial or no-payment-required session can grant access and still has no captured charge.
-  // Recording the charge is optional. A ledger or provider failure must not stop access.
-  if (session.payment_status === 'paid') {
-    try {
-      await recordPaidCheckoutCharge(session, attempt.context.livemode);
-    } catch (error) {
-      console.error('[stripe-webhook] Verified charge was not recorded:', error);
-    }
+    return { committed: false, ledger: 'ready' };
   }
   let state: PurchaseAccessState = instance.status === 'ended' ? 'ended' : 'active';
   let paidThrough: string | null = null;
@@ -217,12 +208,17 @@ async function reconcileCheckout(snapshot: Stripe.Checkout.Session, eventType: s
   } else if (session.mode !== 'payment') throw new Error('Unsupported checkout mode for purchased access');
   const committed = await applyPurchaseState(instance, state, sourceRef, attempt, identifiers,
     state === 'active' ? checkoutRecord(session) : null, paidThrough);
-  if (committed || state !== 'active') return committed;
   // The atomic path commits its receipt together with access. Legacy sandbox
   // completion keeps the historical attribution record only; schedule APIs
   // are deliberately disabled for unsupported billing models.
-  await recordCompletedCheckout(session, instance, attempt.db);
-  return false;
+  if (!(committed || state !== 'active')) await recordCompletedCheckout(session, instance, attempt.db);
+  // Access is already committed. A missing charge must not roll that back.
+  // The handler completes a non-atomic receipt before it turns a ledger retry into 500.
+  const ledger = state === 'active'
+    && (eventType === 'checkout.session.completed' || eventType === 'checkout.session.async_payment_succeeded')
+    ? await settlePaidCheckoutCharge(session, instance, attempt.context.livemode)
+    : 'ready';
+  return { committed, ledger };
 }
 async function reconcileSubscription(subscriptionId: string, attempt: Attempt, snapshotMetadata?: Stripe.Metadata | null): Promise<boolean> {
   const instance = await findInstance('stripe_subscription_id', subscriptionId, attempt.atomic, attempt.db);
@@ -302,13 +298,135 @@ async function recordVerifiedProviderCharge(
   if (!fact) return;
   await insertVerifiedChargeFact(fact, livemode);
 }
-async function recordPaidCheckoutCharge(session: Stripe.Checkout.Session, livemode: boolean): Promise<void> {
-  if (!verifiedChargeLedgerEnabled(livemode)) return;
+const PAID_CHECKOUT_REPAIR = new Set(['checkout.session.completed', 'checkout.session.async_payment_succeeded']);
+
+function ledgerDiagnostic(code: 'verified_charge_conflict' | 'verified_charge_retry' | 'verified_charge_identity_conflict' | 'subscription_checkout_charge_unproven'): void {
+  console.error(`[stripe-webhook] ${code}`);
+}
+
+/**
+ * Records one captured checkout charge after access is committed.
+ * The session argument must already be the object retrieved from the provider.
+ * A subscription session with no payment intent is blocked: this does not read
+ * the subscription's latest invoice or assign a later invoice to the acquisition.
+ * `retry` means the charge was expected and is still unproven. `ready` means
+ * the attempt is finished: stored, already stored, ineligible, blocked, or a
+ * permanent conflict that preserved the first fact.
+ */
+async function settlePaidCheckoutCharge(
+  session: Stripe.Checkout.Session,
+  instance: PurchaseInstance,
+  livemode: boolean,
+): Promise<'ready' | 'retry'> {
+  if (!verifiedChargeLedgerEnabled(livemode)) return 'ready';
+  if (session.payment_status !== 'paid') return 'ready';
   const paymentIntentId = stripeReferenceId(session.payment_intent);
-  if (!paymentIntentId) return;
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, stripeWebhookRequestOptions);
-  if (intent.id !== paymentIntentId) throw new Error('Retrieved payment intent identity mismatch');
-  await recordVerifiedProviderCharge(stripeReferenceId(intent.latest_charge), livemode, session.id);
+  if (session.mode === 'subscription' && !paymentIntentId) {
+    ledgerDiagnostic('subscription_checkout_charge_unproven');
+    return 'ready';
+  }
+  if (!paymentIntentId) {
+    ledgerDiagnostic('verified_charge_retry');
+    return 'retry';
+  }
+  if (instance.stripe_payment_intent_id && instance.stripe_payment_intent_id !== paymentIntentId) {
+    ledgerDiagnostic('verified_charge_identity_conflict');
+    return 'ready';
+  }
+  try {
+    const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, stripeWebhookRequestOptions);
+    if (intent.id !== paymentIntentId || intent.livemode !== livemode) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    if (stripeReferenceId(intent.customer) !== instance.stripe_customer_id) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    const chargeId = stripeReferenceId(intent.latest_charge);
+    if (!chargeId) {
+      ledgerDiagnostic('verified_charge_retry');
+      return 'retry';
+    }
+    const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
+    if (charge.id !== chargeId || charge.livemode !== livemode) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    if (stripeReferenceId(charge.customer) !== instance.stripe_customer_id) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    const chargeIntent = stripeReferenceId(charge.payment_intent);
+    if (chargeIntent && chargeIntent !== paymentIntentId) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    const fact = provenCheckoutCharge({
+      id: charge.id,
+      status: charge.status,
+      captured: charge.captured === true,
+      paid: charge.paid === true,
+      amount: charge.amount,
+      amount_captured: typeof charge.amount_captured === 'number' ? charge.amount_captured : 0,
+      currency: charge.currency,
+      livemode: charge.livemode,
+      created: charge.created,
+    }, livemode, session.id);
+    if (!fact) return 'ready';
+    await insertVerifiedChargeFact(fact, livemode);
+    return 'ready';
+  } catch (error) {
+    if (error instanceof VerifiedChargeConflict) {
+      ledgerDiagnostic('verified_charge_conflict');
+      return 'ready';
+    }
+    ledgerDiagnostic('verified_charge_retry');
+    return 'retry';
+  }
+}
+
+/**
+ * A processed checkout redelivery repairs only the paid-charge fact.
+ * It does not grant access, write a checkout event, or change the receipt.
+ */
+async function repairProcessedCheckoutCharge(event: Stripe.Event, attempt: Attempt): Promise<'ready' | 'retry'> {
+  if (!PAID_CHECKOUT_REPAIR.has(event.type) || !verifiedChargeLedgerEnabled(attempt.context.livemode)) return 'ready';
+  const snapshot = event.data.object as Stripe.Checkout.Session;
+  if (!snapshot?.id) return 'ready';
+  try {
+    const session = await stripe.checkout.sessions.retrieve(snapshot.id, {}, stripeWebhookRequestOptions);
+    if (session.id !== snapshot.id || session.livemode !== event.livemode || session.livemode !== attempt.context.livemode) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    if (snapshot.mode && session.mode !== snapshot.mode) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    if (snapshot.customer && stripeReferenceId(snapshot.customer) !== stripeReferenceId(session.customer)) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    assertObjectMode(session);
+    const instance = await findInstance('stripe_checkout_session_id', session.id, attempt.atomic, attempt.db);
+    if (!instance) return 'ready';
+    assertCustomer(instance, session.customer);
+    assertAttribution(instance, session.metadata);
+    assertAttribution(instance, snapshot.metadata);
+    return settlePaidCheckoutCharge(session, instance, attempt.context.livemode);
+  } catch (error) {
+    if (error instanceof VerifiedChargeConflict) {
+      ledgerDiagnostic('verified_charge_conflict');
+      return 'ready';
+    }
+    if (error instanceof Error && /conflicts with the durable purchase|Retrieved Stripe object mode mismatch/.test(error.message)) {
+      ledgerDiagnostic('verified_charge_identity_conflict');
+      return 'ready';
+    }
+    ledgerDiagnostic('verified_charge_retry');
+    return 'retry';
+  }
 }
 function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
   const legacy = invoice as Stripe.Invoice & { subscription?: unknown };
@@ -366,21 +484,34 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Keep the token before the insert response returns. An aborted response can
     // hide a lease that was already stored, and this is the only value that can release it.
     token = preparedToken;
+    let alreadyProcessed = false;
     try {
       const claim = await claimStripeEvent(event, { token: preparedToken, db: attemptDb });
       if (claim.status === 'processed') {
         token = undefined;
-        return 'duplicate' as const;
+        alreadyProcessed = true;
+      } else {
+        token = claim.token;
       }
-      token = claim.token;
     } catch (error) {
       if (budget.signal.aborted) throw new WebhookAttemptBudgetExceeded();
       console.error('[stripe-webhook] Could not claim event:', error);
       return 'claim_rejected' as const;
     }
+    if (alreadyProcessed) {
+      // Flag-off and every non-checkout duplicate stop here: no provider read
+      // and no charge-ledger query. A paid checkout redelivery repairs only
+      // the charge fact and does not reopen fulfillment.
+      if (PAID_CHECKOUT_REPAIR.has(event.type) && verifiedChargeLedgerEnabled(context.livemode)) {
+        const repair = await repairProcessedCheckoutCharge(event, { context, atomic, receipt: { eventId: event.id, token: preparedToken }, db: attemptDb });
+        if (repair === 'retry') return 'ledger_retry' as const;
+      }
+      return 'duplicate' as const;
+    }
     const attempt: Attempt = { context, atomic, receipt: { eventId: event.id, token }, db: attemptDb };
     try {
       let committed = false;
+      let ledger: 'ready' | 'retry' = 'ready';
       switch (event.type) {
         case 'charge.refunded':
         case 'charge.dispute.created':
@@ -390,8 +521,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           await recordVerifiedProviderCharge((event.data.object as Stripe.Charge).id, context.livemode, null); break;
         case 'checkout.session.completed':
         case 'checkout.session.async_payment_succeeded':
-        case 'checkout.session.async_payment_failed':
-          committed = await reconcileCheckout(event.data.object as Stripe.Checkout.Session, event.type, attempt); break;
+        case 'checkout.session.async_payment_failed': {
+          const checkout = await reconcileCheckout(event.data.object as Stripe.Checkout.Session, event.type, attempt);
+          committed = checkout.committed;
+          ledger = checkout.ledger;
+          break;
+        }
         case 'customer.subscription.created':
         case 'customer.subscription.updated':
         case 'customer.subscription.deleted':
@@ -415,7 +550,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         default: break;
       }
       // The SQL path completed this marker in the SAME transaction as access.
+      // A non-atomic receipt is completed before a ledger retry, so the retry
+      // cannot release the lease or run fulfillment again.
       if (!committed) await completeStripeEvent(event.id, token, attemptDb);
+      if (ledger === 'retry') {
+        token = undefined;
+        return 'ledger_retry' as const;
+      }
       return 'ok' as const;
     } catch (error) {
       console.error(`[stripe-webhook] Error processing ${event.type}:`, error);
@@ -428,6 +569,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const outcome = await Promise.race([work, budgetExpired]);
     if (outcome === 'duplicate') return res.status(200).json({ received: true, duplicate: true });
+    if (outcome === 'ledger_retry') return res.status(500).json({ error: 'Verified charge was not recorded' });
     if (outcome === 'claim_rejected') {
       await releaseClaim();
       return res.status(503).json({ error: 'Stripe event temporarily unavailable' });

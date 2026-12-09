@@ -57,6 +57,14 @@ export interface VerifiedChargeFact {
   occurredAt: string;
 }
 
+/** The first stored fact stays. The message carries no amount, session, or customer. */
+export class VerifiedChargeConflict extends Error {
+  constructor() {
+    super('Stored charge fact conflicts with this checkout.');
+    this.name = 'VerifiedChargeConflict';
+  }
+}
+
 let pool: Pool | null = null;
 
 /**
@@ -155,8 +163,9 @@ export async function closeVerifiedChargePool(): Promise<void> {
 
 /**
  * Inserts one captured charge. A repeated id does not add a second row.
- * A missing checkout session can be filled later; a different amount is rejected
- * and the first amount stays. The statement rolls back if it does not commit.
+ * A missing checkout session can be filled later. A different amount, or a
+ * different non-null checkout session, is a conflict: the first fact stays
+ * and the statement rolls back.
  */
 export async function insertVerifiedChargeFact(fact: VerifiedChargeFact, livemode = false): Promise<'inserted' | 'duplicate'> {
   if (!verifiedChargeLedgerEnabled(livemode)) {
@@ -182,16 +191,28 @@ export async function insertVerifiedChargeFact(fact: VerifiedChargeFact, livemod
       [fact.id],
     );
     const row = existing.rows[0];
-    if (!row || row.amount_cents !== fact.amountCents) {
-      throw new Error('Stored charge amount does not match the provider charge.');
+    if (!row || row.amount_cents !== fact.amountCents) throw new VerifiedChargeConflict();
+    if (row.checkout_session_id && fact.checkoutSessionId && row.checkout_session_id !== fact.checkoutSessionId) {
+      throw new VerifiedChargeConflict();
     }
     if (!row.checkout_session_id && fact.checkoutSessionId) {
-      await client.query(
+      const filled = await client.query(
         `UPDATE public.commercial_amount_facts
          SET checkout_session_id = $2
-         WHERE id = $1 AND checkout_session_id IS NULL`,
+         WHERE id = $1 AND checkout_session_id IS NULL
+         RETURNING id`,
         [fact.id, fact.checkoutSessionId],
       );
+      if ((filled.rowCount ?? 0) !== 1) {
+        const again = await client.query<{ amount_cents: number; checkout_session_id: string | null }>(
+          'SELECT amount_cents, checkout_session_id FROM public.commercial_amount_facts WHERE id = $1',
+          [fact.id],
+        );
+        const current = again.rows[0];
+        if (!current || current.amount_cents !== fact.amountCents || current.checkout_session_id !== fact.checkoutSessionId) {
+          throw new VerifiedChargeConflict();
+        }
+      }
     }
     await client.query('COMMIT');
     return 'duplicate';

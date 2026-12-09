@@ -34,6 +34,13 @@ describe('verified charge facts', () => {
     expect(() => verifiedChargeFact({ ...captured, livemode: true }, false, null)).toThrow(/livemode/);
   });
 
+  test('keeps a partial capture as the captured cents', () => {
+    expect(verifiedChargeFact({ ...captured, amount: 2499, amount_captured: 1200 }, false, 'cs_test_session')).toMatchObject({
+      amountCents: 1200,
+      checkoutSessionId: 'cs_test_session',
+    });
+  });
+
   test('records an acquisition only when the checkout session is proven', () => {
     expect(provenCheckoutCharge(captured, false, 'cs_test_session')?.checkoutSessionId).toBe('cs_test_session');
     expect(provenCheckoutCharge(captured, false, null)).toBeNull();
