@@ -13,6 +13,7 @@ import { Pool } from 'pg';
 import { assertDisposablePostgresHost } from '@/lib/commercial/store/safety';
 import {
   assertOperationalFineDietTarget,
+  type FineDietSqlTarget,
   FINE_DIET_SUPAVISOR_HOST,
   fineDietProjectRef,
   isOperationalCommercialEnvironment,
@@ -20,7 +21,7 @@ import {
 
 const PRODUCTION_PROJECT_REF = 'tssvlflebugqhtogqdfs';
 const PRODUCTION_VERCEL_PROJECT_ID = 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I';
-const PRODUCTION_STRIPE_ACCOUNT = 'acct_1T1s7CAYq7P6MYjH';
+export const PRODUCTION_STRIPE_ACCOUNT = 'acct_1T1s7CAYq7P6MYjH';
 const PRODUCTION_HOST = /^fine-diet-platform-[a-z0-9]+-fine-diet\.vercel\.app$/;
 const STAGING_PROJECT_REF = 'kifelefcrypszqmelokc';
 const STAGING_VERCEL_PROJECT_ID = 'prj_F2jPUL8H0Z42nskzha5Rbvma7pC7';
@@ -44,25 +45,46 @@ export function verifiedChargeLedgerEnabled(
   return true;
 }
 
+export function isProductionChargeDeployment(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.VERCEL_ENV === 'production'
+    && env.VERCEL_PROJECT_ID === PRODUCTION_VERCEL_PROJECT_ID
+    && (!env.VERCEL_TARGET_ENV || env.VERCEL_TARGET_ENV === 'production')
+    && PRODUCTION_HOST.test(env.VERCEL_URL ?? '');
+}
+
+export function isLiveChargeCredential(key: string | undefined): boolean {
+  return /^(?:sk|rk)_live_[a-zA-Z0-9_]+$/.test(key ?? '');
+}
+
 function hostedProductionLedger(env: NodeJS.ProcessEnv): boolean {
-  if (env.VERCEL_ENV !== 'production' || env.VERCEL_PROJECT_ID !== PRODUCTION_VERCEL_PROJECT_ID) return false;
-  if (env.VERCEL_TARGET_ENV && env.VERCEL_TARGET_ENV !== 'production') return false;
-  if (!PRODUCTION_HOST.test(env.VERCEL_URL ?? '')) return false;
-  if (env.STRIPE_ATOMIC_FULFILLMENT !== '1' || env.STRIPE_ACCOUNT_ID !== PRODUCTION_STRIPE_ACCOUNT) return false;
-  if (!/^(?:sk|rk)_live_[a-zA-Z0-9_]+$/.test(env.STRIPE_SECRET_KEY ?? '')) return false;
+  return isProductionChargeDeployment(env)
+    && env.STRIPE_ATOMIC_FULFILLMENT === '1'
+    && env.STRIPE_ACCOUNT_ID === PRODUCTION_STRIPE_ACCOUNT
+    && isLiveChargeCredential(env.STRIPE_SECRET_KEY)
+    && productionChargeSqlTarget(env) !== null;
+}
+
+function productionChargeSqlTarget(env: NodeJS.ProcessEnv): FineDietSqlTarget | null {
   try {
     const api = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? env.SUPABASE_URL ?? '');
     const sql = new URL(env.SUPABASE_DB_URL ?? '');
     const modes = sql.searchParams.getAll('sslmode');
     const target = assertOperationalFineDietTarget(env);
-    return api.origin === 'https://' + PRODUCTION_PROJECT_REF + '.supabase.co'
+    const matches = api.origin === 'https://' + PRODUCTION_PROJECT_REF + '.supabase.co'
       && api.pathname === '/' && !api.username && !api.password && !api.search && !api.hash
       && (sql.protocol === 'postgres:' || sql.protocol === 'postgresql:')
       && modes.length === 1 && modes[0] === 'verify-full'
       && target.projectRef === PRODUCTION_PROJECT_REF && target.transport === 'supavisor';
+    return matches ? target : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Shared by the writer and read-only attestation. Never serialize this configuration. */
+export function productionChargeSqlConfig(env: NodeJS.ProcessEnv = process.env) {
+  const target = productionChargeSqlTarget(env);
+  return target ? operationalSqlConfig(target, env) : null;
 }
 
 function vercelIdentityPresent(env: NodeJS.ProcessEnv): boolean {
@@ -278,13 +300,13 @@ export function invoiceCheckoutSession(role: InvoiceChargeRole, checkoutSessionI
   return checkoutSessionId;
 }
 
-function operationalSsl(host: string): { rejectUnauthorized: true; ca: string; servername: string } {
+function operationalSsl(host: string, env: NodeJS.ProcessEnv): { rejectUnauthorized: true; ca: string; servername: string } {
   const direct = /^db\.[a-z0-9]+\.supabase\.co$/.test(host);
   const pooler = host === FINE_DIET_SUPAVISOR_HOST;
   if (!direct && !pooler) {
     throw new Error('Verified charge facts refuse an untrusted SQL endpoint. Nothing was written.');
   }
-  const configured = process.env.SUPABASE_DB_SSL_CERT?.trim();
+  const configured = env.SUPABASE_DB_SSL_CERT?.trim();
   const bundled = path.resolve(process.cwd(), 'certs/supabase-root-2021.crt');
   const caPath = configured && existsSync(configured) ? configured : existsSync(bundled) ? bundled : '';
   if (!caPath) {
@@ -293,20 +315,29 @@ function operationalSsl(host: string): { rejectUnauthorized: true; ca: string; s
   return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8'), servername: host };
 }
 
+function operationalSqlConfig(target: FineDietSqlTarget, env: NodeJS.ProcessEnv) {
+  return {
+    host: target.sqlHost,
+    user: target.role,
+    database: target.database,
+    password: target.password,
+    port: target.port,
+    ssl: operationalSsl(target.sqlHost, env),
+  };
+}
+
 function ledgerConfig(livemode: boolean) {
+  if (livemode) {
+    const config = productionChargeSqlConfig();
+    if (!config) throw new Error('Verified charge facts require the approved production database.');
+    return config;
+  }
   if (isOperationalCommercialEnvironment()) {
     const target = assertOperationalFineDietTarget();
-    if (livemode !== (target.projectRef === PRODUCTION_PROJECT_REF)) {
+    if (target.projectRef === PRODUCTION_PROJECT_REF) {
       throw new Error('Verified charge facts require the database matching Stripe mode.');
     }
-    return {
-      host: target.sqlHost,
-      user: target.role,
-      database: target.database,
-      password: target.password,
-      port: target.port,
-      ssl: operationalSsl(target.sqlHost),
-    };
+    return operationalSqlConfig(target, process.env);
   }
   const host = process.env.COMMERCIAL_PGHOST?.trim() ?? '';
   assertDisposablePostgresHost(host);

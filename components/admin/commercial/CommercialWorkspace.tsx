@@ -208,11 +208,11 @@ function Overview({ view }: { view: OperationalView }) {
                 ['Assessment completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.assessmentCompleted), rate(view.marketing.cohort.rates.assessmentCompleted)],
                 ['Attributed checkout started', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutStarted), rate(view.marketing.cohort.rates.checkoutStarted)],
                 ['Attributed checkout completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutCompleted), rate(view.marketing.cohort.rates.checkoutCompleted)],
-                ['Verified first payment', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.paidVerified), rate(view.marketing.cohort.rates.paidVerified)],
+                ['Verified first payment', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.paidVerified), 'Unavailable'],
               ]}
             />
           </div>
-          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. First-payment rates use classified captures observed within the cohort window. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
+          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. {view.marketing.paymentObservation === 'partial' && 'Verified payment counts reflect partial observation. '}Paid conversion rates are unavailable because full cohort payment coverage has not been established. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
         </Card>
       ) : (
       <Card title="Funnel (fixture)">
@@ -541,12 +541,14 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
             ['Assessment completed', cohort.matureOutcomes?.assessmentCompleted ?? 'Unavailable', rate(cohort.rates.assessmentCompleted), cohort.immatureOutcomesSoFar?.assessmentCompleted ?? 'Unavailable'],
             ['Attributed checkout started', outcomeCount(marketing, cohort.matureOutcomes?.checkoutStarted), rate(cohort.rates.checkoutStarted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutStarted)],
             ['Attributed checkout completed', outcomeCount(marketing, cohort.matureOutcomes?.checkoutCompleted), rate(cohort.rates.checkoutCompleted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutCompleted)],
-            ['Verified first payment', outcomeCount(marketing, cohort.matureOutcomes?.paidVerified), rate(cohort.rates.paidVerified), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.paidVerified)],
+            ['Verified first payment', outcomeCount(marketing, cohort.matureOutcomes?.paidVerified), 'Unavailable', outcomeCount(marketing, cohort.immatureOutcomesSoFar?.paidVerified)],
           ]}
         />
         <p className="mt-2 text-xs text-brand-700">
-          Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.
-          First-payment rates use classified captures observed within the cohort window.
+          Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.{' '}
+          {marketing.paymentObservation === 'partial' && 'Verified payment counts reflect partial observation. '}
+          Paid conversion rates are unavailable because full cohort payment coverage has not been established.
+          A 30-day trial starting after first touch will ordinarily convert outside the 720-hour window.
           Returning journeys: {count(cohort.returning)}. Journeys touched by more than one source: {count(cohort.assisted)}.
           Completed checkouts from single-source journeys: {count(cohort.checkoutCompletedDirect)}; from multi-source journeys: {count(cohort.checkoutCompletedAssisted)}.
         </p>

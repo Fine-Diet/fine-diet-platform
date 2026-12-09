@@ -44,7 +44,7 @@ function raw(overrides: Record<string, unknown> = {}) {
 }
 
 describe('buildMarketingReport', () => {
-  it('computes rates only over the mature cohort and never from immature outcomes', () => {
+  it('keeps historical mature payment coverage unavailable when a newer immature payment has been observed', () => {
     const report = buildMarketingReport(raw(), PERIOD, true);
     expect(report.state).toBe('measured');
     expect(report.cohort.rates).toEqual({
@@ -52,10 +52,13 @@ describe('buildMarketingReport', () => {
       assessmentCompleted: 0.25,
       checkoutStarted: 0.5,
       checkoutCompleted: 0.25,
-      paidVerified: 0,
+      paidVerified: null,
       checkoutCompletion: 0.5,
     });
+    expect(report.paymentObservation).toBe('partial');
+    expect(report.cohort.matureOutcomes?.paidVerified).toBeNull();
     expect(report.cohort.immatureOutcomesSoFar?.paidVerified).toBe(1);
+    expect(report.breakdowns.source[0]).toMatchObject({ paidVerified: null, rates: { paidVerified: null, checkoutCompleted: 0.5 } });
   });
 
   it('keeps unknown as its own row and gives a cohort with no mature journeys no rate', () => {
@@ -118,6 +121,27 @@ describe('buildMarketingReport', () => {
   });
 });
 
+test.each(['off', undefined])('keeps observed mature payment counts but no percentages with writer configuration %s', (flag) => {
+  const env = process.env;
+  try {
+    process.env = { ...env };
+    if (flag === undefined) delete process.env.FD_VERIFIED_CHARGE_LEDGER;
+    else process.env.FD_VERIFIED_CHARGE_LEDGER = flag;
+
+    const fixture = raw();
+    fixture.cohort.mature_outcomes.paid_verified = 2;
+    fixture.breakdowns[0].paid_verified = 1;
+    const report = buildMarketingReport(fixture, PERIOD, true);
+    expect(report.paymentObservation).toBe('partial');
+    expect(report.cohort.matureOutcomes?.paidVerified).toBe(2);
+    expect(report.cohort.rates.paidVerified).toBeNull();
+    expect(report.breakdowns.source[0]).toMatchObject({ paidVerified: 1, rates: { paidVerified: null, checkoutCompleted: 0.5 } });
+    expect(report.limitations.join(' ')).toContain('outside the 720-hour acquisition window');
+  } finally {
+    process.env = env;
+  }
+});
+
 describe('resolveMarketingPeriod', () => {
   it('defaults to the last 30 Chicago days and bounds the span', () => {
     expect(resolveMarketingPeriod({}, '2026-12-07T03:00:00Z')).toEqual({ from: '2026-11-07', to: '2026-12-06' });
@@ -175,5 +199,6 @@ test('keeps verified first payment unavailable on the legacy report and observed
     : [{ report: raw({ cohort: { mature: 4, mature_outcomes: { paid_verified: 0 } } }), cash: { available: false } }]) as unknown as T[];
   const unobserved = await readMarketingReport(PERIOD, '2026-12-07T18:00:00Z', empty);
   expect(unobserved.observedCash).toBeNull();
+  expect(unobserved.paymentObservation).toBe('unavailable');
   expect(unobserved.cohort.rates.paidVerified).toBeNull();
 });

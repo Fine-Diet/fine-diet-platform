@@ -110,6 +110,7 @@ export interface MarketingReport {
   history: { rawRetainedFromDay: string | null; cohortComplete: boolean; activityComplete: boolean };
   excludedProbeEvents: number | null;
   observedCash: ObservedCash | null;
+  paymentObservation: 'partial' | 'unavailable';
   limitations: string[];
 }
 
@@ -118,7 +119,8 @@ const LIMITATIONS = [
   'A journey is one browser for up to 30 days from its first consented visit. It is not a person: no account, email or device stitching.',
   'Conversion is first-touch: the journey keeps the source of its first session. Rates use only mature cohorts whose full window has elapsed.',
   'Checkout completion and first payment are separate milestones. Verified first payment requires a classified capture on the same checkout inside the acquisition window.',
-  'Paid rates cover classified payments observed in the ledger. Unclassified captures and renewals do not count toward acquisition.',
+  'Verified payment counts reflect partial ledger observation. Paid conversion rates require complete payment coverage of the cohort.',
+  'A 30-day trial that starts after first touch will ordinarily convert outside the 720-hour acquisition window. Trial conversion and renewal collections are counted by charge date.',
   'Assessment and checkout milestones come from assessment_sessions, stripe_offer_instances, checkout_events and commercial_amount_facts, joined through digests stored at the time of the event.',
   'Lead (newsletter, waitlist) conversion is not linked to journeys in this pass.',
   'An assessment counts only if its session started inside the journey, and each linked session or checkout counts for the earliest journey that linked it. A retake that reuses an earlier session id is not counted again.',
@@ -155,7 +157,7 @@ function cohortRates(outcomes: MarketingOutcomes | null, mature: number | null):
     assessmentCompleted: ratio(outcomes.assessmentCompleted, mature),
     checkoutStarted: ratio(outcomes.checkoutStarted, mature),
     checkoutCompleted: ratio(outcomes.checkoutCompleted, mature),
-    paidVerified: ratio(outcomes.paidVerified, mature),
+    paidVerified: null,
     checkoutCompletion: ratio(outcomes.checkoutCompleted, outcomes.checkoutStarted),
   };
 }
@@ -192,6 +194,7 @@ function emptyReport(state: MarketingState, reason: string, period: MarketingRep
     history: { rawRetainedFromDay: null, cohortComplete: true, activityComplete: true },
     excludedProbeEvents: null,
     observedCash: null,
+    paymentObservation: 'unavailable',
     limitations: [...LIMITATIONS],
   };
 }
@@ -215,14 +218,15 @@ function n(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function outcomesFrom(raw: Raw | null | undefined, paidObserved: boolean): MarketingOutcomes | null {
+function outcomesFrom(raw: Raw | null | undefined, classifiedPayments: boolean): MarketingOutcomes | null {
   if (!raw) return null;
+  const paid = n(raw.paid_verified);
   return {
     assessmentStarted: n(raw.assessment_started),
     assessmentCompleted: n(raw.assessment_completed),
     checkoutStarted: n(raw.checkout_started),
     checkoutCompleted: n(raw.checkout_completed),
-    paidVerified: paidObserved ? n(raw.paid_verified) : null,
+    paidVerified: classifiedPayments && Number.isSafeInteger(paid) && paid > 0 ? paid : null,
   };
 }
 
@@ -279,9 +283,11 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   };
 
   const cohort = raw.cohort ?? {};
-  const paidObserved = classifiedPayments &&
-    (n(cohort.mature_outcomes?.paid_verified) > 0 || n(cohort.immature_outcomes_so_far?.paid_verified) > 0);
-  const matureOutcomes = outcomesFrom(cohort.mature_outcomes, paidObserved);
+  const matureOutcomes = outcomesFrom(cohort.mature_outcomes, classifiedPayments);
+  const immatureOutcomes = outcomesFrom(cohort.immature_outcomes_so_far, classifiedPayments);
+  if (matureOutcomes?.paidVerified != null || immatureOutcomes?.paidVerified != null) {
+    report.paymentObservation = 'partial';
+  }
   const mature = n(cohort.mature);
   report.cohort = {
     journeys: n(cohort.journeys),
@@ -290,7 +296,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
     returning: n(cohort.returning),
     assisted: n(cohort.assisted),
     matureOutcomes,
-    immatureOutcomesSoFar: outcomesFrom(cohort.immature_outcomes_so_far, paidObserved),
+    immatureOutcomesSoFar: immatureOutcomes,
     checkoutCompletedDirect: n(cohort.mature_outcomes?.checkout_completed_direct),
     checkoutCompletedAssisted: n(cohort.mature_outcomes?.checkout_completed_assisted),
     rates: cohortRates(matureOutcomes, mature),
@@ -299,7 +305,7 @@ export function buildMarketingReport(raw: Raw | null, period: { from: string; to
   for (const row of (raw.breakdowns ?? []) as Raw[]) {
     const dimension = row.dimension as keyof MarketingReport['breakdowns'];
     if (!(dimension in report.breakdowns)) continue;
-    const outcomes = outcomesFrom(row, paidObserved)!;
+    const outcomes = outcomesFrom(row, classifiedPayments)!;
     report.breakdowns[dimension].push({
       key: String(row.key),
       journeys: n(row.journeys),

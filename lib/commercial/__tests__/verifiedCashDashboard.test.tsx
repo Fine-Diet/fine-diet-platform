@@ -42,8 +42,10 @@ test('admin traffic separates classified cohorts, captured payments and unavaila
   mockView.mockResolvedValue(view);
   const { props } = await commercialPageProps(context);
   const report = renderToStaticMarkup(<TrafficPage {...props} />);
-  expect(report).toContain('Verified first payment');
-  expect(report).toContain('50%');
+  expect(report).toMatch(/Verified first payment<\/td><td[^>]*>1<\/td><td[^>]*>Unavailable<\/td>/);
+  expect(report).toContain('Verified payment counts reflect partial observation.');
+  expect(report).toContain('outside the 720-hour window');
+  expect(report).toContain('First paid conversion after trial');
   expect(report).toContain('Renewal collections');
   expect(report).toContain('Distinct checkouts');
   expect(report).toContain('$259.98');
