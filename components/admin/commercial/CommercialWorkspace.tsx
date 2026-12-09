@@ -4,6 +4,11 @@ import { FormEvent, useState } from 'react';
 
 import type { OperationalView } from '@/lib/commercial/operationalView';
 import { campaignLabel } from '@/lib/marketing/campaigns';
+import {
+  CLOUDFLARE_ZONE_VISITORS_URL,
+  ZONE_TRAFFIC_LABEL,
+  ZONE_TRAFFIC_NOTE,
+} from '@/components/admin/commercial/zoneTrafficLink';
 
 function formatRatio(value: number | null): string {
   if (value == null) return '—';
@@ -487,6 +492,17 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
     <div className="space-y-4">
       <Card title="Consented traffic">
         <MarketingStateNote marketing={marketing} />
+      </Card>
+      <Card title="Website zone traffic">
+        <p className="text-sm">{ZONE_TRAFFIC_NOTE}</p>
+        <a
+          className="mt-3 inline-block text-sm font-medium underline"
+          href={CLOUDFLARE_ZONE_VISITORS_URL}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {ZONE_TRAFFIC_LABEL}
+        </a>
       </Card>
       <MetricGrid items={[
         { label: 'Page views', display: count(marketing.activity.pageViews), source: 'Consented public page views in the period.', meaning: marketing.activity.pageViews == null ? 'unknown' : 'value' },
