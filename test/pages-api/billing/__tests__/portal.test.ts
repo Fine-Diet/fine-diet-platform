@@ -15,7 +15,7 @@ jest.mock('@/lib/stripe/stripeServer', () => ({
   stripe: { billingPortal: { sessions: { create: (...args: unknown[]) => mockCreatePortal(...args) } } },
   absoluteUrl: (pathname: string) => `https://fixture.example.invalid${pathname}`,
 }));
-import handler from '../portal';
+import handler from '@/pages/api/billing/portal';
 function req(method = 'POST') { return { method } as NextApiRequest; }
 function response() {
   const res = {

@@ -13,7 +13,7 @@ jest.mock('@/lib/supabaseServerClient', () => ({
   },
 }));
 
-import handler from '../runtime-summary';
+import handler from '@/pages/api/journal/programs/runtime-summary';
 
 function query(data: unknown) {
   const q: Record<string, jest.Mock> = {};

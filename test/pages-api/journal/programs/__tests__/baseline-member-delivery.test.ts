@@ -33,7 +33,7 @@ jest.mock('@/lib/programs/programRuntimeServerService', () => {
   };
 });
 
-import handler from '../[slug]/delivery-modules';
+import handler from '@/pages/api/journal/programs/[slug]/delivery-modules';
 import { BASELINE_DAY_0_TO_21_BLUEPRINT } from '@/lib/programs/baselineDay0To21Candidate';
 import {
   BASELINE_PREP_DELIVERY_MODULES,

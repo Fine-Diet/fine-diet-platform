@@ -12,7 +12,7 @@ jest.mock('@/lib/programs/deliveryModuleAdminServerService', () => ({
   saveProgramBlueprintMetadataForDraft: (...args: unknown[]) => mockSaveBlueprint(...args),
 }));
 
-import handler from '../[id]/versions/[versionId]/blueprint';
+import handler from '@/pages/api/admin/programs/[id]/versions/[versionId]/blueprint';
 
 const programId = '10000000-0000-4000-8000-000000000010';
 const versionId = '30000000-0000-4000-8000-000000000033';

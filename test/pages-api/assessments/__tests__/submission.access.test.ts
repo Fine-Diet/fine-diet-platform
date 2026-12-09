@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import handler from '../submission';
+import handler from '@/pages/api/assessments/submission';
 
 const getUser = jest.fn();
 const single = jest.fn();

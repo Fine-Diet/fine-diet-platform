@@ -8,11 +8,11 @@ const supabaseModuleFactory = jest.fn(() => ({
 
 jest.doMock('@/lib/supabaseServerClient', supabaseModuleFactory);
 
-const handler = require('../mark-sent').default as (
+const handler = require('@/pages/api/outbox/mark-sent').default as (
   req: NextApiRequest,
   res: NextApiResponse<{ success: false; error: string }>
 ) => Promise<unknown>;
-const routeModule = require('../mark-sent');
+const routeModule = require('@/pages/api/outbox/mark-sent');
 const { apiResolver } = require('next/dist/server/api-utils/node/api-resolver');
 
 const methods = [
