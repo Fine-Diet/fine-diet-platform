@@ -17,6 +17,7 @@ import { atomicFulfillmentEnabled, commitStripeFulfillment, type FulfillmentInst
 import { checkoutPaymentReady, readFineDietAttribution, stripeReferenceId, subscriptionAccessState, type PurchaseAccessState } from '@/lib/stripe/stripeLifecyclePolicy';
 import {
   insertVerifiedChargeFact, internalLedgerRef, invoiceCheckoutSession, planSubscriptionInvoiceCharge,
+  resolveSubscriptionInvoicePayment,
   provenCheckoutCharge, verifiedChargeFact, verifiedChargeLedgerEnabled, VerifiedChargeConflict,
   type InvoicePaymentProof,
 } from '@/lib/stripe/verifiedChargeLedger';
@@ -299,12 +300,12 @@ async function recordVerifiedProviderCharge(
     created: charge.created,
   }, livemode, checkoutSessionId);
   if (!fact) return;
-  await insertVerifiedChargeFact(fact, livemode);
+  await insertVerifiedChargeFact(fact, livemode, 'checkout_payment');
 }
 const PAID_CHECKOUT_REPAIR = new Set(['checkout.session.completed', 'checkout.session.async_payment_succeeded']);
 
 function ledgerDiagnostic(
-  code: 'verified_charge_conflict' | 'verified_charge_retry' | 'verified_charge_identity_conflict' | 'subscription_checkout_charge_unproven' | 'verified_charge_ambiguous' | 'verified_charge_unlinked',
+  code: 'verified_charge_conflict' | 'verified_charge_retry' | 'verified_charge_identity_conflict' | 'subscription_checkout_charge_unproven' | 'verified_charge_ambiguous' | 'verified_charge_unlinked' | 'verified_charge_history_bounded' | 'verified_charge_history_excluded',
   ref?: string,
 ): void {
   console.error(ref ? `[stripe-webhook] ${code} ref=${ref}` : `[stripe-webhook] ${code}`);
@@ -381,7 +382,7 @@ async function settlePaidCheckoutCharge(
       created: charge.created,
     }, livemode, session.id);
     if (!fact) return 'ready';
-    await insertVerifiedChargeFact(fact, livemode);
+    await insertVerifiedChargeFact(fact, livemode, 'checkout_payment');
     return 'ready';
   } catch (error) {
     if (error instanceof VerifiedChargeConflict) {
@@ -471,51 +472,74 @@ async function invoicePaymentProofs(invoice: Stripe.Invoice): Promise<{ complete
   return { complete: true, payments: page.data.map(paymentProof) };
 }
 
+function invoiceExcluded(invoice: Stripe.Invoice): boolean {
+  const credited = invoice.post_payment_credit_notes_amount > 0 || invoice.pre_payment_credit_notes_amount > 0;
+  const outOfBand = (invoice as Stripe.Invoice & { paid_out_of_band?: boolean }).paid_out_of_band === true;
+  return credited || outOfBand;
+}
+
 /**
- * Proves whether any other invoice on this subscription already has a positive
- * captured charge. Stops at the first proven capture. Does not use the
- * subscription's latest invoice or an invoice total as that proof.
+ * Reads the other invoices on this subscription. The earliest captured charge
+ * is decided by charge time, so the walk does not stop at the first capture.
+ * More than 20 other invoices, or a page that continues, is a bounded stop.
+ * Credit, out-of-band, and non-subscription invoices are excluded rather than
+ * classified. Does not use the subscription's latest invoice or an invoice total.
  */
 async function earlierCapturedProof(
   subscriptionId: string,
   current: Stripe.Invoice,
   customerId: string,
   livemode: boolean,
-): Promise<{ historyComplete: boolean; captured: boolean; unproven: boolean }> {
+): Promise<{ status: 'complete' | 'bounded' | 'excluded'; unproven: boolean; capturedCreated: number[]; trialInvoiceCreated: number[] }> {
+  const empty = { unproven: false, capturedCreated: [] as number[], trialInvoiceCreated: [] as number[] };
   const page = await stripe.invoices.list({ subscription: subscriptionId, limit: 100 }, stripeWebhookRequestOptions);
-  if (page.has_more) return { historyComplete: false, captured: false, unproven: true };
+  if (page.has_more) return { status: 'bounded', ...empty };
   const others = page.data.filter((invoice) => invoice.id !== current.id);
-  const inspected = others.slice(0, MAX_OTHER_INVOICES);
-  if (others.length > inspected.length) return { historyComplete: false, captured: false, unproven: true };
-  for (const invoice of inspected) {
-    if (invoice.status !== 'paid' || invoice.livemode !== livemode || stripeReferenceId(invoice.customer) !== customerId) {
-      if (invoice.status === 'paid') return { historyComplete: true, captured: false, unproven: true };
+  if (others.length > MAX_OTHER_INVOICES) return { status: 'bounded', ...empty };
+  const capturedCreated: number[] = [];
+  const trialInvoiceCreated: number[] = [];
+  for (const invoice of others) {
+    if (invoice.livemode !== livemode || stripeReferenceId(invoice.customer) !== customerId) {
+      if (invoice.status === 'paid') return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
       continue;
     }
+    if (invoice.status !== 'paid') continue;
+    if (invoiceExcluded(invoice)) return { status: 'excluded', ...empty };
+    if (invoice.billing_reason !== 'subscription_create' && invoice.billing_reason !== 'subscription_cycle') {
+      return { status: 'excluded', ...empty };
+    }
+    if (!Number.isInteger(invoice.created) || invoice.created <= 0) {
+      return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
+    }
     const proof = await invoicePaymentProofs(invoice);
-    if (!proof.complete) return { historyComplete: true, captured: false, unproven: true };
+    if (!proof.complete) return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
     const paid = proof.payments.filter((payment) => payment.status === 'paid' && (payment.paymentIntentId || payment.chargeId));
     if (paid.length === 0) {
       const expectation = cashExpectation(invoice);
-      if (expectation === 'none') continue;
-      return { historyComplete: true, captured: false, unproven: true };
-    }
-    for (const payment of paid) {
-      const chargeId = payment.chargeId || await chargeIdForPaymentIntent(payment.paymentIntentId, livemode, customerId);
-      if (!chargeId) return { historyComplete: true, captured: false, unproven: true };
-      const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
-      if (charge.id !== chargeId || charge.livemode !== livemode || stripeReferenceId(charge.customer) !== customerId) {
-        return { historyComplete: true, captured: false, unproven: true };
+      if (expectation === 'none') {
+        trialInvoiceCreated.push(invoice.created);
+        continue;
       }
-      const intent = stripeReferenceId(charge.payment_intent);
-      if (payment.paymentIntentId && intent !== payment.paymentIntentId) return { historyComplete: true, captured: false, unproven: true };
-      if (!payment.paymentIntentId && intent) return { historyComplete: true, captured: false, unproven: true };
-      if (charge.status === 'succeeded' && charge.captured === true && charge.paid === true && charge.currency === 'usd' && charge.amount_captured > 0) {
-        return { historyComplete: true, captured: true, unproven: false };
-      }
+      return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
     }
+    if (paid.length !== 1) return { status: 'excluded', ...empty };
+    const payment = paid[0];
+    const chargeId = payment.chargeId || await chargeIdForPaymentIntent(payment.paymentIntentId, livemode, customerId);
+    if (!chargeId) return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
+    const charge = await stripe.charges.retrieve(chargeId, {}, stripeWebhookRequestOptions);
+    if (charge.id !== chargeId || charge.livemode !== livemode || stripeReferenceId(charge.customer) !== customerId) {
+      return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
+    }
+    const intent = stripeReferenceId(charge.payment_intent);
+    if (payment.paymentIntentId && intent !== payment.paymentIntentId) return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
+    if (!payment.paymentIntentId && intent) return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
+    if (charge.status === 'succeeded' && charge.captured === true && charge.paid === true && charge.currency === 'usd' && charge.amount_captured > 0 && Number.isInteger(charge.created) && charge.created > 0) {
+      capturedCreated.push(charge.created);
+      continue;
+    }
+    return { status: 'complete', unproven: true, capturedCreated: [], trialInvoiceCreated: [] };
   }
-  return { historyComplete: true, captured: false, unproven: false };
+  return { status: 'complete', unproven: false, capturedCreated, trialInvoiceCreated };
 }
 
 async function chargeIdForPaymentIntent(paymentIntentId: string | null, livemode: boolean, customerId: string): Promise<string | null> {
@@ -578,15 +602,32 @@ async function settlePaidInvoiceCharge(snapshot: Stripe.Invoice, attempt: Attemp
       ledgerDiagnostic('verified_charge_retry', ref);
       return 'retry';
     }
-    const paidLink = payments.payments.some((payment) => payment.status === 'paid' && (payment.paymentIntentId || payment.chargeId));
-    if (!paidLink) return 'ready';
-    const earlier = await earlierCapturedProof(subscriptionId, invoice, customerId, livemode);
-    const plan = planSubscriptionInvoiceCharge({
+    const linked = resolveSubscriptionInvoicePayment({
       billingReason: invoice.billing_reason,
       paymentsComplete: payments.complete,
       payments: payments.payments,
-      historyComplete: earlier.historyComplete,
-      earlier: { captured: earlier.captured, unproven: earlier.unproven },
+      excluded: invoiceExcluded(invoice),
+    });
+    if (linked.outcome === 'retry') {
+      ledgerDiagnostic('verified_charge_retry', ref);
+      return 'retry';
+    }
+    if (linked.outcome === 'ready') {
+      if (linked.reason === 'ambiguous') ledgerDiagnostic('verified_charge_ambiguous', ref);
+      return 'ready';
+    }
+    const retrieved = await provenInvoiceCharge(linked, customerId, livemode, ref);
+    if (retrieved === 'retry') return 'retry';
+    if (retrieved === 'conflict' || retrieved === 'ineligible') return 'ready';
+    const earlier = await earlierCapturedProof(subscriptionId, invoice, customerId, livemode);
+    const plan = planSubscriptionInvoiceCharge({
+      billingReason: invoice.billing_reason,
+      chargeCreated: retrieved.created,
+      paymentsComplete: payments.complete,
+      payments: payments.payments,
+      history: earlier.status,
+      earlier,
+      excluded: false,
     });
     if (plan.outcome === 'retry') {
       ledgerDiagnostic('verified_charge_retry', ref);
@@ -595,6 +636,8 @@ async function settlePaidInvoiceCharge(snapshot: Stripe.Invoice, attempt: Attemp
     if (plan.outcome === 'ready') {
       if (plan.reason === 'ambiguous') ledgerDiagnostic('verified_charge_ambiguous', ref);
       if (plan.reason === 'conflict') ledgerDiagnostic('verified_charge_identity_conflict', ref);
+      if (plan.reason === 'history_bounded') ledgerDiagnostic('verified_charge_history_bounded', ref);
+      if (plan.reason === 'history_excluded') ledgerDiagnostic('verified_charge_history_excluded', ref);
       return 'ready';
     }
     const checkoutSessionId = invoiceCheckoutSession(plan.role, instance.stripe_checkout_session_id);
@@ -602,12 +645,13 @@ async function settlePaidInvoiceCharge(snapshot: Stripe.Invoice, attempt: Attemp
       ledgerDiagnostic('verified_charge_unlinked', ref);
       return 'ready';
     }
-    const charge = await provenInvoiceCharge(plan, customerId, livemode, ref);
-    if (charge === 'retry') return 'retry';
-    if (charge === 'conflict' || charge === 'ineligible') return 'ready';
-    const fact = verifiedChargeFact(charge, livemode, checkoutSessionId);
+    const fact = verifiedChargeFact(retrieved, livemode, checkoutSessionId);
     if (!fact) return 'ready';
-    await insertVerifiedChargeFact(fact, livemode);
+    if ((plan.paymentIntentId && plan.paymentIntentId !== linked.paymentIntentId) || (plan.chargeId && plan.chargeId !== linked.chargeId)) {
+      ledgerDiagnostic('verified_charge_identity_conflict', ref);
+      return 'ready';
+    }
+    await insertVerifiedChargeFact(fact, livemode, plan.role);
     return 'ready';
   } catch (error) {
     if (error instanceof VerifiedChargeConflict) {

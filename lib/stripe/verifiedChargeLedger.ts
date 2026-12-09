@@ -20,11 +20,20 @@ import {
 
 const PRODUCTION_PROJECT_REF = 'tssvlflebugqhtogqdfs';
 const STAGING_PROJECT_REF = 'kifelefcrypszqmelokc';
+const STAGING_VERCEL_PROJECT_ID = 'prj_F2jPUL8H0Z42nskzha5Rbvma7pC7';
+const SANDBOX_STRIPE_ACCOUNT = 'acct_1T1s86ARcbgSDadA';
+const STAGING_HOST = /^fine-diet-traffic-conversion-v1-[a-z0-9]+-fine-diet\.vercel\.app$/;
 
 /**
- * Default off. Production, preview, and live mode cannot turn it on.
- * A disposable local test or the staging project can opt in with
- * FD_VERIFIED_CHARGE_LEDGER=on while the deployment is not live.
+ * Default off. The request Host is not an input.
+ * A disposable proof can opt in only when NODE_ENV is test, no Vercel identity
+ * is present, and any operational database is the staging project.
+ * A hosted writer can opt in only when Vercel itself reports the empty
+ * traffic-conversion project, a preview deployment on that project's
+ * generated vercel.app host, the sandbox account, a test-mode key, and the
+ * staging database. NODE_ENV=production alone does not open it: Vercel sets
+ * that value for every built deployment, and VERCEL_ENV plus the project id
+ * are the platform identity. Production, live mode, and any missing field stay off.
  * The caller must return before any provider read or database connection
  * when this is false, so a disabled writer cannot block fulfillment.
  */
@@ -34,9 +43,25 @@ export function verifiedChargeLedgerEnabled(
 ): boolean {
   if (livemode) return false;
   if (env.FD_VERIFIED_CHARGE_LEDGER?.trim() !== 'on') return false;
-  if (env.NODE_ENV === 'production' || env.VERCEL_ENV?.trim() === 'production') return false;
+  if (env.VERCEL_ENV?.trim() === 'production') return false;
+  if (vercelIdentityPresent(env)) return hostedStagingLedger(env);
+  if (env.NODE_ENV !== 'test') return false;
   if (isOperationalCommercialEnvironment(env) && fineDietProjectRef(env) !== STAGING_PROJECT_REF) return false;
   return true;
+}
+
+function vercelIdentityPresent(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.VERCEL_ENV?.trim() || env.VERCEL_PROJECT_ID?.trim() || env.VERCEL_URL?.trim());
+}
+
+function hostedStagingLedger(env: NodeJS.ProcessEnv): boolean {
+  if (env.VERCEL_ENV?.trim() !== 'preview') return false;
+  if (env.VERCEL_PROJECT_ID?.trim() !== STAGING_VERCEL_PROJECT_ID) return false;
+  const host = (env.VERCEL_URL || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  if (!STAGING_HOST.test(host)) return false;
+  if (env.STRIPE_ACCOUNT_ID?.trim() !== SANDBOX_STRIPE_ACCOUNT) return false;
+  if (!/^(?:sk|rk|rkcs)_test_/.test(env.STRIPE_SECRET_KEY || '')) return false;
+  return isOperationalCommercialEnvironment(env) && fineDietProjectRef(env) === STAGING_PROJECT_REF;
 }
 
 export interface ProviderChargeSnapshot {
@@ -126,61 +151,93 @@ export interface InvoicePaymentProof {
 }
 
 export interface EarlierInvoiceProof {
-  /** Another invoice on this subscription has a proven positive captured charge. */
-  captured: boolean;
   /** Another invoice may hold captured cash, but that charge is not proven yet. */
   unproven: boolean;
+  /** Unix seconds of proven captured charges on other invoices. Order is not arrival order. */
+  capturedCreated: number[];
+  /** Unix seconds of earlier zero invoices that can prove a trial. */
+  trialInvoiceCreated: number[];
 }
 
 export type InvoiceChargeRole = 'subscription_initial' | 'subscription_first_after_trial' | 'subscription_renewal';
+export type PaymentRole = 'checkout_payment' | InvoiceChargeRole;
+export type InvoiceHistoryStatus = 'complete' | 'bounded' | 'excluded';
 
 export type SubscriptionInvoicePlan =
-  | { outcome: 'ready'; reason: 'ineligible' | 'ambiguous' | 'conflict' }
+  | { outcome: 'ready'; reason: 'ineligible' | 'ambiguous' | 'conflict' | 'history_bounded' | 'history_excluded' }
   | { outcome: 'retry' }
   | { outcome: 'store'; role: InvoiceChargeRole; paymentIntentId: string | null; chargeId: string | null };
+
+export type SubscriptionPaymentLink =
+  | { outcome: 'ready'; reason: 'ineligible' | 'ambiguous' }
+  | { outcome: 'retry' }
+  | { outcome: 'linked'; paymentIntentId: string | null; chargeId: string | null };
 
 function unique(values: string[]): string[] {
   return values.filter((value, index) => values.indexOf(value) === index);
 }
 
 /**
- * Classifies one subscription invoice after the provider objects are already
- * proven. It does not read an API and it does not treat the invoice total,
- * the customer, or the subscription's latest invoice as the captured charge.
- * A renewal is planned without a checkout session. The 30-day cohort function
- * is unchanged; a payment_role column is still required before unlinked cash
- * can be stored beside renewal cash.
+ * Resolves the one payment this invoice may store. Credit, out-of-band, manual,
+ * zero, and payment-record invoices are outside the supported subset.
  */
-export function planSubscriptionInvoiceCharge(input: {
+export function resolveSubscriptionInvoicePayment(input: {
   billingReason: string | null;
   paymentsComplete: boolean;
   payments: InvoicePaymentProof[];
-  historyComplete: boolean;
-  earlier: EarlierInvoiceProof;
-}): SubscriptionInvoicePlan {
-  if (!input.paymentsComplete || !input.historyComplete || input.earlier.unproven) return { outcome: 'retry' };
+  excluded: boolean;
+}): SubscriptionPaymentLink {
+  if (input.excluded) return { outcome: 'ready', reason: 'ineligible' };
+  if (!input.paymentsComplete) return { outcome: 'retry' };
   const paid = input.payments.filter((payment) => payment.status === 'paid');
   const intents = unique(paid.filter((payment) => payment.type === 'payment_intent' && payment.paymentIntentId).map((payment) => payment.paymentIntentId as string));
   const bareCharges = unique(paid.filter((payment) => payment.type === 'charge' && payment.chargeId).map((payment) => payment.chargeId as string));
   const recordsOnly = paid.some((payment) => payment.type === 'payment_record') && intents.length === 0 && bareCharges.length === 0;
-  if (recordsOnly) return { outcome: 'ready', reason: 'ineligible' };
+  if (recordsOnly || (intents.length === 0 && bareCharges.length === 0)) return { outcome: 'ready', reason: 'ineligible' };
   if (intents.length > 1 || bareCharges.length > 1 || (intents.length > 0 && bareCharges.length > 0)) {
     return { outcome: 'ready', reason: 'ambiguous' };
   }
-  if (intents.length === 0 && bareCharges.length === 0) return { outcome: 'ready', reason: 'ineligible' };
-  const link = intents.length === 1
-    ? { paymentIntentId: intents[0], chargeId: null }
-    : { paymentIntentId: null, chargeId: bareCharges[0] };
-  if (input.billingReason === 'subscription_create') {
-    if (input.earlier.captured) return { outcome: 'ready', reason: 'conflict' };
-    return { outcome: 'store', role: 'subscription_initial', ...link };
+  if (input.billingReason !== 'subscription_create' && input.billingReason !== 'subscription_cycle') {
+    return { outcome: 'ready', reason: 'ineligible' };
   }
-  if (input.billingReason === 'subscription_cycle') {
-    return {
-      outcome: 'store',
-      role: input.earlier.captured ? 'subscription_renewal' : 'subscription_first_after_trial',
-      ...link,
-    };
+  return intents.length === 1
+    ? { outcome: 'linked', paymentIntentId: intents[0], chargeId: null }
+    : { outcome: 'linked', paymentIntentId: null, chargeId: bareCharges[0] };
+}
+
+/**
+ * Classifies one subscription invoice by the earliest proven captured charge,
+ * not by webhook arrival or by the mere existence of another invoice.
+ * A later captured invoice does not make this one a renewal. A cycle is
+ * first-after-trial only when a zero invoice is earlier than this charge.
+ * More than 20 other invoices, or an excluded invoice in that history, is not
+ * a guess and is not a retry. A renewal is stored without a checkout session.
+ */
+export function planSubscriptionInvoiceCharge(input: {
+  billingReason: string | null;
+  chargeCreated: number;
+  paymentsComplete: boolean;
+  payments: InvoicePaymentProof[];
+  history: InvoiceHistoryStatus;
+  earlier: EarlierInvoiceProof;
+  excluded: boolean;
+}): SubscriptionInvoicePlan {
+  const payment = resolveSubscriptionInvoicePayment(input);
+  if (payment.outcome !== 'linked') return payment;
+  if (input.history === 'bounded') return { outcome: 'ready', reason: 'history_bounded' };
+  if (input.history === 'excluded') return { outcome: 'ready', reason: 'history_excluded' };
+  if (input.earlier.unproven || !Number.isInteger(input.chargeCreated) || input.chargeCreated <= 0) return { outcome: 'retry' };
+  const link = { paymentIntentId: payment.paymentIntentId, chargeId: payment.chargeId };
+  const earlier = input.earlier.capturedCreated.filter((created) => created < input.chargeCreated);
+  const sameTime = input.earlier.capturedCreated.filter((created) => created === input.chargeCreated);
+  if (sameTime.length > 0) return { outcome: 'ready', reason: 'ambiguous' };
+  if (earlier.length > 0) {
+    if (input.billingReason === 'subscription_create') return { outcome: 'ready', reason: 'conflict' };
+    return { outcome: 'store', role: 'subscription_renewal', ...link };
+  }
+  if (input.billingReason === 'subscription_create') return { outcome: 'store', role: 'subscription_initial', ...link };
+  if (input.earlier.trialInvoiceCreated.some((created) => created < input.chargeCreated)) {
+    return { outcome: 'store', role: 'subscription_first_after_trial', ...link };
   }
   return { outcome: 'ready', reason: 'ineligible' };
 }
@@ -246,12 +303,18 @@ export async function closeVerifiedChargePool(): Promise<void> {
 }
 
 /**
- * Inserts one captured charge. A repeated id does not add a second row.
- * A missing checkout session can be filled later. A different amount, or a
- * different non-null checkout session, is a conflict: the first fact stays
- * and the statement rolls back.
+ * Inserts one captured charge. A repeated id does not add a second row and
+ * does not replace the first role, including a legacy null role.
+ * A missing checkout session can be filled later only when the stored role is
+ * not a renewal. A different amount, a different non-null checkout session,
+ * or a different role is a conflict: the first fact stays and the statement
+ * rolls back.
  */
-export async function insertVerifiedChargeFact(fact: VerifiedChargeFact, livemode = false): Promise<'inserted' | 'duplicate'> {
+export async function insertVerifiedChargeFact(
+  fact: VerifiedChargeFact,
+  livemode = false,
+  paymentRole: PaymentRole | null = null,
+): Promise<'inserted' | 'duplicate'> {
   if (!verifiedChargeLedgerEnabled(livemode)) {
     throw new Error('Verified charge ledger is disabled. Nothing was written.');
   }
@@ -260,40 +323,42 @@ export async function insertVerifiedChargeFact(fact: VerifiedChargeFact, livemod
     await client.query('BEGIN');
     const inserted = await client.query(
       `INSERT INTO public.commercial_amount_facts (
-         id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source
-       ) VALUES ($1, $1, $2, 'charge', $3, 'usd', $4, 'stripe_amount_ledger')
+         id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source, payment_role
+       ) VALUES ($1, $1, $2, 'charge', $3, 'usd', $4, 'stripe_amount_ledger', $5)
        ON CONFLICT (id) DO NOTHING
        RETURNING id`,
-      [fact.id, fact.checkoutSessionId, fact.amountCents, fact.occurredAt],
+      [fact.id, fact.checkoutSessionId, fact.amountCents, fact.occurredAt, paymentRole],
     );
     if ((inserted.rowCount ?? 0) === 1) {
       await client.query('COMMIT');
       return 'inserted';
     }
-    const existing = await client.query<{ amount_cents: number; checkout_session_id: string | null }>(
-      'SELECT amount_cents, checkout_session_id FROM public.commercial_amount_facts WHERE id = $1',
+    const existing = await client.query<{ amount_cents: number; checkout_session_id: string | null; payment_role: string | null }>(
+      'SELECT amount_cents, checkout_session_id, payment_role FROM public.commercial_amount_facts WHERE id = $1',
       [fact.id],
     );
     const row = existing.rows[0];
     if (!row || row.amount_cents !== fact.amountCents) throw new VerifiedChargeConflict();
+    if (row.payment_role && paymentRole && row.payment_role !== paymentRole) throw new VerifiedChargeConflict();
+    if (row.payment_role === 'subscription_renewal' && fact.checkoutSessionId) throw new VerifiedChargeConflict();
     if (row.checkout_session_id && fact.checkoutSessionId && row.checkout_session_id !== fact.checkoutSessionId) {
       throw new VerifiedChargeConflict();
     }
-    if (!row.checkout_session_id && fact.checkoutSessionId) {
+    if (!row.checkout_session_id && fact.checkoutSessionId && row.payment_role !== 'subscription_renewal') {
       const filled = await client.query(
         `UPDATE public.commercial_amount_facts
          SET checkout_session_id = $2
-         WHERE id = $1 AND checkout_session_id IS NULL
+         WHERE id = $1 AND checkout_session_id IS NULL AND payment_role IS DISTINCT FROM 'subscription_renewal'
          RETURNING id`,
         [fact.id, fact.checkoutSessionId],
       );
       if ((filled.rowCount ?? 0) !== 1) {
-        const again = await client.query<{ amount_cents: number; checkout_session_id: string | null }>(
-          'SELECT amount_cents, checkout_session_id FROM public.commercial_amount_facts WHERE id = $1',
+        const again = await client.query<{ amount_cents: number; checkout_session_id: string | null; payment_role: string | null }>(
+          'SELECT amount_cents, checkout_session_id, payment_role FROM public.commercial_amount_facts WHERE id = $1',
           [fact.id],
         );
         const current = again.rows[0];
-        if (!current || current.amount_cents !== fact.amountCents || current.checkout_session_id !== fact.checkoutSessionId) {
+        if (!current || current.amount_cents !== fact.amountCents || current.checkout_session_id !== fact.checkoutSessionId || current.payment_role === 'subscription_renewal') {
           throw new VerifiedChargeConflict();
         }
       }

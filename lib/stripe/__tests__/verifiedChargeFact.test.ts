@@ -66,9 +66,33 @@ describe('verified charge ledger gate', () => {
     expect(verifiedChargeLedgerEnabled(true, staging)).toBe(false);
   });
 
-  test('allows only staging test mode or a disposable local test', () => {
-    expect(verifiedChargeLedgerEnabled(false, staging)).toBe(true);
+  test('allows only the named staging preview or a disposable local test', () => {
+    const hosted = {
+      ...staging,
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'preview',
+      VERCEL_PROJECT_ID: 'prj_F2jPUL8H0Z42nskzha5Rbvma7pC7',
+      VERCEL_URL: 'fine-diet-traffic-conversion-v1-preview1-fine-diet.vercel.app',
+      STRIPE_ACCOUNT_ID: 'acct_1T1s86ARcbgSDadA',
+      STRIPE_SECRET_KEY: 'sk_test_fixture_not_a_secret',
+      Host: 'myfinediet.com',
+    };
+    expect(verifiedChargeLedgerEnabled(false, staging)).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, hosted)).toBe(true);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_ENV: 'production' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_PROJECT_ID: 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_PROJECT_ID: 'prj_dhm3g8xGGRQaPbpcgQmQwnSe7qU2' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_PROJECT_ID: '' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_URL: 'myfinediet.com' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_URL: 'fine-diet-platform.vercel.app' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, VERCEL_URL: '' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, STRIPE_ACCOUNT_ID: 'acct_1UXS1WPXTq5u2TLw' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, STRIPE_ACCOUNT_ID: '' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, STRIPE_SECRET_KEY: 'sk_live_fixture_not_a_secret' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { ...hosted, NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co' })).toBe(false);
     expect(verifiedChargeLedgerEnabled(false, { FD_VERIFIED_CHARGE_LEDGER: 'on', NODE_ENV: 'test' })).toBe(true);
+    expect(verifiedChargeLedgerEnabled(false, { FD_VERIFIED_CHARGE_LEDGER: 'on', NODE_ENV: 'development' })).toBe(false);
+    expect(verifiedChargeLedgerEnabled(false, { FD_VERIFIED_CHARGE_LEDGER: 'on', Host: 'myfinediet.com' })).toBe(false);
     expect(verifiedChargeLedgerEnabled(false, {
       ...staging,
       NEXT_PUBLIC_SUPABASE_URL: 'https://tssvlflebugqhtogqdfs.supabase.co',
@@ -82,57 +106,61 @@ describe('verified charge ledger gate', () => {
 });
 
 describe('subscription invoice lineage', () => {
+  const created = 1_700_000_000;
   const paidIntent = { status: 'paid', type: 'payment_intent', paymentIntentId: 'pi_test_invoice', chargeId: null };
-  const clear = { captured: false, unproven: false };
+  const clear = { unproven: false, capturedCreated: [] as number[], trialInvoiceCreated: [] as number[] };
+  const plan = (overrides: Partial<Parameters<typeof planSubscriptionInvoiceCharge>[0]>) => planSubscriptionInvoiceCharge({
+    billingReason: 'subscription_create',
+    chargeCreated: created,
+    paymentsComplete: true,
+    payments: [paidIntent],
+    history: 'complete',
+    earlier: clear,
+    excluded: false,
+    ...overrides,
+  });
 
-  test('an immediate subscription payment is the original checkout, and a later cycle is renewal cash', () => {
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: clear,
-    })).toMatchObject({ outcome: 'store', role: 'subscription_initial', paymentIntentId: 'pi_test_invoice' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_cycle', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: clear,
+  test('the earliest captured charge is the first payment even when a later invoice already exists', () => {
+    expect(plan({})).toMatchObject({ outcome: 'store', role: 'subscription_initial', paymentIntentId: 'pi_test_invoice' });
+    expect(plan({
+      billingReason: 'subscription_cycle',
+      earlier: { ...clear, trialInvoiceCreated: [created - 10], capturedCreated: [created + 86_400] },
     })).toMatchObject({ outcome: 'store', role: 'subscription_first_after_trial' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_cycle', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: { captured: true, unproven: false },
+    expect(plan({
+      billingReason: 'subscription_cycle',
+      earlier: { ...clear, capturedCreated: [created - 86_400] },
     })).toMatchObject({ outcome: 'store', role: 'subscription_renewal' });
+    expect(plan({ billingReason: 'subscription_cycle' })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
     expect(invoiceCheckoutSession('subscription_initial', 'cs_test_session')).toBe('cs_test_session');
     expect(invoiceCheckoutSession('subscription_first_after_trial', 'cs_test_session')).toBe('cs_test_session');
     expect(invoiceCheckoutSession('subscription_renewal', 'cs_test_session')).toBeNull();
     expect(invoiceCheckoutSession('subscription_initial', null)).toBeNull();
   });
 
-  test('missing history, an unproven earlier invoice, or an incomplete payment page stays retryable', () => {
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_cycle', paymentsComplete: false, payments: [paidIntent], historyComplete: true, earlier: clear,
-    }).outcome).toBe('retry');
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_cycle', paymentsComplete: true, payments: [paidIntent], historyComplete: false, earlier: clear,
-    }).outcome).toBe('retry');
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: { captured: false, unproven: true },
-    }).outcome).toBe('retry');
+  test('temporary gaps stay retryable, and a bounded or excluded history does not', () => {
+    expect(plan({ paymentsComplete: false }).outcome).toBe('retry');
+    expect(plan({ earlier: { ...clear, unproven: true } }).outcome).toBe('retry');
+    expect(plan({ chargeCreated: 0 }).outcome).toBe('retry');
+    expect(plan({ history: 'bounded' })).toMatchObject({ outcome: 'ready', reason: 'history_bounded' });
+    expect(plan({ history: 'excluded' })).toMatchObject({ outcome: 'ready', reason: 'history_excluded' });
   });
 
   test('a trial, a manual invoice, ambiguous payments, and a create after captured cash are not guessed', () => {
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true, payments: [], historyComplete: true, earlier: clear,
-    })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'manual', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: clear,
-    })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: clear,
-    })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true, payments: [paidIntent, { ...paidIntent, paymentIntentId: 'pi_test_other' }], historyComplete: true, earlier: clear,
+    expect(plan({ payments: [] })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
+    expect(plan({ billingReason: 'manual' })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
+    expect(plan({ billingReason: 'subscription' })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
+    expect(plan({ excluded: true })).toMatchObject({ outcome: 'ready', reason: 'ineligible' });
+    expect(plan({
+      payments: [paidIntent, { ...paidIntent, paymentIntentId: 'pi_test_other' }],
     })).toMatchObject({ outcome: 'ready', reason: 'ambiguous' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true, payments: [paidIntent], historyComplete: true, earlier: { captured: true, unproven: false },
+    expect(plan({
+      earlier: { ...clear, capturedCreated: [created - 10] },
     })).toMatchObject({ outcome: 'ready', reason: 'conflict' });
-    expect(planSubscriptionInvoiceCharge({
-      billingReason: 'subscription_create', paymentsComplete: true,
+    expect(plan({
+      earlier: { ...clear, capturedCreated: [created] },
+    })).toMatchObject({ outcome: 'ready', reason: 'ambiguous' });
+    expect(plan({
       payments: [{ status: 'paid', type: 'charge', paymentIntentId: null, chargeId: 'ch_test_legacy' }],
-      historyComplete: true, earlier: clear,
     })).toMatchObject({ outcome: 'store', role: 'subscription_initial', chargeId: 'ch_test_legacy', paymentIntentId: null });
   });
 

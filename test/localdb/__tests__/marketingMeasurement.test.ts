@@ -18,6 +18,8 @@ import { startLocalCluster, type LocalCluster } from '../localPostgres';
 
 const MIGRATION = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_marketing_measurement.sql');
 const ROLLBACK = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_marketing_measurement_rollback.sql');
+const ROLE = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '013_commercial_payment_role.sql');
+const ROLE_ROLLBACK = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '013_commercial_payment_role_rollback.sql');
 const RECONCILE = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_reconcile_duplicate_event_journey.sql');
 const RECONCILE_ROLLBACK = path.join(process.cwd(), 'scripts', 'sql', 'commercial', '012_reconcile_duplicate_event_journey_rollback.sql');
 
@@ -688,5 +690,71 @@ describe('012 marketing measurement on a disposable cluster', () => {
       ]],
     );
     expect(cash.rows[0]).toEqual({ linked_cents: 22200, renewal_cents: 4900, linked_checkouts: 5 });
+  });
+
+  test('013 classifies new cash, leaves legacy rows unknown, and does not report a person count', async () => {
+    const before = await db.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'commercial_amount_facts' AND column_name = 'payment_role'`,
+    );
+    expect(before.rows).toHaveLength(0);
+    await db.query("SELECT set_config('commercial.expected_project_ref', 'tssvlflebugqhtogqdfs', false)");
+    expect(await applyExpectingRefusal(ROLE)).toMatch(/refuses production/);
+    expect(await applyExpectingRefusal(ROLE_ROLLBACK)).toMatch(/refuses production/);
+    await db.query("SELECT set_config('commercial.expected_project_ref', 'ymdhsvuaixiwhlioiree', false)");
+    expect(await applyExpectingRefusal(ROLE)).toMatch(/unexpected project ref/);
+    await db.query("SELECT set_config('commercial.expected_project_ref', 'disposable_local', false)");
+    await applySqlFile(db, ROLE);
+    await applySqlFile(db, ROLE);
+    const legacy = await db.query(`SELECT payment_role FROM public.commercial_amount_facts WHERE id = 'ch_cov_renewal'`);
+    expect(legacy.rows[0].payment_role).toBeNull();
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       (id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source, payment_role)
+       VALUES ('ch_role_initial', 'ch_role_initial', 'cs_test_roleinitial', 'charge', 12999, 'usd', '2026-08-02T12:00:00Z', 'stripe_amount_ledger', 'subscription_initial')`,
+    );
+    await db.query(
+      `INSERT INTO public.commercial_amount_facts
+       (id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source, payment_role)
+       VALUES ('ch_role_renewal', 'ch_role_renewal', NULL, 'charge', 12999, 'usd', '2027-08-02T12:00:00Z', 'stripe_amount_ledger', 'subscription_renewal')`,
+    );
+    await expect(db.query(
+      `INSERT INTO public.commercial_amount_facts
+       (id, stripe_object_id, checkout_session_id, kind, amount_cents, currency, occurred_at, source, payment_role)
+       VALUES ('ch_role_bad', 'ch_role_bad', 'cs_test_rolebad', 'charge', 100, 'usd', '2026-08-02T12:00:00Z', 'stripe_amount_ledger', 'subscription_renewal')`,
+    )).rejects.toThrow(/payment_role/);
+    await db.query('GRANT SELECT ON public.commercial_amount_facts TO commercial_runtime');
+    await db.query('SET ROLE anon');
+    await expect(db.query('SELECT public.commercial_observed_cash_summary()')).rejects.toThrow(/permission denied/);
+    await db.query('RESET ROLE');
+    await db.query('SET ROLE authenticated');
+    await expect(db.query('SELECT public.commercial_observed_cash_summary()')).rejects.toThrow(/permission denied/);
+    await db.query('RESET ROLE');
+    await db.query('SET ROLE commercial_runtime');
+    const summary = await db.query('SELECT public.commercial_observed_cash_summary() AS report');
+    await db.query('RESET ROLE');
+    const cash = summary.rows[0].report;
+    expect(cash.distinct_paying_persons).toBe('unavailable');
+    expect(cash.trial_to_paid_outside_acquisition_window).toBe('unavailable');
+    expect(cash.not_total_business_revenue).toBe(true);
+    expect(cash.subscription_initial_cents).toBe(12999);
+    expect(cash.subscription_renewal_cents).toBe(12999);
+    expect(cash.unknown_legacy_cents).toBeGreaterThan(0);
+    expect(JSON.stringify(cash)).not.toMatch(/ch_|cs_test/);
+    const paid = await report('2026-08-01', '2026-08-01');
+    expect(paid.cohort.mature_outcomes.paid_verified).toBe(2);
+    await applySqlFile(db, ROLE_ROLLBACK);
+    const kept = await db.query(
+      `SELECT amount_cents, checkout_session_id FROM public.commercial_amount_facts WHERE id = 'ch_role_initial'`,
+    );
+    expect(kept.rows[0]).toEqual({ amount_cents: 12999, checkout_session_id: 'cs_test_roleinitial' });
+    const dropped = await db.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'commercial_amount_facts' AND column_name = 'payment_role'`,
+    );
+    expect(dropped.rows).toHaveLength(0);
+    await applySqlFile(db, ROLE);
+    const restored = await db.query(`SELECT payment_role FROM public.commercial_amount_facts WHERE id = 'ch_cov_renewal'`);
+    expect(restored.rows[0].payment_role).toBeNull();
   });
 });
