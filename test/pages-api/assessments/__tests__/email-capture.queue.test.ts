@@ -1,4 +1,4 @@
-import handler from '../email-capture';
+import handler from '@/pages/api/assessments/email-capture';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import { checkPublicAcquisitionRateLimit, isTrustedAcquisitionIngress, verifyTurnstileToken } from '@/lib/security/publicAcquisition';
 

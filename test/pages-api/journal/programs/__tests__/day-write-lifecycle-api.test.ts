@@ -17,8 +17,8 @@ jest.mock('@/lib/programs/programDayInteractionServerService', () => ({
   PROGRAM_DAY_READ_ONLY: 'PROGRAM_DAY_READ_ONLY',
 }));
 
-import observationsHandler from '../enrollments/[id]/observations';
-import completeDayHandler from '../enrollments/[id]/complete-day';
+import observationsHandler from '@/pages/api/journal/programs/enrollments/[id]/observations';
+import completeDayHandler from '@/pages/api/journal/programs/enrollments/[id]/complete-day';
 
 function makeResponse() {
   const out: { statusCode: number; body?: unknown; headers: Record<string, unknown> } = { statusCode: 200, headers: {} };

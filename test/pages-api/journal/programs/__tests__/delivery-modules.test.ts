@@ -33,7 +33,7 @@ jest.mock('@/lib/programs/programRuntimeServerService', () => {
   };
 });
 
-import handler from '../[slug]/delivery-modules';
+import handler from '@/pages/api/journal/programs/[slug]/delivery-modules';
 
 function makeResponse() {
   const res: any = {

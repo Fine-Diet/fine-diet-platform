@@ -34,10 +34,10 @@ jest.mock('@/lib/programs/programProgressServerService', () => ({
   getProgramProgressSummary: (...args: unknown[]) => progressSummaryMock(...args),
 }));
 
-import detailHandler from '../[slug]';
-import deliveryHandler from '../[slug]/delivery-modules';
-import progressHandler from '../[slug]/progress';
-import libraryHandler from '../library';
+import detailHandler from '@/pages/api/journal/programs/[slug]';
+import deliveryHandler from '@/pages/api/journal/programs/[slug]/delivery-modules';
+import progressHandler from '@/pages/api/journal/programs/[slug]/progress';
+import libraryHandler from '@/pages/api/journal/programs/library';
 import {
   getProgramRuntimeSummaryForPerson,
   listEnrollmentsForPerson,

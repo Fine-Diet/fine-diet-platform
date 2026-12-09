@@ -20,9 +20,9 @@ jest.mock('@/lib/programs/deliveryModuleAdminServerService', () => ({
   saveCheckinTemplateForDraft: (...args: unknown[]) => mockSaveTemplate(...args),
 }));
 
-import versionsHandler from '../[id]/versions';
-import publishHandler from '../[id]/versions/[versionId]/publish';
-import checkinTemplatesHandler from '../[id]/checkin-templates';
+import versionsHandler from '@/pages/api/admin/programs/[id]/versions';
+import publishHandler from '@/pages/api/admin/programs/[id]/versions/[versionId]/publish';
+import checkinTemplatesHandler from '@/pages/api/admin/programs/[id]/checkin-templates';
 
 const programId = '10000000-0000-4000-8000-000000000001';
 const versionId = '20000000-0000-4000-8000-000000000002';

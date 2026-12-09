@@ -25,9 +25,9 @@ jest.mock('@/lib/programs/programRuntimeServerService', () => ({
   respondToProgramCheckin: (...args: unknown[]) => mockRespondCheckin(...args),
 }));
 
-import enrollHandler from '../enroll';
-import lifecycleHandler from '../enrollments/[id]/lifecycle';
-import checkinHandler from '../checkins/respond';
+import enrollHandler from '@/pages/api/journal/programs/enroll';
+import lifecycleHandler from '@/pages/api/journal/programs/enrollments/[id]/lifecycle';
+import checkinHandler from '@/pages/api/journal/programs/checkins/respond';
 
 const personId = '10000000-0000-4000-8000-000000000001';
 const enrollmentId = '20000000-0000-4000-8000-000000000002';

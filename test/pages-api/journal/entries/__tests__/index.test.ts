@@ -17,7 +17,7 @@ jest.mock('@/lib/journal/journalServerService', () => ({
   listEntriesByDayAndBlock: (...args: unknown[]) => mockListEntriesByDayAndBlock(...args),
 }));
 
-import handler from '../index';
+import handler from '@/pages/api/journal/entries/index';
 
 function createResponse() {
   const res: any = {

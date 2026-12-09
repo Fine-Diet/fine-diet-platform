@@ -24,7 +24,7 @@ jest.mock('@/lib/supabaseServerClient', () => ({
   },
 }));
 
-import handler from '../grant-access';
+import handler from '@/pages/api/admin/programs/grant-access';
 import { DEFAULT_ENROLLMENT_VERSION_METADATA_KEY } from '@/lib/programs/enrollmentAuthorization';
 
 const personId = '10000000-0000-4000-8000-000000000001';
