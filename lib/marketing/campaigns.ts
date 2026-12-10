@@ -17,12 +17,22 @@
 
 export type CampaignEnvironment = 'production' | 'preview' | 'development';
 
+export type AdPlatform = 'google' | 'meta';
+
+export interface ProviderCampaignMapping {
+  platform: AdPlatform;
+  accountId: string;
+  campaignId: string;
+}
+
 export interface CampaignEntry {
   key: string;
   label: string;
   status: 'active' | 'retired';
   environments: readonly CampaignEnvironment[];
   registeredOn: string;
+  /** Reviewed exact provider IDs. Retired keys remain readable for reconciliation. */
+  adCampaigns?: readonly ProviderCampaignMapping[];
 }
 
 export const UNREGISTERED_CAMPAIGN = 'unregistered';

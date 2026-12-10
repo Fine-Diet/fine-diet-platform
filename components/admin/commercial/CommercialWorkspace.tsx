@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { FormEvent, useState } from 'react';
+import { FormEvent, type ReactNode, useState } from 'react';
 
 import type { OperationalView } from '@/lib/commercial/operationalView';
 import { campaignLabel } from '@/lib/marketing/campaigns';
@@ -73,10 +73,12 @@ export function CommercialWorkspace({
   section,
   view,
   email,
+  trafficSupplement,
 }: {
   section: CommercialSection;
   view: OperationalView;
   email: string;
+  trafficSupplement?: ReactNode;
 }) {
   return (
     <div className="min-h-screen bg-brand-50 text-brand-900 lg:grid lg:grid-cols-[240px_1fr]">
@@ -112,7 +114,7 @@ export function CommercialWorkspace({
         <PeriodFilter offers={view.perOffer.map((offer) => ({ offerKey: offer.offerKey, name: offer.name }))} />
         {section === 'overview' && <Overview view={view} />}
         {section === 'pricing' && <Pricing view={view} />}
-        {section === 'traffic' && <Traffic view={view} />}
+        {section === 'traffic' && <>{trafficSupplement}<Traffic view={view} /></>}
         {section === 'landings' && <Landings view={view} />}
         {section === 'assessments' && <Assessments view={view} />}
         {section === 'sales' && <Sales view={view} />}

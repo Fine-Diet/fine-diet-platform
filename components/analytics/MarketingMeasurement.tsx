@@ -94,8 +94,9 @@ export function MarketingMeasurement() {
       </h2>
       <p id="fd-analytics-consent-body" className="mt-2 text-sm text-white/85 antialiased">
         With your permission we count page visits and button clicks on our public pages, using a random
-        identifier that lasts up to 30 days, to understand which pages help people get started. We do not use
-        advertising trackers or share this with third parties. Checkout and sign-in work the same either way.
+        identifier that lasts up to 30 days, to understand which pages help people get started. This choice is
+        for Fine Diet’s own measurement. Checkout and sign-in work the same either way.{' '}
+        <a href="/privacy#external-measurement" className="underline">External measurement settings</a>.
         {gpc ? ' Your browser sends a Global Privacy Control signal, so analytics stay off.' : ''}
         {choice ? ` Current choice: ${choice === 'granted' ? 'allowed' : 'declined'}.` : ''}
       </p>

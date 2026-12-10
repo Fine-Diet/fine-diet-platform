@@ -1,5 +1,6 @@
 import Head from 'next/head';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 
 export interface LegalSection {
   heading: string;
@@ -12,6 +13,7 @@ export interface LegalPageLayoutProps {
   sections: LegalSection[];
   metaDescription: string;
   effectiveDate: string;
+  children?: ReactNode;
 }
 
 const CONTACT_EMAIL = 'hi@myfinediet.com';
@@ -22,6 +24,7 @@ export function LegalPageLayout({
   sections,
   metaDescription,
   effectiveDate,
+  children,
 }: LegalPageLayoutProps) {
   return (
     <>
@@ -92,6 +95,7 @@ export function LegalPageLayout({
               </Link>
             </nav>
           </div>
+          {children && <div className="mt-10">{children}</div>}
         </section>
       </main>
     </>
