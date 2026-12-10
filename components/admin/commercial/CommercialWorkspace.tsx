@@ -208,11 +208,11 @@ function Overview({ view }: { view: OperationalView }) {
                 ['Assessment completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.assessmentCompleted), rate(view.marketing.cohort.rates.assessmentCompleted)],
                 ['Attributed checkout started', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutStarted), rate(view.marketing.cohort.rates.checkoutStarted)],
                 ['Attributed checkout completed', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.checkoutCompleted), rate(view.marketing.cohort.rates.checkoutCompleted)],
-                ['Verified paid conversion', 'Unavailable', 'Unavailable'],
+                ['Verified first payment', outcomeCount(view.marketing, view.marketing.cohort.matureOutcomes?.paidVerified), 'Unavailable'],
               ]}
             />
           </div>
-          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. Verified paid conversion stays unavailable until a captured provider charge is stored. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
+          <p className="mt-2 text-xs text-brand-700">Attributed rows count first-touch journeys. The checkout cards above count checkout_events in the period. Those are different counts. {view.marketing.paymentObservation === 'partial' && 'Verified payment counts reflect partial observation. '}Paid conversion rates are unavailable because full cohort payment coverage has not been established. {count(view.marketing.cohort.immature)} journeys are still inside their window and are not in any rate.</p>
         </Card>
       ) : (
       <Card title="Funnel (fixture)">
@@ -478,10 +478,32 @@ function CohortTable({ rows, label, keyLabel = (key) => key }: { rows: Marketing
         row.assessmentStarted,
         row.checkoutStarted,
         row.checkoutCompleted,
-        'Unavailable',
+        row.paidVerified ?? 'Unavailable',
         rate(row.rates.checkoutCompleted),
       ])}
     />
+  );
+}
+
+function ObservedCashCard({ marketing }: { marketing: MarketingView }) {
+  const cash = marketing.observedCash;
+  const dollars = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+  return (
+    <Card title="Observed captured payments">
+      <p className="mb-2 text-sm">Amounts use the selected dates across all offers and sources. The ledger covers observed captures only. Net revenue, fees, refunds, disputes, and unique paying people are unavailable here.</p>
+      {cash ? (
+        <SimpleTable headers={['Measure', 'Observed']} rows={[
+          ['Gross observed captures', dollars(cash.grossCapturedCents)],
+          ['First payment at checkout or subscription start', dollars(cash.firstPaymentCents)],
+          ['First paid conversion after trial', dollars(cash.firstAfterTrialCents)],
+          ['Renewal collections', dollars(cash.renewalCents)],
+          ['Unclassified captures (including historical records)', `${dollars(cash.unclassifiedCents)} across ${cash.unclassifiedRows} captures`],
+          ['Distinct checkouts with a verified first payment', cash.firstPaymentCheckouts],
+          ['Collections with a retained consent link', dollars(cash.consentLinkedCents)],
+          ['Collections without a retained consent link', dollars(cash.unlinkedCents)],
+        ]} />
+      ) : <p className="text-sm">Unavailable. No captured-payment amount was verified for these dates.</p>}
+    </Card>
   );
 }
 
@@ -510,6 +532,7 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
         { label: 'Journeys started', display: count(cohort.journeys), source: 'First consented touch in the period. Journeys are browsers, not people.', meaning: cohort.journeys == null ? 'unknown' : 'value' },
         { label: 'Checkout completed rate', display: rate(cohort.rates.checkoutCompleted), source: `Mature journeys (${count(cohort.mature)}) that completed checkout within ${marketing.windowDays} days of first touch. ${count(cohort.immature)} journeys are still inside their window and are excluded.`, meaning: cohort.rates.checkoutCompleted == null ? 'unknown' : 'value' },
       ]} />
+      <ObservedCashCard marketing={marketing} />
       <Card title={`First-touch cohort funnel (${marketing.windowDays}-day window)`}>
         <SimpleTable
           headers={['Milestone', 'Mature journeys reaching it', 'Rate of mature cohort', 'Immature so far (no rate)']}
@@ -518,12 +541,14 @@ function MeasuredTraffic({ view }: { view: OperationalView }) {
             ['Assessment completed', cohort.matureOutcomes?.assessmentCompleted ?? 'Unavailable', rate(cohort.rates.assessmentCompleted), cohort.immatureOutcomesSoFar?.assessmentCompleted ?? 'Unavailable'],
             ['Attributed checkout started', outcomeCount(marketing, cohort.matureOutcomes?.checkoutStarted), rate(cohort.rates.checkoutStarted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutStarted)],
             ['Attributed checkout completed', outcomeCount(marketing, cohort.matureOutcomes?.checkoutCompleted), rate(cohort.rates.checkoutCompleted), outcomeCount(marketing, cohort.immatureOutcomesSoFar?.checkoutCompleted)],
-            ['Verified paid conversion', 'Unavailable', 'Unavailable', 'Unavailable'],
+            ['Verified first payment', outcomeCount(marketing, cohort.matureOutcomes?.paidVerified), 'Unavailable', outcomeCount(marketing, cohort.immatureOutcomesSoFar?.paidVerified)],
           ]}
         />
         <p className="mt-2 text-xs text-brand-700">
-          Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.
-          Verified paid conversion stays unavailable until a captured provider charge is stored. This is not zero.
+          Every rate divides members of the same mature start cohort by that cohort. Checkout completed of started, within the cohort: {rate(cohort.rates.checkoutCompletion)}.{' '}
+          {marketing.paymentObservation === 'partial' && 'Verified payment counts reflect partial observation. '}
+          Paid conversion rates are unavailable because full cohort payment coverage has not been established.
+          A 30-day trial starting after first touch will ordinarily convert outside the 720-hour window.
           Returning journeys: {count(cohort.returning)}. Journeys touched by more than one source: {count(cohort.assisted)}.
           Completed checkouts from single-source journeys: {count(cohort.checkoutCompletedDirect)}; from multi-source journeys: {count(cohort.checkoutCompletedAssisted)}.
         </p>
