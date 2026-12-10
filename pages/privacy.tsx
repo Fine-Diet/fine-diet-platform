@@ -1,3 +1,4 @@
+import { ExternalMeasurementSettings } from '@/components/analytics/ExternalMeasurementSettings';
 import { LegalPageLayout, type LegalSection } from '@/components/legal/LegalPageLayout';
 
 const SECTIONS: LegalSection[] = [
@@ -33,6 +34,14 @@ const SECTIONS: LegalSection[] = [
       'The measurement records store categories: the kind of page, a landing key, a source category, a channel, a campaign key, and an allowlisted action key. A connection to an assessment session or a checkout session is stored only as a one-way hash of that identifier. These measurement records do not include your IP address, browser or device string, the raw page address, query text, referring address, campaign text, name, email, account identifier, or assessment answers or scores.',
       'Raw measurement records are not removed at the moment they reach 90 days. A daily check, using Chicago time, can remove a record once it dates from before the start of the Chicago day 90 days earlier. A journey that started before that cutoff is removed together with its later measurement events. Removed records are counted into separate aggregate totals. The measurement report reads the remaining raw records, not those aggregate totals. After raw records are removed, that report marks the period incomplete. A count from an incomplete period is not a full result.',
       'This section describes only that optional measurement. It does not describe other records, service logs, or providers mentioned elsewhere in this policy.',
+    ],
+  },
+  {
+    heading: 'External measurement',
+    body: [
+      'Google Analytics is optional. When available, it runs only on our company information page after you allow it in External measurement settings. The visit event contains a fixed page address and title. Google also receives browser and connection data needed to deliver the service, such as IP address and browser information. Google Analytics is configured for audience measurement with advertising features off.',
+      'Fine Diet’s first-party measurement, Google Analytics, and advertising measurement have independent choices. External preferences can be changed below and are remembered for up to 180 days. A browser Global Privacy Control signal keeps external measurement off. Declining or withdrawing stops new collection, and previously collected information remains subject to the applicable retention settings.',
+      'Website advertising measurement is off. Fine Diet uses aggregate advertising reports from Google and Meta. Fine Diet keeps assessment, health, account, checkout, and payment activity out of website tracking sent to those providers.',
     ],
   },
   {
@@ -87,6 +96,8 @@ export default function PrivacyPolicyPage() {
       metaDescription="How Fine Diet collects, uses, stores, shares, and protects your information."
       summary="Your privacy is important to us. This Privacy Policy explains how Raire Label, Inc., doing business as Fine Diet™ (“Company,” “we,” “us,” or “our”), collects, uses, stores, and protects your information when you use our Services. By using our Services, you consent to the practices described in this Policy."
       sections={SECTIONS}
-    />
+    >
+      <ExternalMeasurementSettings />
+    </LegalPageLayout>
   );
 }
