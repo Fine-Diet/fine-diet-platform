@@ -105,7 +105,9 @@ export const getServerSideProps: GetServerSideProps<AssessmentCoverPageProps> = 
       hasSubmissionId: experience.hasSubmissionId,
       seo: experience.seo,
       isPreview: experience.isPreview,
-      previewRevisionId: experience.previewRevisionId || undefined,
+      ...(experience.previewRevisionId
+        ? { previewRevisionId: experience.previewRevisionId }
+        : {}),
       slug: experience.slug,
       initialVersion: experience.initialVersion,
     },
