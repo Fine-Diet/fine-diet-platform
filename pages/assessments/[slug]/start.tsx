@@ -98,7 +98,9 @@ export const getServerSideProps: GetServerSideProps<AssessmentStartPageProps> = 
       initialVersion: experience.initialVersion,
       config: experience.runnerConfig,
       isPreview: experience.isPreview,
-      previewRevisionId: experience.previewRevisionId || undefined,
+      ...(experience.previewRevisionId
+        ? { previewRevisionId: experience.previewRevisionId }
+        : {}),
       slug: experience.slug,
       seo: experience.seo,
     },
