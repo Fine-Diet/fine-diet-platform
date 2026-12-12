@@ -88,33 +88,35 @@ export const Footer = ({ footerContent }: FooterProps) => {
                   {message}
                 </div>
               ) : (
-                <form className="relative" onSubmit={handleSubmit}>
-                  <input
-                    type="email"
-                    placeholder="Email Address"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    disabled={status === 'submitting' || !consentAccepted || !turnstileToken}
-                    required
-                    className="w-full px-4 py-3 pr-12 rounded-full text-xl placeholder:text-[#252018] placeholder:font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#252018] focus:ring-[#ACACAC] disabled:opacity-50"
-                    style={{
-                      backgroundColor: '#4A4A4A',
-                      color: '#252018',
-                    }}
-                  />
+                <form onSubmit={handleSubmit}>
+                  <div className="relative">
+                    <input
+                      type="email"
+                      placeholder="Email Address"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      disabled={status === 'submitting' || !consentAccepted || !turnstileToken}
+                      required
+                      className="w-full px-4 py-3 pr-12 rounded-full text-xl placeholder:text-[#252018] placeholder:font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#252018] focus:ring-[#ACACAC] disabled:opacity-50"
+                      style={{
+                        backgroundColor: '#4A4A4A',
+                        color: '#252018',
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={status === 'submitting'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 hover:opacity-80 transition-opacity disabled:opacity-50"
+                      style={{ color: '#252018' }}
+                    >
+                      <ArrowLeftIcon className="w-4 h-5" />
+                    </button>
+                  </div>
                   <label className="mt-2 flex items-start gap-2 text-xs" style={{ color: '#ACACAC' }}>
                     <input type="checkbox" checked={consentAccepted} onChange={(e) => setConsentAccepted(e.target.checked)} required />
                     Email me Fine Diet product updates. I can unsubscribe at any time.
                   </label>
                   <TurnstileField action="email_newsletter" resetKey={resetKey} onToken={setTurnstileToken} onExpire={() => setTurnstileToken('')} />
-                  <button
-                    type="submit"
-                    disabled={status === 'submitting'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 hover:opacity-80 transition-opacity disabled:opacity-50"
-                    style={{ color: '#252018' }}
-                  >
-                    <ArrowLeftIcon className="w-4 h-5" />
-                  </button>
                   {status === 'error' && (
                     <p className="text-xs mt-1 antialiased" style={{ color: '#E04E39' }}>
                       {message}
