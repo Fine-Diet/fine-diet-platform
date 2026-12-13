@@ -23,13 +23,16 @@ describe('getAssessmentCoverConfig — baseline-readiness (Packet X4a)', () => {
   });
 });
 
-describe('getAssessmentCoverConfig — gut-check unchanged', () => {
+describe('getAssessmentCoverConfig — gut-check prototype cover', () => {
   const entry = getAssessmentEntry('gut-check')!;
 
-  it('keeps existing Gut Check cover copy', () => {
+  it('provides the cover copy and published Nutrition Intensive artwork', () => {
     const cover = getAssessmentCoverConfig(entry);
     expect(cover.headline).toBe('Find your gut’s starting point.');
-    expect(cover.ctaLabel).toBe('Start the Gut Check');
+    expect(cover.subheadline).toBe('');
+    expect(cover.ctaLabel).toBe('Start The Gut Check');
+    expect(cover.heroImageUrl).toBe('https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1791466589848-Nutrition-Intensive-Hero-B.jpg');
+    expect(cover.mobileHeroImageUrl).toBeUndefined();
     expect(cover.seoTitle).toBe('Gut Check Assessment — Fine Diet');
   });
 });

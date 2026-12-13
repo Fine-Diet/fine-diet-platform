@@ -20,7 +20,7 @@ import type { AssessmentRegistryEntry } from './assessmentRegistry';
 export interface AssessmentCoverConfig {
   /** Identifies the cover template used to render this config. */
   templateKey: string;
-  /** Wordmark / brand text rendered in the hero corner. */
+  /** Accessible name for the brand wordmark at the top of the hero. */
   logoText: string;
   /** Primary headline. */
   headline: string;
@@ -87,16 +87,17 @@ const GUT_CHECK_COVER: AssessmentCoverConfig = {
   templateKey: 'assessment-cover-hero-v1',
   logoText: 'Fine Diet',
   headline: 'Find your gut’s starting point.',
-  subheadline:
-    'A quick, free assessment that reads your signals and points you toward your first focus — no scan, no guesswork.',
-  ctaLabel: 'Start the Gut Check',
+  subheadline: '',
+  ctaLabel: 'Start The Gut Check',
   loginPrompt: 'Already have an account?',
   loginLabel: 'Log in',
   loginHref: '/login?ctx=assessment',
-  imageAlt: 'Fine Diet Gut Check assessment cover',
-  overlayOpacity: 0.55,
-  desktopFocalPoint: { x: 50, y: 40 },
-  mobileFocalPoint: { x: 50, y: 30 },
+  // Same public image source used by the published Nutrition Intensive hero.
+  heroImageUrl: 'https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1791466589848-Nutrition-Intensive-Hero-B.jpg',
+  imageAlt: 'Person holding a bottle of green juice',
+  overlayOpacity: 0.4,
+  desktopFocalPoint: { x: 50, y: 50 },
+  mobileFocalPoint: { x: 50, y: 50 },
   seoTitle: 'Gut Check Assessment — Fine Diet',
   seoDescription:
     'Take our quick gut health assessment to discover your personalized insights and learn about The Fine Diet Method.',
