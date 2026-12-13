@@ -89,8 +89,9 @@ describe('questionSetToAssessmentConfig — avatar resolution', () => {
     expect(config.questions[0].helperText).toBe('Think about your usual rhythm.');
   });
 
-  it('leaves helperText undefined when absent (Gut Check compatibility)', () => {
+  it('omits helperText when absent so runner props remain serializable', () => {
     const config = questionSetToAssessmentConfig(makeQuestionSet(), 2);
     expect(config.questions[0].helperText).toBeUndefined();
+    expect(config.questions[0]).not.toHaveProperty('helperText');
   });
 });

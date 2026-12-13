@@ -3,7 +3,7 @@
  *
  * Generic, full-viewport cover/landing hero for assessment routes. Renders a
  * background image (with optional mobile override), a legibility overlay, the
- * Fine Diet wordmark, headline + subheadline, a primary CTA that starts (or
+ * Fine Diet wordmark, headline + optional subheadline, a primary CTA that starts (or
  * resumes) the assessment, and a login prompt/link.
  *
  * This component is assessment-agnostic — it renders exactly what the
@@ -16,6 +16,7 @@
  */
 
 import React from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import type { AssessmentCoverConfig } from '@/lib/assessments/coverConfig';
 import { ctaAttributes } from '@/lib/marketing/cta';
@@ -35,6 +36,7 @@ export function AssessmentCoverHero({ cover, startHref }: AssessmentCoverHeroPro
     : '50% 30%';
 
   const hasImage = Boolean(cover.heroImageUrl);
+  const mobileImageUrl = cover.mobileHeroImageUrl ?? cover.heroImageUrl;
   const opacityPct = Math.max(0, Math.min(1, cover.overlayOpacity)) * 100;
 
   return (
@@ -56,17 +58,17 @@ export function AssessmentCoverHero({ cover, startHref }: AssessmentCoverHeroPro
             role="img"
             aria-label={cover.imageAlt ?? 'Assessment cover background'}
           />
-          {cover.mobileHeroImageUrl ? (
+          {mobileImageUrl && (
             <div
               className="absolute inset-0 bg-cover bg-no-repeat md:hidden"
               style={{
-                backgroundImage: `url(${cover.mobileHeroImageUrl})`,
+                backgroundImage: `url(${mobileImageUrl})`,
                 backgroundPosition: mobileFocal,
               }}
               role="img"
               aria-label={cover.imageAlt ?? 'Assessment cover background'}
             />
-          ) : null}
+          )}
         </>
       )}
 
@@ -76,51 +78,57 @@ export function AssessmentCoverHero({ cover, startHref }: AssessmentCoverHeroPro
         style={{ opacity: hasImage ? `${opacityPct}%` : 0.92 }}
         aria-hidden="true"
       />
-
       {/* Foreground */}
-      <div className="relative z-10 flex min-h-[100svh] flex-col">
+      <div className="relative z-10 min-h-[100svh]">
         {/* Wordmark */}
-        <header className="px-6 pt-6 sm:px-10 sm:pt-10">
+        <header className="absolute inset-x-0 top-0 z-20 flex justify-center px-5 pt-7 sm:pt-10 md:pt-[6vh]">
           <Link
             href="/"
-            className="inline-flex items-center text-sm font-semibold uppercase tracking-[0.18em] text-white/90 transition-opacity hover:opacity-80 antialiased"
+            className="inline-flex items-center transition-opacity hover:opacity-80 focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
           >
-            {cover.logoText}
+            <Image
+              src="/images/home/Fine-Diet-Logo.svg"
+              alt={cover.logoText}
+              width={140}
+              height={32}
+              priority
+              className="h-5 w-auto"
+            />
           </Link>
         </header>
 
-        {/* Headline + CTA */}
-        <div className="flex flex-1 flex-col justify-center px-6 pb-16 sm:px-10">
-          <div className="mx-auto w-full max-w-[680px]">
+        {/* Headline + CTA follows the public hero.standard.v1 composition. */}
+        <div className="mx-auto flex min-h-[100svh] max-w-[1200px] flex-col items-center justify-center gap-2 px-6 py-24 text-center sm:px-10">
+          <div className="text-white">
             <h1
               id="assessment-cover-headline"
-              className="text-4xl font-semibold leading-tight text-white sm:text-5xl md:text-6xl antialiased"
+              className="antialiased whitespace-pre-line text-hero-mobile font-sans font-semibold leading-none sm:text-6xl lg:text-6xl lg:leading-none"
             >
               {cover.headline}
             </h1>
             {cover.subheadline && (
-              <p className="mt-6 max-w-[520px] text-base text-white/80 sm:text-lg antialiased">
+              <p className="antialiased mt-2 text-lg font-light leading-5 text-white">
                 {cover.subheadline}
               </p>
             )}
+          </div>
 
-            <div className="mt-10 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+          <div className="w-full max-w-lg">
+            <Link
+              href={startHref} {...ctaAttributes(startHref)}
+              className="antialiased mx-auto block w-full rounded-full bg-[#6AB1AE] px-8 py-4 text-center text-base font-semibold text-white transition-opacity duration-200 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white sm:py-5"
+            >
+              {cover.ctaLabel}
+            </Link>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm font-medium text-white/75">
+              <span>{cover.loginPrompt}</span>
               <Link
-                href={startHref} {...ctaAttributes(startHref)}
-                className="inline-flex items-center justify-center rounded-full bg-denim-500 px-8 py-4 text-base font-bold text-neutral-900 transition-colors hover:bg-denim-300 antialiased"
+                href={cover.loginHref}
+                className="font-semibold text-[#6AB1AE] underline-offset-4 transition-colors hover:text-white hover:underline focus-visible:rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
               >
-                {cover.ctaLabel}
+                {cover.loginLabel}
               </Link>
-
-              <div className="flex items-center gap-2 text-sm text-white/80 antialiased">
-                <span>{cover.loginPrompt}</span>
-                <Link
-                  href={cover.loginHref}
-                  className="font-semibold text-white underline-offset-4 transition-opacity hover:opacity-80 hover:underline"
-                >
-                  {cover.loginLabel}
-                </Link>
-              </div>
             </div>
           </div>
         </div>
