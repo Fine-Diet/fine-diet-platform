@@ -58,7 +58,8 @@ export type ScoringAdapterId =
   | 'gut-check-axis-v3'
   | 'gut-check-axis-v2'
   | 'gut-check-weighted-v1'
-  | 'baseline-readiness-total-score-v1-provisional';
+  | 'baseline-readiness-total-score-v1-provisional'
+  | 'eating-typology-behavior-v1';
 
 /** Implementation state of a single output artifact. Honest, never inflated. */
 export type ArtifactStatus =
@@ -574,6 +575,48 @@ const BASELINE_READINESS_CONTRACT: OperationsContract = {
   },
 };
 
+
+const EATING_TYPOLOGY_CONTRACT: OperationsContract = {
+  assessmentType: 'eating-typology',
+  title: 'General Eating Typology V1.1 (internal review)',
+  scoringStyle: 'custom',
+  scoringAdapterId: 'eating-typology-behavior-v1',
+  legacyScoringAdapters: [],
+  scoringDescription: 'Five independent two-question behavioral tendencies; Q11-12 only route a voluntary next-step invitation. Overlapping evidence may produce Mixed or No Clear Pattern. Internal descriptive heuristic, not a nutrition grade.',
+  scoringEnginePath: 'lib/assessments/scoring/eatingTypologyAdapter.ts',
+  optionValueModel: {
+    min: 0, max: 3, optionsPerQuestion: 4,
+    semantics: 'Q1-10: 0 days / 1-2 days / 3-4 days / 5-7 days in past week. Q11-12: four independent preference categories coded 0-3.',
+  },
+  resultLevels: [
+    {id:'rhythm-keeper',label:'The Rhythm Keeper',summary:'Familiar meal times and routine.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'improviser',label:'The Improviser',summary:'Flexible, in-the-moment food choices.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'catch-up-eater',label:'The Catch-Up Eater',summary:'Meals delayed by other demands.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'favorites-eater',label:'The Favorites Eater',summary:'Familiar favorite foods and rituals.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'intentional-eater',label:'The Intentional Eater',summary:'Choices shaped by personal goals.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'mixed-tendencies',label:'Mixed Eating Tendencies',summary:'Several comparable tendencies coexist.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+    {id:'no-clear-pattern',label:'No Clear Pattern',summary:'No single recurring tendency identified.',copySource:'file-results-pack',runtimePreviewHref:'/admin/assessments/eating-typology/start'},
+  ],
+  resultsContentVersion: 'v1',
+  resultsPackSource: 'file-results-pack',
+  outputs: [
+    {key:'screen',label:'Internal in-memory review results',status:'implemented',implementedAt:'components/assessments/EatingTypologyPreviewResults.tsx',notes:'Editor/admin-only preview; not production submission results.'},
+    ...(['email','pdf','webhook','claim','account-save','share'] as const).map(key=>({key,label:key,status:'not-implemented' as const,notes:'Explicitly disabled for Eating Typology internal review.'})),
+  ],
+  preview: {
+    runtimePreviewFlag: false, versionOverride: false, questionSetPreview: false,
+    resultsPackPreview: false, forcedResultPreview: false,
+    notes:'Admin/editor internal fixture runner at /admin/assessments/eating-typology/start. No CMS publication or real submissions. Production and catalog launch require separate approved packet.',
+  },
+  readinessRequirements: [
+    {key:'founder-content-approved',label:'Founder question and results approval',automated:false,description:'V1.1 copy approved December 18, 2026; result heuristics require technical QA.'},
+    {key:'cms-content-published',label:'Publish versioned question and results packs in CMS',automated:false,description:'Not completed; internal review fixture is code-owned.'},
+    {key:'live-end-to-end',label:'Guarded QA of all outcomes and access',automated:false,description:'Must verify before founder review link is declared ready.'},
+    {key:'public-launch',label:'Separate public launch approval',automated:false,description:'Not authorized.'},
+  ],
+  factoryModel: {problemPointId:'baseline-readiness',archetypeId:'persona-category',scoringTemplateId:'category-tally-to-persona'},
+};
+
 // ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
@@ -581,6 +624,7 @@ const BASELINE_READINESS_CONTRACT: OperationsContract = {
 const OPERATIONS_CONTRACTS: Record<AssessmentType, OperationsContract> = {
   'gut-check': GUT_CHECK_CONTRACT,
   'baseline-readiness': BASELINE_READINESS_CONTRACT,
+  'eating-typology': EATING_TYPOLOGY_CONTRACT,
 };
 
 /** Lookup a contract by assessmentType. Returns undefined if none declared. */
