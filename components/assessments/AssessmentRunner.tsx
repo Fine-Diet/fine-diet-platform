@@ -17,6 +17,7 @@ import { AssessmentProvider, useAssessment } from './AssessmentProvider';
 import { QuestionScreen } from './QuestionScreen';
 import { ResultsScreen } from './ResultsScreen';
 import { PreviewResults } from './PreviewResults';
+import { EatingTypologyPreviewResults } from './EatingTypologyPreviewResults';
 import { LoadingState } from './LoadingState';
 import { ErrorState } from './ErrorState';
 import { getAssessmentConfig } from '@/lib/assessmentConfig';
@@ -106,7 +107,9 @@ function AssessmentContent({ isPreview }: { isPreview?: boolean }) {
   // Preview mode: render the in-memory preview results once scoring is done,
   // instead of redirecting to a DB-backed results URL (no submission is written).
   if (isPreview && state.status === 'completed' && state.primaryAvatar) {
-    return <PreviewResults />;
+    return state.assessmentType === 'eating-typology'
+      ? <EatingTypologyPreviewResults />
+      : <PreviewResults />;
   }
 
   // ResultsScreen is only shown when submission_id is in URL (handled above).
