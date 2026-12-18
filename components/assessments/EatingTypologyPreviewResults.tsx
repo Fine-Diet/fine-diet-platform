@@ -126,7 +126,7 @@ export function EatingTypologyPreviewResults() {
             </p>
           </div>
           <div className="w-full px-4 pb-6">
-            <button type="button" onClick={() => navigate(2)} className="w-full rounded-lg bg-denim-900 px-6 py-6 text-base font-bold text-white hover:opacity-90">
+            <button type="button" onClick={() => navigate(2)} className="w-full rounded-lg bg-denim-900 px-6 py-6 text-base font-bold text-neutral-900 hover:opacity-90">
               Next
             </button>
             <button type="button" onClick={() => navigate(0)} className="w-full py-4 text-center text-base font-semibold text-brand-300 hover:opacity-70">
