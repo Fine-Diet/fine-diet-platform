@@ -389,7 +389,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
 
           dispatch({ type: 'CALCULATE_SCORES', payload: { config, scoringResult: outcome.scoringResult } });
           // Track completion after scores are calculated
-          trackAssessmentCompleted(
+          if (!isolatedTypologyPreview) trackAssessmentCompleted(
             config.assessmentType,
             config.assessmentVersion,
             sessionId,
