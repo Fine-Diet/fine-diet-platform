@@ -417,7 +417,7 @@ export function ResultsScreen() {
                       transition-colors duration-200
                       ${
                         canProceedFromPage2Result
-                          ? 'bg-denim-900 text-white hover:opacity-90'
+                          ? 'bg-denim-900 text-neutral-900 hover:opacity-90'
                           : 'bg-transparent text-brand-700 border-[3px] border-brand-700 cursor-not-allowed'
                       }
                     `}
