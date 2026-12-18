@@ -1,88 +1,152 @@
 /**
  * Eating Typology V1.1 founder-review result experience.
- * Uses the shared runner's in-memory preview state and the approved Flow v2
- * result-pack content. No submission, email capture, checkout or data write.
+ * Renders with the same three-page presentation used by saved ResultsScreen.
+ * In-memory preview only: no account, session, email, payment or marketing writes.
  */
+import React, { useState } from 'react';
 import { useAssessment } from './AssessmentProvider';
+import {
+  ResultsFlowShell,
+  ResultsFlowPageOne,
+  ResultsFlowPageTwoIntro,
+  ResultsFlowPageThree,
+} from './ResultsFlowLayout';
+import { resolveResultsScreenContent } from '@/lib/assessments/results/resolveResultsScreenContent';
+import type { ResultsPack } from '@/lib/assessments/results/loadResultsPack';
 import resultSpec from '@/content/assessments/eating-typology/results_v1-internal.json';
 
-const profiles = ['rhythm-keeper','improviser','catch-up-eater','favorites-eater','intentional-eater'] as const;
-type Profile = typeof profiles[number];
+const profiles = ['rhythm-keeper', 'improviser', 'catch-up-eater', 'favorites-eater', 'intentional-eater'] as const;
+
 const supportChoices = [
-  { title: 'Explore Nutrition OS', body: 'Your preference is self-guided support. Learn how Fine Diet can help you observe patterns. No trial or checkout is active in this review.' },
-  { title: 'Explore individualized nutrition support', body: 'You asked about professional guidance. A practitioner can help determine whether and what kind of support is appropriate. The quiz never assigns tests or care packages.' },
-  { title: 'Explore free resources', body: 'You prefer to explore at your own pace. Useful learning should not depend on a purchase or marketing signup.' },
-  { title: 'Keep your results', body: 'You do not have to choose a product or support option. Your result and practical exercise stand on their own.' },
-];
-const goalChoices = ['meal routine','choices when circumstances change','how eating relates to how I feel or perform','ideas and curiosity'];
+  {
+    title: 'Explore Nutrition OS',
+    body: 'You prefer a self-guided tool to notice eating patterns and explore changes. There is no active trial or checkout in this internal review.',
+  },
+  {
+    title: 'Explore individualized nutrition support',
+    body: 'You asked about working with a nutrition professional. Practitioner review—not an eating type—determines what support is appropriate. The quiz does not assign labs or care packages.',
+  },
+  {
+    title: 'Explore free resources',
+    body: 'You prefer educational resources you can explore at your own pace. These insights do not require a purchase or marketing signup.',
+  },
+  {
+    title: 'Keep your results',
+    body: 'You do not need to choose a product or type of support. Your eating tendency and practical observation can stand on their own.',
+  },
+] as const;
+
+const goalChoices = [
+  'building a meal routine',
+  'making choices when plans change',
+  'exploring how your eating relates to how you feel or perform',
+  'discovering ideas and learning more about your habits',
+] as const;
+
+const reviewDoc = 'https://docs.google.com/document/d/1PTD9FDj6U1OBDgT6OvaIxwG1co9cU-ykCE6u071BLf0/edit';
 
 export function EatingTypologyPreviewResults() {
   const { state } = useAssessment();
+  const [screenIndex, setScreenIndex] = useState<0 | 1 | 2>(0);
   const resultId = state.primaryAvatar;
   const pack = resultSpec.packs[resultId as keyof typeof resultSpec.packs];
-  const answerFor = (id: string) => state.answers.find(a => a.questionId === id)?.optionId || '';
-  const supportIndex = Number(answerFor('et-q12').match(/-opt-([0-3])$/)?.[1] ?? '3');
+  const answerFor = (id: string) => state.answers.find(answer => answer.questionId === id)?.optionId || '';
   const goalIndex = Number(answerFor('et-q11').match(/-opt-([0-3])$/)?.[1] ?? '3');
+  const supportIndex = Number(answerFor('et-q12').match(/-opt-([0-3])$/)?.[1] ?? '3');
   const support = supportChoices[supportIndex] || supportChoices[3];
   const scores = state.scoreMap;
   const supported = profiles.filter(id => {
-    const q = id === 'rhythm-keeper' ? [1,6] : id === 'improviser' ? [2,7] : id === 'catch-up-eater' ? [3,8] : id === 'favorites-eater' ? [4,9] : [5,10];
-    const values = q.map(i => Number(answerFor(`et-q${i}`).match(/-opt-([0-3])$/)?.[1] ?? -1));
+    const positions = id === 'rhythm-keeper' ? [1, 6] : id === 'improviser' ? [2, 7] : id === 'catch-up-eater' ? [3, 8] : id === 'favorites-eater' ? [4, 9] : [5, 10];
+    const values = positions.map(i => Number(answerFor(`et-q${i}`).match(/-opt-([0-3])$/)?.[1] ?? -1));
     return values.every(v => v >= 1) && (scores[id] || 0) >= 4;
-  }).sort((a,b) => (scores[b] || 0)-(scores[a] || 0));
+  }).sort((a, b) => (scores[b] || 0) - (scores[a] || 0));
 
-  if (!pack) return <main className="mx-auto max-w-xl p-8"><h1>Result unavailable</h1><p>There is no published review copy for this result. Do not use fallback Gut Check content.</p></main>;
+  if (!pack) {
+    return <main className="min-h-screen bg-brand-900 px-8 py-16 text-white"><h1 className="text-3xl font-semibold">Result unavailable</h1><p className="mt-4">No Eating Typology V1 review content exists for this result. We do not substitute another assessment's copy.</p></main>;
+  }
+
+  const resolved = resolveResultsScreenContent(pack as ResultsPack, resultId);
+  const { page1, page2, page3 } = resolved;
+  // Keep the approved result narrative, then present a preference-specific, non-purchasing invitation.
+  const individualPage3 = {
+    ...page3,
+    methodTitle: support.title,
+    methodBody: [support.body, 'Your support preference, not your eating type, determines this invitation.'],
+    methodLearnTitle: 'Where to go from here',
+    methodLearnBullets: [
+      'Use the small observation from your result at your own pace.',
+      'Share feedback on the questions and result descriptions with Jordan.',
+      'Return to the assessment whenever you want to try different answers.',
+    ],
+    methodCtaLabel: 'Review V1 questions and results',
+    methodCtaUrl: reviewDoc,
+  };
+
+  const navigate = (next: 0 | 1 | 2) => {
+    setScreenIndex(next);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const topSupported = supported.length
+    ? supported.filter(id => (scores[supported[0]] || 0) - (scores[id] || 0) <= 1)
+    : [];
 
   return (
-    <main className="min-h-screen bg-[#f9f6f1] px-4 py-10 text-[#43382e] sm:px-8 sm:py-16">
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-8 rounded-lg border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-stone-700">
-          <strong>Internal review — V1.1.</strong> In-memory test result. No prospect record, marketing email, checkout or account save.
-        </div>
-        <div className="rounded-3xl border border-[#e6ddd0] bg-white p-7 sm:p-12">
-          <p className="text-xs font-bold uppercase tracking-[0.19em] text-[#8b745e]">Your eating tendency</p>
-          <h1 className="mt-4 text-3xl font-semibold sm:text-5xl">{pack.flow.page1.headline}</h1>
-          {pack.flow.page1.body.map((text,i) => <p key={i} className="mt-5 text-base leading-relaxed text-stone-700">{text}</p>)}
-          <div className="mt-8 rounded-2xl bg-[#f7f2e9] p-6">
-            <h2 className="text-lg font-semibold">{pack.flow.page1.snapshotTitle}</h2>
-            <ul className="mt-4 list-disc space-y-2 pl-5 text-stone-700">
-              {pack.flow.page1.snapshotBullets.map((text,i)=><li key={i}>{text}</li>)}
-            </ul>
-            <p className="mt-5 text-sm text-stone-700">{pack.flow.page1.meaningBody}</p>
-          </div>
-          {resultId === 'mixed-tendencies' && (
-            <div className="mt-7 space-y-4">
-              <h2 className="text-xl font-semibold">Tendencies you may recognize</h2>
-              {supported.filter(id => (scores[supported[0]] || 0)-(scores[id] || 0)<=1).map(id => {
-                const candidate = resultSpec.packs[id];
-                return <div key={id} className="rounded-xl border border-stone-200 p-4">
-                  <h3 className="font-semibold">{candidate.label}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-stone-700">{candidate.summary}</p>
-                </div>;
-              })}
-            </div>
-          )}
-          {resultId !== 'mixed-tendencies' && resultId !== 'no-clear-pattern' && supported.length>1 && (
-            <p className="mt-6 text-sm text-stone-600">You also showed some signs of: {supported.filter(id => id!==resultId).map(id => resultSpec.packs[id].label).join(', ')}.</p>
-          )}
-        </div>
-        <div className="mt-6 rounded-3xl border border-[#e6ddd0] bg-white p-7 sm:p-12">
-          <p className="text-xs font-bold uppercase tracking-[0.19em] text-[#8b745e]">One practical idea</p>
-          <h2 className="mt-4 text-2xl font-semibold">{pack.flow.page2.headline}</h2>
-          <p className="mt-4 leading-relaxed text-stone-700">{pack.flow.page2.stepBullets[0]}</p>
-          <p className="mt-5 text-sm text-stone-600">You said you would like to explore {goalChoices[goalIndex]}. This is a starting observation, not a medical or nutritional evaluation.</p>
-        </div>
-        <div className="mt-6 rounded-3xl border border-[#e6ddd0] bg-white p-7 sm:p-12">
-          <p className="text-xs font-bold uppercase tracking-[0.19em] text-[#8b745e]">Your next step, your choice</p>
-          <h2 className="mt-4 text-2xl font-semibold">{support.title}</h2>
-          <p className="mt-4 leading-relaxed text-stone-700">{support.body}</p>
-          <p className="mt-5 text-sm text-stone-500">Your support preference, not your type, determines the invitation. No clinical or purchase routing is active.</p>
-        </div>
-        <div className="mt-8 flex flex-wrap gap-3">
-          <a href="/admin/assessments/eating-typology/start" className="rounded-full bg-[#43382e] px-6 py-3 font-semibold text-white">Take the assessment again</a>
-          <a href="https://docs.google.com/document/d/1PTD9FDj6U1OBDgT6OvaIxwG1co9cU-ykCE6u071BLf0/edit" target="_blank" rel="noreferrer" className="rounded-full border border-stone-500 px-6 py-3 font-semibold">Review question and result copy</a>
-        </div>
+    <ResultsFlowShell currentPage={screenIndex + 1}>
+      <div role="status" className="mb-8 rounded-lg border border-amber-300 bg-amber-100 px-5 py-3 text-sm text-amber-950">
+        <strong>Internal V1.1 review.</strong> Preview results are computed in memory. No customer record, email, checkout, or account save is created.
       </div>
-    </main>
+      {screenIndex === 0 && (
+        <>
+          <ResultsFlowPageOne page1={page1} onNext={() => navigate(1)} />
+          {resultId === 'mixed-tendencies' && topSupported.length > 0 && (
+            <section className="mx-4 mt-8 border-t border-white/30 pt-6 text-white">
+              <h2 className="text-2xl font-semibold">The tendencies you may recognize</h2>
+              {topSupported.map(id => (
+                <div key={id} className="mt-5">
+                  <h3 className="text-xl font-semibold text-white">{resultSpec.packs[id].label}</h3>
+                  <p className="mt-2 text-lg leading-relaxed">{resultSpec.packs[id].summary}</p>
+                </div>
+              ))}
+            </section>
+          )}
+          {resultId !== 'mixed-tendencies' && resultId !== 'no-clear-pattern' && supported.length > 1 && (
+            <p className="mx-4 mt-6 text-sm text-white/80">
+              You also showed some signs of: {supported.filter(id => id !== resultId).map(id => resultSpec.packs[id].label).join(', ')}.
+            </p>
+          )}
+        </>
+      )}
+      {screenIndex === 1 && (
+        <section className="pb-8">
+          <div className="mb-8 px-4">
+            <ResultsFlowPageTwoIntro page2={page2} />
+            <p className="mt-5 text-base leading-relaxed text-white">
+              Your selected area of interest is {goalChoices[goalIndex]}. This is a starting point for self-discovery, not a nutrition grade.
+            </p>
+          </div>
+          <div className="w-full px-4 pb-6">
+            <button type="button" onClick={() => navigate(2)} className="w-full rounded-lg bg-denim-900 px-6 py-6 text-base font-bold text-white hover:opacity-90">
+              Next
+            </button>
+            <button type="button" onClick={() => navigate(0)} className="w-full py-4 text-center text-base font-semibold text-brand-300 hover:opacity-70">
+              Back
+            </button>
+          </div>
+        </section>
+      )}
+      {screenIndex === 2 && (
+        <>
+          <ResultsFlowPageThree
+            page3={individualPage3}
+            onMethodCtaClick={() => window.open(reviewDoc, '_blank', 'noopener,noreferrer')}
+          />
+          <div className="px-4">
+            <button type="button" onClick={() => navigate(1)} className="w-full py-4 text-base font-semibold text-brand-300 hover:opacity-70">Back</button>
+            <a href="/admin/assessments/eating-typology/start" className="mt-2 block w-full rounded-lg border-2 border-white px-6 py-5 text-center font-semibold text-white hover:bg-white/10">Take the assessment again</a>
+          </div>
+        </>
+      )}
+    </ResultsFlowShell>
   );
 }
