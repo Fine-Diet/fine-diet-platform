@@ -95,7 +95,7 @@ export function ResultsFlowPageOne({
               <div className="flex justify-center mt-8 px-4">
                 <button
                   onClick={onNext}
-                  className="w-full px-6 py-3 text-base font-semibold text-center text-white bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
+                  className="w-full px-6 py-3 text-base font-semibold text-center text-neutral-900 bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
                 >
                   Next
                 </button>
@@ -252,7 +252,7 @@ export function ResultsFlowPageThree({
 
                       <Button
                         size="lg"
-                        className="w-full px-6 py-8 text-base font-semibold text-center text-white bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
+                        className="w-full px-6 py-8 text-base font-semibold text-center text-neutral-900 bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
                         onClick={onMethodCtaClick}
                       >
                         {page3.methodCtaLabel}
