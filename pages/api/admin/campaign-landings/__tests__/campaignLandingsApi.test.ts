@@ -187,4 +187,36 @@ describe('campaign landings API gates', () => {
     });
     expect(response.statusCode).toBe(405);
   });
+
+  it('returns 409 when a save omits the draft version token', async () => {
+    mockSaveLanding.mockResolvedValue({
+      success: false,
+      conflict: true,
+      error: 'This draft changed since it was loaded. Reload and try again.',
+    });
+
+    const response = await invoke(landingHandler, {
+      method: 'PUT',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        record: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'QA',
+          destinationMode: 'first-question',
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(mockSaveLanding).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedUpdatedAt: null }),
+    );
+  });
+
+  it('has no campaign email send route', async () => {
+    await expect(
+      import('@/pages/api/admin/campaign-landings/[landingSlug]/send'),
+    ).rejects.toThrow();
+  });
 });

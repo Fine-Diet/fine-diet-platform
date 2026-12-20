@@ -10,6 +10,8 @@ type SiteRow = {
 const mockDb = {
   rows: [] as SiteRow[],
   audits: [] as Record<string, unknown>[],
+  failInsertKey: null as string | null,
+  failAudit: false,
 };
 
 jest.mock('@/lib/supabaseServerClient', () => {
@@ -27,6 +29,8 @@ jest.mock('@/lib/supabaseServerClient', () => {
     supabaseAdmin: {
       from(table: string) {
         const filters: Array<{ op: 'eq' | 'like'; column: string; value: unknown }> = [];
+        let pendingUpdate: Partial<SiteRow> | null = null;
+        let pendingDelete = false;
         const query = {
           select() {
             return query;
@@ -47,15 +51,50 @@ jest.mock('@/lib/supabaseServerClient', () => {
             const data = table === 'site_content' ? mockDb.rows.find((row) => matches(row, filters)) ?? null : null;
             return { data, error: null };
           },
-          async upsert(payload: SiteRow) {
-            const index = mockDb.rows.findIndex((row) => row.key === payload.key && row.status === payload.status);
-            if (index >= 0) mockDb.rows[index] = { ...mockDb.rows[index], ...payload };
-            else mockDb.rows.push({ ...payload });
+          async insert(payload: SiteRow | Record<string, unknown>) {
+            if (table === 'content_audit_log') {
+              if (mockDb.failAudit) return { error: { message: 'audit insert failed' } };
+              mockDb.audits.push(payload as Record<string, unknown>);
+              return { error: null };
+            }
+            const row = payload as SiteRow;
+            if (mockDb.failInsertKey && row.key === mockDb.failInsertKey) {
+              return { error: { message: `forced insert failure for ${row.key}` } };
+            }
+            if (mockDb.rows.some((existing) => existing.key === row.key && existing.status === row.status)) {
+              return { error: { message: 'duplicate key value violates unique constraint 23505' } };
+            }
+            mockDb.rows.push({ ...row });
             return { error: null };
           },
-          async insert(payload: Record<string, unknown>) {
-            mockDb.audits.push(payload);
-            return { error: null };
+          update(payload: Partial<SiteRow>) {
+            pendingUpdate = payload;
+            return query;
+          },
+          delete() {
+            pendingDelete = true;
+            return query;
+          },
+          then(resolve: (value: { data: SiteRow[] | null; error: null }) => unknown) {
+            if (table !== 'site_content') {
+              return Promise.resolve(resolve({ data: [], error: null }));
+            }
+            if (pendingDelete) {
+              mockDb.rows = mockDb.rows.filter((row) => !matches(row, filters));
+              return Promise.resolve(resolve({ data: null, error: null }));
+            }
+            if (pendingUpdate) {
+              const updated: SiteRow[] = [];
+              mockDb.rows = mockDb.rows.map((row) => {
+                if (!matches(row, filters)) return row;
+                const next = { ...row, ...pendingUpdate };
+                updated.push(next);
+                return next;
+              });
+              return Promise.resolve(resolve({ data: updated, error: null }));
+            }
+            const data = mockDb.rows.filter((row) => matches(row, filters));
+            return Promise.resolve(resolve({ data, error: null }));
           },
         };
         return query;
@@ -122,6 +161,8 @@ function seedDraft(landingSlug: string, assessmentSlug: string, updatedAt = '202
 beforeEach(() => {
   mockDb.rows = [];
   mockDb.audits = [];
+  mockDb.failInsertKey = null;
+  mockDb.failAudit = false;
 });
 
 describe('campaign draft adapter write path', () => {
@@ -248,6 +289,130 @@ describe('campaign draft adapter write path', () => {
     expect(bundle?.landing.data.title).toBe('Seed campaign');
   });
 
+  it('rejects a missing version token on an existing draft', async () => {
+    seedDraft('qa-campaign-alpha', 'gut-check');
+    const result = await saveCampaignLandingDraft({
+      record: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'No version',
+        status: 'draft',
+        destinationMode: 'first-question',
+      },
+      actorId,
+    });
+    expect(result).toMatchObject({ success: false, conflict: true });
+    expect((await getCampaignDraftBundle('qa-campaign-alpha'))?.landing.data.title).toBe('Seed campaign');
+  });
+
+  it('lets only one concurrent editor win an atomic version check', async () => {
+    seedDraft('qa-campaign-alpha', 'gut-check', '2026-12-20T01:00:00.000Z');
+    const [first, second] = await Promise.all([
+      saveCampaignLandingDraft({
+        record: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'Writer A',
+          status: 'draft',
+          destinationMode: 'first-question',
+        },
+        actorId,
+        expectedUpdatedAt: '2026-12-20T01:00:00.000Z',
+      }),
+      saveCampaignLandingDraft({
+        record: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'Writer B',
+          status: 'draft',
+          destinationMode: 'first-question',
+        },
+        actorId: 'editor-b',
+        expectedUpdatedAt: '2026-12-20T01:00:00.000Z',
+      }),
+    ]);
+
+    const successes = [first, second].filter((result) => result.success);
+    const conflicts = [first, second].filter((result) => !result.success && result.conflict);
+    expect(successes).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    const title = (await getCampaignDraftBundle('qa-campaign-alpha'))?.landing.data.title;
+    expect(['Writer A', 'Writer B']).toContain(title);
+  });
+
+  it('rolls back a create when the composition insert fails', async () => {
+    mockDb.failInsertKey = 'composition:campaign:qa-campaign-alpha';
+    const result = await createCampaignDraft({
+      landingSlug: 'qa-campaign-alpha',
+      assessmentSlug: 'gut-check',
+      title: 'QA Campaign Alpha',
+      actorId,
+    });
+    expect(result.success).toBe(false);
+    expect(mockDb.rows).toHaveLength(0);
+  });
+
+  it('rolls back a clone when the email insert fails', async () => {
+    seedDraft('qa-campaign-alpha', 'gut-check');
+    mockDb.failInsertKey = 'campaign:emails:qa-campaign-beta';
+    const result = await cloneCampaignDraft({
+      sourceLandingSlug: 'qa-campaign-alpha',
+      landingSlug: 'qa-campaign-beta',
+      actorId,
+    });
+    expect(result.success).toBe(false);
+    expect(mockDb.rows.filter((row) => row.key.includes('qa-campaign-beta'))).toHaveLength(0);
+    expect(await getCampaignDraftBundle('qa-campaign-alpha')).not.toBeNull();
+  });
+
+  it('recovers a partial leftover campaign and then creates cleanly', async () => {
+    mockDb.rows.push({
+      key: 'campaign:landing:qa-campaign-alpha',
+      status: 'draft',
+      updated_at: '2026-12-20T00:00:00.000Z',
+      data: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'Partial leftover',
+        status: 'draft',
+        destinationMode: 'first-question',
+      },
+    });
+
+    const result = await createCampaignDraft({
+      landingSlug: 'qa-campaign-alpha',
+      assessmentSlug: 'gut-check',
+      title: 'Recovered campaign',
+      actorId,
+    });
+    expect(result).toEqual({ success: true });
+    const bundle = await getCampaignDraftBundle('qa-campaign-alpha');
+    expect(bundle?.landing.data.title).toBe('Recovered campaign');
+    expect(bundle?.composition).not.toBeNull();
+    expect(bundle?.emails?.data.emails).toHaveLength(9);
+  });
+
+  it('rolls back a landing save when the audit insert fails', async () => {
+    seedDraft('qa-campaign-alpha', 'gut-check', '2026-12-20T01:00:00.000Z');
+    mockDb.failAudit = true;
+    const result = await saveCampaignLandingDraft({
+      record: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'Should roll back',
+        status: 'draft',
+        destinationMode: 'first-question',
+      },
+      actorId,
+      expectedUpdatedAt: '2026-12-20T01:00:00.000Z',
+    });
+    expect(result.success).toBe(false);
+    expect(String((result as { error: string }).error)).toMatch(/audit log/i);
+    const bundle = await getCampaignDraftBundle('qa-campaign-alpha');
+    expect(bundle?.landing.data.title).toBe('Seed campaign');
+    expect(bundle?.landing.updatedAt).toBe('2026-12-20T01:00:00.000Z');
+  });
+
   it('rejects invalid landing metadata', async () => {
     const result = await saveCampaignLandingDraft({
       record: {
@@ -272,6 +437,7 @@ describe('campaign draft adapter write path', () => {
         modules: [{ id: 'bad', type: 'not-a-module', content: {} }],
       },
       actorId,
+      expectedUpdatedAt: '2026-12-20T00:00:00.000Z',
     });
     expect(unknown.success).toBe(false);
 
@@ -314,10 +480,12 @@ describe('campaign draft adapter write path', () => {
     const enabled = await saveCampaignEmailsDraft({
       sequence: { ...sequence, activation: 'enabled' as 'disabled' },
       actorId,
+      expectedUpdatedAt: '2026-12-20T00:00:00.000Z',
     });
     expect(enabled.success).toBe(true);
     expect((await getCampaignEmailsDraft('qa-campaign-alpha'))?.data.activation).toBe('disabled');
 
+    const afterEnable = await getCampaignEmailsDraft('qa-campaign-alpha');
     const saved = await saveCampaignEmailsDraft({
       sequence: {
         ...sequence,
@@ -326,6 +494,7 @@ describe('campaign draft adapter write path', () => {
         ),
       },
       actorId,
+      expectedUpdatedAt: afterEnable?.updatedAt,
     });
     expect(saved.success).toBe(true);
 
