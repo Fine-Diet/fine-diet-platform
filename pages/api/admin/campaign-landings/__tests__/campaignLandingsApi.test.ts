@@ -174,6 +174,12 @@ describe('campaign landings API gates', () => {
     const response = await invoke(publishHandler, {
       method: 'POST',
       query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        action: 'publish',
+        confirmed: true,
+        expectedLandingUpdatedAt: '2026-12-20T07:00:00.000Z',
+        expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+      },
     });
     expect(response.statusCode).toBe(403);
     expect(response.body).toMatchObject({ success: false });

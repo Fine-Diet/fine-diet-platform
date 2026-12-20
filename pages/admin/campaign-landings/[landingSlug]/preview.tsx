@@ -34,9 +34,10 @@ export default function CampaignLandingPreview({ landing, composition, cta }: Pr
           <Link href="/admin/campaign-landings" className="hover:underline">← All campaigns</Link>
         </div>
       </div>
-      {cta.held && (
+      {(cta.held || cta.checkoutHeld) && (
         <div id="campaign-cta-held" className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-sm text-amber-900">
-          {cta.reason} Stored CTA destination remains <span className="font-mono">{cta.intendedHref}</span>. Preview links are held and do not open the public assessment, checkout, or email send path.
+          {cta.held ? `${cta.reason} ` : ''}
+          {cta.checkoutReason} Stored CTA destination remains <span className="font-mono">{cta.intendedHref}</span>. Preview links are held and do not open the public assessment, checkout, or email send path.
         </div>
       )}
       <main className="min-h-screen bg-neutral-0">

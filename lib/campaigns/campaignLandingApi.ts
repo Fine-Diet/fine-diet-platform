@@ -2,7 +2,8 @@
  * Campaign landing CMS adapter.
  *
  * Reads and writes unpublished `site_content` drafts only. Publishing is a
- * separate release gate and is not performed by this adapter.
+ * separate release gate implemented in campaignPublishApi and remains held
+ * at the live admin publish route.
  */
 
 import { supabaseAdmin } from '@/lib/supabaseServerClient';

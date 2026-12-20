@@ -1,9 +1,10 @@
 /**
- * Campaign CTA safety for draft preview.
+ * Campaign CTA safety for draft preview and published landings.
  *
- * Stored compositions may point at a public assessment runner that is not
- * activated. Preview must never send an editor through a broken or unreleased
- * public path. Guard rewrites those hrefs to a held in-preview anchor.
+ * Assessment destinations stay held unless the assessment is registered and
+ * publicly active. Checkout and Stripe destinations stay held independently of
+ * assessment activation. Stored hrefs are rewritten at render time and are
+ * never treated as a checkout or assessment release.
  */
 
 import { getAssessmentEntry, isSupportedAssessmentSlug } from '@/lib/assessments/assessmentRegistry';
@@ -29,8 +30,13 @@ export interface CampaignCtaAssessmentState {
   publicActive: boolean;
   intendedHref: string;
   held: boolean;
+  checkoutHeld: boolean;
   reason: string | null;
+  checkoutReason: string;
 }
+
+export const CHECKOUT_HELD_REASON =
+  'Checkout remains disabled. Campaign landings cannot start checkout, Stripe, or paid entitlement.';
 
 export function resolveCampaignCtaState(
   landing: Pick<CampaignLandingRecord, 'assessmentSlug' | 'destinationMode'>,
@@ -41,6 +47,7 @@ export function resolveCampaignCtaState(
   );
   const entry = getAssessmentEntry(landing.assessmentSlug);
   const publicActive = isSupportedAssessmentSlug(landing.assessmentSlug);
+  const checkoutHeld = true;
 
   if (!entry) {
     return {
@@ -49,7 +56,9 @@ export function resolveCampaignCtaState(
       publicActive: false,
       intendedHref,
       held: true,
+      checkoutHeld,
       reason: `Assessment "${landing.assessmentSlug}" is not registered on this release. Preview CTAs are held.`,
+      checkoutReason: CHECKOUT_HELD_REASON,
     };
   }
 
@@ -60,7 +69,9 @@ export function resolveCampaignCtaState(
       publicActive: false,
       intendedHref,
       held: true,
+      checkoutHeld,
       reason: `Assessment "${landing.assessmentSlug}" is not publicly active. Preview CTAs are held.`,
+      checkoutReason: CHECKOUT_HELD_REASON,
     };
   }
 
@@ -70,7 +81,9 @@ export function resolveCampaignCtaState(
     publicActive: true,
     intendedHref,
     held: false,
+    checkoutHeld,
     reason: null,
+    checkoutReason: CHECKOUT_HELD_REASON,
   };
 }
 
@@ -85,22 +98,27 @@ function isAssessmentHref(href: string, assessmentSlug: string): boolean {
   );
 }
 
-function isUnsafePublicHref(href: string): boolean {
+function isCheckoutHref(href: string): boolean {
+  const normalized = href.trim().toLowerCase();
+  return normalized.includes('/checkout') || normalized.includes('stripe.com');
+}
+
+function isAnyAssessmentHref(href: string): boolean {
   const normalized = href.trim().toLowerCase();
   return (
-    normalized.includes('/checkout') ||
-    normalized.includes('stripe.com') ||
-    normalized.startsWith('/assessments/')
+    normalized.startsWith('/assessments/') ||
+    normalized.startsWith('/admin/assessments/') ||
+    normalized.startsWith('/lp/')
   );
 }
 
 function rewriteValue(
   value: unknown,
   assessmentSlug: string,
-  holdAllAssessmentHrefs: boolean,
+  holdAssessmentHrefs: boolean,
 ): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => rewriteValue(item, assessmentSlug, holdAllAssessmentHrefs));
+    return value.map((item) => rewriteValue(item, assessmentSlug, holdAssessmentHrefs));
   }
   if (!value || typeof value !== 'object') return value;
 
@@ -108,11 +126,12 @@ function rewriteValue(
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     if (typeof child === 'string' && HREF_KEYS.has(key)) {
       const shouldHold =
-        isAssessmentHref(child, assessmentSlug) ||
-        (holdAllAssessmentHrefs && isUnsafePublicHref(child));
+        isCheckoutHref(child) ||
+        (holdAssessmentHrefs && (isAssessmentHref(child, assessmentSlug) || isAnyAssessmentHref(child))) ||
+        (!holdAssessmentHrefs && isAnyAssessmentHref(child) && !isAssessmentHref(child, assessmentSlug));
       next[key] = shouldHold ? HELD_CTA_HREF : child;
     } else {
-      next[key] = rewriteValue(child, assessmentSlug, holdAllAssessmentHrefs);
+      next[key] = rewriteValue(child, assessmentSlug, holdAssessmentHrefs);
     }
   }
   return next;
@@ -123,9 +142,6 @@ export function guardCampaignCompositionCtas(
   landing: Pick<CampaignLandingRecord, 'assessmentSlug' | 'destinationMode'>,
 ): { composition: PageComposition; cta: CampaignCtaAssessmentState } {
   const cta = resolveCampaignCtaState(landing);
-  if (!cta.held) {
-    return { composition, cta };
-  }
 
   return {
     cta,
@@ -133,7 +149,7 @@ export function guardCampaignCompositionCtas(
       ...composition,
       modules: composition.modules.map((mod) => ({
         ...mod,
-        content: rewriteValue(mod.content, landing.assessmentSlug, true),
+        content: rewriteValue(mod.content, landing.assessmentSlug, cta.held),
       })) as PageComposition['modules'],
     },
   };

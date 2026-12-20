@@ -1,0 +1,96 @@
+const mockSnapshot = jest.fn();
+
+jest.mock('@/lib/campaigns/campaignPublishApi', () => ({
+  getPublishedCampaignSnapshot: (...args: unknown[]) => mockSnapshot(...args),
+}));
+
+jest.mock('@/components/modules/ModuleRenderer', () => ({
+  ModuleRenderer: () => null,
+}));
+
+import { getServerSideProps } from '@/pages/campaigns/[landingSlug]';
+import { HELD_CTA_HREF } from '@/lib/campaigns/campaignCtaGuard';
+
+const originalFlag = process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED;
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED = 'true';
+});
+
+afterAll(() => {
+  if (originalFlag === undefined) delete process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED;
+  else process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED = originalFlag;
+});
+
+describe('public campaign landing route', () => {
+  it('404s while the public route hold is in place', async () => {
+    delete process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED;
+    const result = await getServerSideProps({
+      params: { landingSlug: 'qa-campaign-alpha' },
+    } as never);
+    expect(result).toEqual({ notFound: true });
+    expect(mockSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('404s when the published pair is missing', async () => {
+    mockSnapshot.mockResolvedValue(null);
+    const result = await getServerSideProps({
+      params: { landingSlug: 'qa-campaign-alpha' },
+    } as never);
+    expect(result).toEqual({ notFound: true });
+  });
+
+  it('renders a consistent published snapshot and holds checkout', async () => {
+    mockSnapshot.mockResolvedValue({
+      landingSlug: 'qa-campaign-alpha',
+      publicationId: 'pub-1',
+      landing: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'QA Campaign',
+        status: 'published',
+        destinationMode: 'first-question',
+      },
+      composition: {
+        key: 'composition:campaign:qa-campaign-alpha',
+        modules: [
+          {
+            id: 'hero',
+            type: 'hero.standard.v1',
+            content: {
+              headline: 'QA',
+              ctaPrimaryHref: '/assessments/gut-check/start',
+              ctaSecondaryHref: '/checkout/start',
+              images: { desktop: '/d.jpg', mobile: '/m.jpg' },
+            },
+          },
+        ],
+      },
+      landingUpdatedAt: '2026-12-20T08:00:00.000Z',
+      compositionUpdatedAt: '2026-12-20T08:00:00.000Z',
+    });
+
+    const result = await getServerSideProps({
+      params: { landingSlug: 'qa-campaign-alpha' },
+    } as never);
+
+    expect(mockSnapshot).toHaveBeenCalledWith('qa-campaign-alpha');
+    expect(result).toMatchObject({
+      props: {
+        landing: { landingSlug: 'qa-campaign-alpha', status: 'published' },
+        composition: {
+          modules: [
+            {
+              content: {
+                ctaPrimaryHref: '/assessments/gut-check/start',
+                ctaSecondaryHref: HELD_CTA_HREF,
+              },
+            },
+          ],
+        },
+        cta: { publicActive: true, checkoutHeld: true },
+      },
+    });
+  });
+});
