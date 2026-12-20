@@ -1,0 +1,155 @@
+{
+  "key": "page:site:lp:discover-your-nutrition-type",
+  "version": 1,
+  "modules": [
+    {
+      "id": "hero",
+      "type": "hero.standard.v1",
+      "content": {
+        "eyebrow": "FREE · 12 QUESTIONS · APPROX. 3 MINUTES",
+        "headline": "What does your diet look like?",
+        "subheadline": "Discover the everyday eating patterns that feel most familiar to you—and one small thing you can try next.",
+        "body": "A welcoming way to notice how you eat. No grades, no judgment, and no purchase required.",
+        "ctaPrimaryLabel": "Discover your nutrition type",
+        "ctaPrimaryHref": "/admin/assessments/eating-typology/start",
+        "ctaNote": "A self-reflection exercise—not a medical diagnosis or measure of diet quality.",
+        "images": {
+          "desktop": "https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1777415406662-Home-Baseline-Program-Image-3x1.jpg",
+          "mobile": "https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1777415406662-Home-Baseline-Program-Image-3x1.jpg",
+          "alt": "Fine Diet nutrition and lifestyle imagery"
+        },
+        "height": "medium",
+        "overlayStrength": "dark"
+      }
+    },
+    {
+      "id": "steps",
+      "type": "process.numbered-cards.v1",
+      "content": {
+        "eyebrow": "A SIMPLE START",
+        "heading": "Three minutes to a useful next step",
+        "intro": "Your choices reflect your everyday life—not an idealized routine.",
+        "steps": [
+          {
+            "number": "01",
+            "title": "Notice your habits",
+            "body": "Tell us what your food routine has looked like over the past week. There are no right answers."
+          },
+          {
+            "number": "02",
+            "title": "See your patterns",
+            "body": "Find a description of the tendencies your answers suggest. Mixed or unclear patterns are valid."
+          },
+          {
+            "number": "03",
+            "title": "Try one small thing",
+            "body": "Take away a practical idea to observe or try before choosing whether you'd like more support."
+          }
+        ],
+        "surface": "light"
+      }
+    },
+    {
+      "id": "benefits",
+      "type": "feature.icon-tiles.v1",
+      "content": {
+        "heading": "What you'll take away",
+        "intro": "Helpful perspective whether or not you ever buy anything.",
+        "surface": "dark",
+        "tiles": [
+          {
+            "icon": "insights",
+            "title": "A familiar pattern",
+            "description": "Notice how schedules, habits and food decisions shape your week."
+          },
+          {
+            "icon": "notebook",
+            "title": "One practical action",
+            "description": "Leave with a simple experiment that fits ordinary life."
+          },
+          {
+            "icon": "programs",
+            "title": "Your choice of support",
+            "description": "Explore the app, learn about individual care, or just keep your result."
+          }
+        ]
+      }
+    },
+    {
+      "id": "approach",
+      "type": "feature.reasons-split.v1",
+      "content": {
+        "heading": "Your eating habits aren't a grade.",
+        "body": "A busy workday, familiar meals or changing plans can all affect what ends up on your plate. Fine Diet starts with curiosity, then helps you decide what to explore next.",
+        "items": [
+          {
+            "label": "Understand",
+            "sentence": "Reflect on patterns without labeling your habits good or bad."
+          },
+          {
+            "label": "Act",
+            "sentence": "Try a small, relevant observation instead of overhauling everything."
+          },
+          {
+            "label": "Choose",
+            "sentence": "You can learn independently, explore professional care, or do nothing else today."
+          }
+        ],
+        "imageDesktop": "https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1777415406662-Home-Baseline-Program-Image-3x1.jpg",
+        "imageMobile": "https://tssvlflebugqhtogqdfs.supabase.co/storage/v1/object/public/assets/misc/1777415406662-Home-Baseline-Program-Image-3x1.jpg",
+        "imageAlt": "Everyday meal planning and food habits"
+      }
+    },
+    {
+      "id": "faq",
+      "type": "faq.accordion.v2",
+      "content": {
+        "title": "A few things to know",
+        "defaultOpenIndex": 0,
+        "items": [
+          {
+            "id": "time",
+            "question": "How long does it take?",
+            "answer": "There are 12 short questions. We estimate about three minutes; we'll validate the timing during testing."
+          },
+          {
+            "id": "health",
+            "question": "Is this a medical or nutrition-quality test?",
+            "answer": "No. It is a reflection on eating tendencies, not a diagnosis, dietary assessment or clinical recommendation."
+          },
+          {
+            "id": "cost",
+            "question": "Is it free?",
+            "answer": "Yes. Your result and one practical idea are free. Any additional support is optional."
+          },
+          {
+            "id": "email",
+            "question": "Will I receive marketing emails?",
+            "answer": "Not automatically. Optional marketing messages require separate consent."
+          },
+          {
+            "id": "retake",
+            "question": "Can I retake it?",
+            "answer": "You can restart the review assessment. Storing a long-term history is a separate capability that is not yet promised."
+          }
+        ]
+      }
+    },
+    {
+      "id": "closing",
+      "type": "persuasion.simple-cta.v1",
+      "content": {
+        "heading": "Start with curiosity. Leave with something useful.",
+        "intro": "Take the quick assessment and learn one thing about your everyday eating patterns.",
+        "items": [
+          "12 short questions",
+          "An easy-to-understand result",
+          "No purchase necessary"
+        ],
+        "ctaLabel": "Discover your nutrition type",
+        "ctaHref": "/admin/assessments/eating-typology/start",
+        "variant": "list"
+      }
+    }
+  ]
+}
