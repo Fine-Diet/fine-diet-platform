@@ -1,5 +1,12 @@
+import { existsSync, readdirSync } from 'fs';
+import { resolve } from 'path';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createEmptyEmailSequence } from '@/lib/campaigns/campaignLandingTypes';
+
+/**
+ * This suite lives outside pages/. Next.js treats files under pages/ as
+ * routes, so a colocated Jest file is compiled by `next build`.
+ */
 
 const mockRequireRole = jest.fn();
 const mockList = jest.fn();
@@ -220,9 +227,16 @@ describe('campaign landings API gates', () => {
     );
   });
 
-  it('has no campaign email send route', async () => {
-    await expect(
-      import('@/pages/api/admin/campaign-landings/[landingSlug]/send'),
-    ).rejects.toThrow();
+  it('has no campaign email send route', () => {
+    const apiRoot = resolve(process.cwd(), 'pages/api/admin/campaign-landings');
+    const landingRoutes = readdirSync(resolve(apiRoot, '[landingSlug]'));
+    const sendRouteNames = ['send.ts', 'send.tsx', 'send.js', 'send.jsx'];
+
+    expect(landingRoutes.sort()).toEqual(['composition.ts', 'emails.ts', 'index.ts', 'publish.ts']);
+    expect(landingRoutes.filter((name) => sendRouteNames.includes(name))).toEqual([]);
+    for (const name of sendRouteNames) {
+      expect(existsSync(resolve(apiRoot, '[landingSlug]', name))).toBe(false);
+      expect(existsSync(resolve(apiRoot, name))).toBe(false);
+    }
   });
 });

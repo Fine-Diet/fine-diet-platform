@@ -11,6 +11,11 @@ jest.mock('@/components/modules/ModuleRenderer', () => ({
 import { getServerSideProps } from '@/pages/campaigns/[landingSlug]';
 import { HELD_CTA_HREF } from '@/lib/campaigns/campaignCtaGuard';
 
+/**
+ * This suite lives outside pages/. Next.js treats files under pages/ as
+ * routes, so a colocated Jest file is compiled by `next build`.
+ */
+
 const originalFlag = process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED;
 
 beforeEach(() => {
