@@ -6,17 +6,24 @@
 **Staging CMS target:** Fine Diet Staging Supabase `kifelefcrypszqmelokc`  
 **Do not use:** production CMS `tssvlflebugqhtogqdfs`, production Resend credentials, or the shared `fine-diet-platform` Preview environment.
 
+Companion documents:
+
+- `docs/campaigns/CAMPAIGN-BUILDER-V1-STAGING-CHECKLIST.md`
+- `docs/campaigns/CAMPAIGN-BUILDER-V1-PREVIEW-ISOLATION.md`
+- `docs/campaigns/sql/campaign-builder-v1-staging-cms-NO-APPLY.sql`
+- `docs/campaigns/sql/campaign-builder-v1-staging-cms-rollback-NO-APPLY.sql`
+
 ## Why a branch override alone is not enough
 
 `fine-diet-platform` Preview currently shares production `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`. Existing Preview homepages resolve CMS assets from `tssvlflebugqhtogqdfs.supabase.co`.
 
 Independent review also found that staging project `kifelefcrypszqmelokc` lacks `public.site_content` and `public.content_audit_log`. Pointing Preview at staging without those tables cannot host Campaign Builder drafts.
 
-`RESEND_API_KEY` currently targets generic Preview. Omitting a branch override does **not** prove the inherited Preview key disappears. Isolation must use an explicit branch-scoped disable or a dedicated Preview environment, then verify without decrypting secrets.
+`RESEND_API_KEY` currently targets generic Preview. Omitting a branch override does not prove the inherited Preview key disappears. Listing variable names and targets is also insufficient. Isolation must prefer a dedicated environment, then prove effective runtime values without decrypting secrets.
 
 ## Production schema and permissions to preserve
 
-Campaign Builder must run against the production CMS/audit contract. Do not relax production nullability or RLS to fit this adapter.
+Campaign Builder must run against the production CMS/audit contract. Production nullability and RLS stay unchanged.
 
 | Object | Production contract |
 | --- | --- |
@@ -28,18 +35,20 @@ Campaign Builder must run against the production CMS/audit contract. Do not rela
 
 Campaign writes go through `supabaseAdmin` (service role). Audit rows store the real `site_content.id` in `entity_id` and the CMS key in `metadata.key`.
 
+The NO-APPLY apply SQL matches that contract:
+
+- `site_content` columns, unique `(key, status)`, hardened RLS, and production grants
+- `content_audit_log.entity_id UUID NOT NULL`
+- production audit insert/select policies
+- no results-pack tables from `scripts/createResultsPackCMS.sql`
+
 ## Proposed CMS schema (NO-APPLY)
-
-Reviewed package:
-
-- `docs/campaigns/sql/campaign-builder-v1-staging-cms-NO-APPLY.sql`
-- `docs/campaigns/sql/campaign-builder-v1-staging-cms-rollback-NO-APPLY.sql`
 
 Apply rules after a distinct gate:
 
 1. Create `public.site_content` from the vetted production shape in `scripts/sql/createSiteContentTable.sql`.
-2. Create `public.content_audit_log` with `entity_id UUID NOT NULL`. Do not make this column nullable.
-3. Recreate only the production audit policies. Do not apply `scripts/createResultsPackCMS.sql` wholesale; that file also creates results-pack tables, enums, and unrelated policies.
+2. Create `public.content_audit_log` with `entity_id UUID NOT NULL`.
+3. Recreate only the production audit policies.
 4. Reuse staging `public.profiles`. Create `public.current_user_role()` only if it is absent; if it already exists, confirm the body matches production before attaching audit policies.
 5. Do not copy production `site_content` rows, auth users, or audit history.
 
@@ -50,27 +59,30 @@ The current adapter uses compensating writes, not a single database transaction:
 - create/clone rollback deletes only rows and audit ids owned by that attempt
 - competing creates that see an incomplete slug return an error and leave the other writer's rows in place
 
-A later Postgres RPC can make landing + composition + emails + audit inserts one transaction. That RPC is optional follow-up work and is not required to review this staging package. It must not be installed on production from this gate.
+A later Postgres RPC can make landing + composition + emails + audit inserts one transaction. That RPC is optional follow-up work and is not required to review this staging package. It must not be installed on production from this gate. Staging QA is still required, and residual crash/rollback outcomes need the operator runbook in the checklist.
 
 ## Authentication parity
 
 Campaign admin pages and APIs already require editor or admin through `requireCampaignEditorFromSSR` and `requireRoleFromApi`. Staging needs:
 
 - the same `profiles.role` values (`editor`, `admin`)
-- a synthetic editor and a synthetic admin, not production users
+- synthetic users `campaign-builder-qa-editor@staging.invalid` and `campaign-builder-qa-admin@staging.invalid`
 - login against the staging Supabase project only
 
 Public published reads are irrelevant while publish remains 403.
 
 ## Synthetic test data
 
-Create only non-sensitive drafts after schema apply:
+Create only non-sensitive drafts after schema apply. Stamp landing `notes` with `cb-v1-staging-qa`.
 
-| Key | Purpose |
+| Slug | Purpose |
 | --- | --- |
-| `campaign:landing:qa-campaign-alpha` | metadata fixture |
-| `composition:campaign:qa-campaign-alpha` | empty or one hero module |
-| `campaign:emails:qa-campaign-alpha` | nine disabled emails from `createEmptyEmailSequence` |
+| `qa-campaign-alpha` | create, save, reload |
+| `qa-campaign-beta` | clone target |
+| `qa-campaign-gamma` | competing create |
+| `qa-campaign-delta` | competing clone target |
+
+Each slug owns exactly `campaign:landing:{slug}`, `composition:campaign:{slug}`, and `campaign:emails:{slug}`.
 
 Do not clone production Eating Typology drafts (`discover-your-nutrition-type`) into staging.
 
@@ -78,25 +90,9 @@ Do not clone production Eating Typology drafts (`discover-your-nutrition-type`) 
 
 Preferred isolation: a dedicated Vercel Preview project or environment whose variables are created from empty, with staging-only credentials and no production inheritance.
 
-If the existing `fine-diet-platform` project must be used, generic Preview inheritance is unsafe. For git branch `cursor/campaign-builder-v1` only, an operator must set **explicit branch-scoped values** for every inherited production or send credential. Leaving a variable unset on the branch does not remove the generic Preview value.
+Shared-project branch overrides are an alternative only if the operator can prove the effective runtime values are staging-only and send credentials are inert. See `docs/campaigns/CAMPAIGN-BUILDER-V1-PREVIEW-ISOLATION.md`.
 
-Required branch-scoped overrides, using staging-only values supplied by an operator:
-
-- `NEXT_PUBLIC_SUPABASE_URL` → staging host `kifelefcrypszqmelokc.supabase.co`
-- `SUPABASE_URL` → same staging host
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` → staging anon key
-- `SUPABASE_SERVICE_ROLE_KEY` → staging service role
-- `NEXT_PUBLIC_SITE_URL` → the branch Preview origin
-
-Required branch-scoped neutralization of inherited outbound credentials:
-
-- `RESEND_API_KEY` → explicit empty/disabled branch value, not the generic Preview key
-- Stripe live/secret/webhook keys → explicit empty/disabled or staging-test values
-- n8n, assessment-result, haul-invite, and other webhook send credentials → explicit empty/disabled branch values
-
-Do not copy production secrets into Preview. Do not decrypt or print secret values during verification. Verify by listing variable **names, targets, and git-branch scope** only.
-
-Until those branch-scoped entries exist and are verified, keep Git deployments disabled for `cursor/campaign-builder-v1`. `vercel.json` currently allows Git deployments for this branch. An auto-created Preview against inherited production credentials is unsafe.
+Until isolation is proven, keep Git deployments disabled for `cursor/campaign-builder-v1`. `vercel.json` currently allows Git deployments for this branch. An auto-created Preview against inherited production credentials is unsafe.
 
 ## Outbound email and send neutralization
 
@@ -113,15 +109,11 @@ That is not sufficient for a hosted Preview. Other app surfaces can send if cred
 - `lib/assessmentResultsDispatch.ts` requires `RESEND_API_KEY`
 - `lib/plans/groceryHaul/haulInviteEmail.ts` uses `RESEND_API_KEY`
 - `pages/api/admin/campaigns/[id]/proof.ts` posts to Resend when the key is present
-- Vercel cron `/api/communications/process-email-outbox` can dispatch queued mail
+- `lib/peopleService.ts` and waitlist dispatch can call n8n when webhook flags/URLs are live
+- Stripe checkout and webhooks can charge if live keys are present
+- Vercel cron `/api/communications/process-email-outbox` can dispatch queued mail in production identity
 
-Staging Preview validation must prove:
-
-1. Branch Preview has an explicit disabled `RESEND_API_KEY`, and the generic Preview key is not effective for this branch.
-2. A send attempt fails closed with “not configured”, and no Resend HTTP call is made.
-3. Cron processing is either disabled for Preview or also fails closed without a usable key.
-4. Campaign email save still stores `activation: 'disabled'`.
-5. Preview CMS host is `kifelefcrypszqmelokc.supabase.co`, not `tssvlflebugqhtogqdfs.supabase.co`.
+`GET /api/communications/process-email-outbox` currently returns 404 unless `VERCEL_ENV=production`, the production Vercel project id, and the production Supabase origin all match. Isolated Preview must preserve that fail-closed result.
 
 ## Persistence semantics for staging QA
 
@@ -141,42 +133,50 @@ Treat the current adapter as fail-closed with compensating rollback, not as a si
 
 Crash leftovers after a failed compensating rollback need operator review. They are not auto-deleted, because deleting by slug alone can remove another writer's in-progress rows.
 
-## Migration plan (after a distinct gate)
+## Rollback safeguards
 
-1. Read-only confirm staging still lacks `site_content` and `content_audit_log`.
-2. Apply the NO-APPLY SQL to staging only.
-3. Verify RLS, `entity_id` nullability, and policy names with the catalog queries in the SQL package.
-4. Insert synthetic editor/admin and the three QA draft keys.
-5. Create the isolated Preview environment or explicit branch-scoped overrides, including disabled inherited Resend/production keys.
-6. Confirm Preview homepage/CMS host is `kifelefcrypszqmelokc.supabase.co`.
-7. Run authenticated read-only QA, then isolated write QA: create → edit → save → reload → clone, plus conflict, concurrent create/clone, audit-failure, and incomplete-leftover cases.
-8. Confirm publish 403, CTA hold, email send disabled, and no Resend traffic.
-9. Add a real staging integration check that `content_audit_log.entity_id` rejects null and accepts the written `site_content.id`.
+Default cleanup uses exact enumerated QA keys and owned audit ids only.
+
+Stop, and do not delete, if:
+
+- any campaign key exists outside the enumerated QA set
+- an enumerated key is published or lacks the `cb-v1-staging-qa` marker
+- synthetic QA editor/admin identities are missing
+- audit rows for those keys have a missing or non-QA actor, or an `entity_id` that does not match an owned `site_content.id`
+
+Table drops remain separately approved conditional operations.
+
+## Execution order
+
+Follow `docs/campaigns/CAMPAIGN-BUILDER-V1-STAGING-CHECKLIST.md`:
+
+1. Authorization and target confirmation
+2. Read-only preflight
+3. Schema creation
+4. Permissions verification
+5. Synthetic administrator/editor setup
+6. Isolated Preview configuration
+7. Synthetic test data
+8. Real database QA
+9. Safe cleanup of owned fixtures only
 
 ## Validation receipts to keep
 
 - Staging catalog: tables present, `entity_id UUID NOT NULL`, RLS enabled, policy names
-- Preview env target list without decrypted secret values, including branch scope for `RESEND_API_KEY` and Supabase keys
-- Preview HTML/CMS host
+- Isolated Preview identity and Deployment Protection status
+- Runtime public Supabase host
+- Send, checkout, webhook, and cron fail-closed results without secret values
 - Auth gate and `noindex,nofollow`
-- Synthetic draft keys and hashes before/after write QA
+- Enumerated QA keys, `site_content.id` values, and hashes before/after write QA
 - Audit rows whose `entity_id` matches `site_content.id`
-- Publish 403, email activation disabled, Resend key disabled for the branch
-
-## Rollback
-
-If staging schema apply fails or Preview isolation is wrong:
-
-1. Remove the branch-specific Preview env overrides.
-2. Disable Git deployments for `cursor/campaign-builder-v1` if a Preview was created against production credentials.
-3. Run the NO-APPLY rollback SQL for synthetic QA keys only.
-4. Leave production CMS, production Vercel env, PR #258, and PR #257 untouched.
-5. Drop the new staging tables only if they contain Campaign Builder synthetic data and no later staging work reused them.
+- Publish 403 and email activation disabled
+- Cleanup inventory showing only owned QA records
 
 ## Remaining blockers before hosted QA
 
+- A distinct Strategy gate has not authorized staging schema apply or Preview configuration.
 - Staging schema is not applied.
-- Isolated Preview credentials are not configured; inherited generic Preview Resend/production keys are still the live risk.
+- Isolated Preview credentials are not configured.
 - Production-backed `fine-diet-platform` Preview remains unsafe for Campaign Builder reads or writes.
 - Adapter persistence is compensating, not a single database transaction. Staging QA must include concurrent and audit-failure cases.
 - Second Brain MCP session identity is still broken in this Grok Build client; PR comments are the interim record.
