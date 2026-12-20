@@ -49,7 +49,7 @@ Apply rules after a distinct gate:
 1. Create `public.site_content` from the vetted production shape in `scripts/sql/createSiteContentTable.sql`.
 2. Create `public.content_audit_log` with `entity_id UUID NOT NULL`.
 3. Recreate only the production audit policies.
-4. Reuse staging `public.profiles`. Create `public.current_user_role()` only if it is absent; if it already exists, confirm the body matches production before attaching audit policies.
+4. Reuse staging `public.profiles`. Confirm `public.current_user_role()` already exists and matches production. The apply SQL does not recreate that helper.
 5. Do not copy production `site_content` rows, auth users, or audit history.
 
 The current adapter uses compensating writes, not a single database transaction:

@@ -19,9 +19,13 @@
 -- Confirmed production facts used here:
 --   content_audit_log.entity_id is UUID NOT NULL
 --   Campaign Builder writes the real site_content.id into entity_id
+--
+-- Apply-method notes:
+--   Hosted apply_migration already wraps the query in a transaction.
+--   This file therefore contains no BEGIN/COMMIT and no dollar-quoted DO block.
+--   Preflight must confirm public.current_user_role() already exists and
+--   matches production before this SQL is applied.
 -- ============================================================================
-
-BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -66,23 +70,9 @@ DROP POLICY IF EXISTS authenticated_full_access_site_content ON public.site_cont
 GRANT ALL ON public.site_content TO anon, authenticated, service_role;
 
 -- ── 2) current_user_role helper required by production audit RLS ─────────────
--- Staging already has public.profiles. Create the helper only when absent.
--- If the function already exists, the apply gate must confirm its body matches
--- production before creating audit policies that call it.
-DO $$
-BEGIN
-  IF to_regprocedure('public.current_user_role()') IS NULL THEN
-    EXECUTE $fn$
-      CREATE FUNCTION public.current_user_role()
-      RETURNS TEXT
-      LANGUAGE SQL
-      STABLE
-      AS $body$
-        SELECT COALESCE((SELECT role FROM public.profiles WHERE id = auth.uid()), 'user');
-      $body$;
-    $fn$;
-  END IF;
-END $$;
+-- Staging already has public.profiles and public.current_user_role().
+-- Do not recreate the helper here. Nested dollar quotes in a DO block are
+-- unnecessary for this gate and are unsafe for the hosted migration runner.
 
 -- ── 3) content_audit_log (production NOT NULL entity_id) ─────────────────────
 CREATE TABLE IF NOT EXISTS public.content_audit_log (
@@ -116,8 +106,6 @@ CREATE POLICY "audit_select_admin"
 -- (service role), which bypasses RLS. Do not add anon/authenticated write
 -- policies. Production has no audit DELETE policy; service-role rollback
 -- deletes remain possible because the service role bypasses RLS.
-
-COMMIT;
 
 -- ============================================================================
 -- VERIFICATION (read-only catalog checks; run only after an authorized apply)
