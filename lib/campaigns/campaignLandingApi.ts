@@ -43,7 +43,7 @@ function asStatus(value: unknown): 'draft' | 'published' {
 async function readRow(key: string, status: 'draft' | 'published' = 'draft') {
   const { data, error } = await supabaseAdmin
     .from('site_content')
-    .select('key, status, data, updated_at')
+    .select('id, key, status, data, updated_at')
     .eq('key', key)
     .eq('status', status)
     .maybeSingle();
@@ -52,30 +52,43 @@ async function readRow(key: string, status: 'draft' | 'published' = 'draft') {
   return data;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /**
  * Audit policy: a campaign draft mutation is successful only when the matching
- * content_audit_log row is written. Insert failures are returned to the caller
- * so the adapter can restore or delete the affected draft rows.
+ * content_audit_log row is written with the real site_content.id. Production
+ * entity_id is UUID NOT NULL and is not relaxed for this adapter.
  */
 async function writeAudit(params: {
   actorId: string | null;
   action: string;
   key: string;
+  entityId: string;
   metadata?: Record<string, unknown>;
-}): Promise<{ success: true } | { success: false; error: string }> {
+}): Promise<{ success: true; auditId: string | null } | { success: false; error: string }> {
+  if (!UUID_RE.test(params.entityId)) {
+    return { success: false, error: 'Audit entity_id must be the site_content UUID' };
+  }
+
   try {
-    const { error } = await supabaseAdmin.from('content_audit_log').insert({
-      actor_id: params.actorId,
-      action: params.action,
-      entity_type: 'site_content',
-      entity_id: null,
-      metadata: {
-        key: params.key,
-        ...(params.metadata ?? {}),
-      },
-    });
+    const { data, error } = await supabaseAdmin
+      .from('content_audit_log')
+      .insert({
+        actor_id: params.actorId,
+        action: params.action,
+        entity_type: 'site_content',
+        entity_id: params.entityId,
+        metadata: {
+          key: params.key,
+          ...(params.metadata ?? {}),
+        },
+      })
+      .select('id')
+      .maybeSingle();
     if (error) return { success: false, error: error.message };
-    return { success: true };
+    if (!data?.id) return { success: false, error: 'Audit insert did not return an id' };
+    return { success: true, auditId: data.id };
   } catch (auditErr) {
     const message = auditErr instanceof Error ? auditErr.message : 'Audit log write failed';
     return { success: false, error: message };
@@ -197,10 +210,14 @@ export async function getCampaignDraftBundle(
 
 const CONFLICT_ERROR = 'This draft changed since it was loaded. Reload and try again.';
 const AUDIT_ERROR = 'Draft write was rolled back because the audit log could not be recorded.';
+const INCOMPLETE_ERROR =
+  'An incomplete campaign draft already exists for this landing slug. Competing creates do not delete another writer’s rows.';
 
 type DraftWriteResult =
-  | { success: true; updatedAt: string }
+  | { success: true; id: string; updatedAt: string }
   | { success: false; error: string; conflict?: boolean };
+
+type OwnedDraftRow = { id: string; key: string; updatedAt: string };
 
 function campaignDraftKeys(landingSlug: string): string[] {
   return [landingKey(landingSlug), compositionKey(landingSlug), emailsKey(landingSlug)];
@@ -211,12 +228,16 @@ async function insertDraft(params: {
   data: unknown;
 }): Promise<DraftWriteResult> {
   const updatedAt = new Date().toISOString();
-  const { error } = await supabaseAdmin.from('site_content').insert({
-    key: params.key,
-    status: 'draft',
-    data: params.data,
-    updated_at: updatedAt,
-  });
+  const { data, error } = await supabaseAdmin
+    .from('site_content')
+    .insert({
+      key: params.key,
+      status: 'draft',
+      data: params.data,
+      updated_at: updatedAt,
+    })
+    .select('id, updated_at')
+    .maybeSingle();
 
   if (error) {
     const duplicate = /duplicate|unique|23505/i.test(error.message);
@@ -226,7 +247,8 @@ async function insertDraft(params: {
       error: duplicate ? 'A draft campaign with this landing slug already exists' : error.message,
     };
   }
-  return { success: true, updatedAt };
+  if (!data?.id) return { success: false, error: 'Draft insert did not return a site_content id' };
+  return { success: true, id: data.id, updatedAt: data.updated_at ?? updatedAt };
 }
 
 async function updateDraftAtomic(params: {
@@ -248,34 +270,69 @@ async function updateDraftAtomic(params: {
     .eq('key', params.key)
     .eq('status', 'draft')
     .eq('updated_at', params.expectedUpdatedAt)
-    .select('key, updated_at');
+    .select('id, updated_at');
 
   if (error) return { success: false, error: error.message };
-  if (!data?.length) {
+  if (!data?.length || !data[0].id) {
     return { success: false, conflict: true, error: CONFLICT_ERROR };
   }
-  return { success: true, updatedAt: data[0].updated_at ?? updatedAt };
+  return { success: true, id: data[0].id, updatedAt: data[0].updated_at ?? updatedAt };
 }
 
-async function restoreDraft(params: {
+async function restoreDraftIfUnchanged(params: {
   key: string;
   data: unknown;
-  updatedAt: string | null;
-}): Promise<void> {
-  await supabaseAdmin
+  previousUpdatedAt: string | null;
+  writtenUpdatedAt: string;
+}): Promise<{ restored: boolean }> {
+  const { data, error } = await supabaseAdmin
     .from('site_content')
     .update({
       data: params.data,
-      updated_at: params.updatedAt,
+      updated_at: params.previousUpdatedAt,
     })
     .eq('key', params.key)
-    .eq('status', 'draft');
+    .eq('status', 'draft')
+    .eq('updated_at', params.writtenUpdatedAt)
+    .select('id');
+
+  if (error) return { restored: false };
+  return { restored: Boolean(data?.length) };
 }
 
-async function deleteDraftKeys(keys: string[]): Promise<{ success: true } | { success: false; error: string }> {
-  for (const key of keys) {
-    const { error } = await supabaseAdmin.from('site_content').delete().eq('key', key).eq('status', 'draft');
+async function deleteOwnedDraftRows(
+  rows: OwnedDraftRow[],
+): Promise<{ success: true } | { success: false; error: string }> {
+  for (const row of rows) {
+    const { data, error } = await supabaseAdmin
+      .from('site_content')
+      .delete()
+      .eq('id', row.id)
+      .eq('key', row.key)
+      .eq('status', 'draft')
+      .eq('updated_at', row.updatedAt)
+      .select('id');
     if (error) return { success: false, error: error.message };
+    if (!data?.length) {
+      return { success: false, error: `Owned draft row ${row.key} was not deleted` };
+    }
+  }
+  return { success: true };
+}
+
+async function deleteOwnedAuditRows(
+  auditIds: string[],
+): Promise<{ success: true } | { success: false; error: string }> {
+  for (const auditId of auditIds) {
+    const { data, error } = await supabaseAdmin
+      .from('content_audit_log')
+      .delete()
+      .eq('id', auditId)
+      .select('id');
+    if (error) return { success: false, error: error.message };
+    if (!data?.length) {
+      return { success: false, error: `Owned audit row ${auditId} was not deleted` };
+    }
   }
   return { success: true };
 }
@@ -291,25 +348,6 @@ async function inspectCampaignDraftKeys(landingSlug: string): Promise<{
     if (row) present.push(key);
   }
   return { present, complete: present.length === keys.length };
-}
-
-async function recoverIncompleteCampaignDraft(
-  landingSlug: string,
-): Promise<{ success: true; recovered: boolean } | { success: false; error: string }> {
-  const inspection = await inspectCampaignDraftKeys(landingSlug);
-  if (inspection.present.length === 0) return { success: true, recovered: false };
-  if (inspection.complete) {
-    return { success: false, error: 'A draft campaign with this landing slug already exists' };
-  }
-
-  const cleared = await deleteDraftKeys(inspection.present);
-  if (!cleared.success) {
-    return {
-      success: false,
-      error: `Incomplete campaign draft could not be recovered: ${cleared.error}`,
-    };
-  }
-  return { success: true, recovered: true };
 }
 
 async function persistDraftWithAudit(params: {
@@ -331,11 +369,19 @@ async function persistDraftWithAudit(params: {
       actorId: params.actorId,
       action: params.action,
       key: params.key,
+      entityId: inserted.id,
       metadata: params.metadata,
     });
     if (!audit.success) {
-      await deleteDraftKeys([params.key]);
-      return { success: false, error: AUDIT_ERROR };
+      const rolledBack = await deleteOwnedDraftRows([
+        { id: inserted.id, key: params.key, updatedAt: inserted.updatedAt },
+      ]);
+      return {
+        success: false,
+        error: rolledBack.success
+          ? AUDIT_ERROR
+          : `${AUDIT_ERROR} Rollback failed: ${rolledBack.error}`,
+      };
     }
     return inserted;
   }
@@ -352,11 +398,22 @@ async function persistDraftWithAudit(params: {
     actorId: params.actorId,
     action: params.action,
     key: params.key,
+    entityId: updated.id,
     metadata: params.metadata,
   });
   if (!audit.success) {
-    await restoreDraft({ key: params.key, data: previous.data, updatedAt: previous.updatedAt });
-    return { success: false, error: AUDIT_ERROR };
+    const restore = await restoreDraftIfUnchanged({
+      key: params.key,
+      data: previous.data,
+      previousUpdatedAt: previous.updatedAt,
+      writtenUpdatedAt: updated.updatedAt,
+    });
+    return {
+      success: false,
+      error: restore.restored
+        ? AUDIT_ERROR
+        : `${AUDIT_ERROR} Conditional rollback skipped because the draft changed again.`,
+    };
   }
   return updated;
 }
@@ -370,81 +427,113 @@ async function writeNewCampaignBundle(params: {
   createAction: 'campaign.create_draft' | 'campaign.clone_draft';
   createMetadata: Record<string, unknown>;
 }): Promise<{ success: true } | { success: false; error: string }> {
-  const recovery = await recoverIncompleteCampaignDraft(params.landingSlug);
-  if (!recovery.success) return recovery;
+  const inspection = await inspectCampaignDraftKeys(params.landingSlug);
+  if (inspection.complete) {
+    return { success: false, error: 'A draft campaign with this landing slug already exists' };
+  }
+  if (inspection.present.length > 0) {
+    return { success: false, error: INCOMPLETE_ERROR };
+  }
 
-  const landingSave = await persistDraftWithAudit({
+  const ownedRows: OwnedDraftRow[] = [];
+  const ownedAudits: string[] = [];
+
+  const rollbackOwned = async (reason: string) => {
+    const deletedRows = await deleteOwnedDraftRows(ownedRows);
+    const deletedAudits = await deleteOwnedAuditRows(ownedAudits);
+    if (!deletedRows.success || !deletedAudits.success) {
+      return {
+        success: false as const,
+        error: `${reason} Rollback incomplete: ${
+          !deletedRows.success ? deletedRows.error : deletedAudits.success ? '' : deletedAudits.error
+        }`.trim(),
+      };
+    }
+    return { success: false as const, error: reason };
+  };
+
+  const landingInsert = await insertDraft({
     key: landingKey(params.landingSlug),
     data: params.landing,
-    actorId: params.actorId,
-    action: 'campaign.landing.save_draft',
-    metadata: {
-      landingSlug: params.landing.landingSlug,
-      assessmentSlug: params.landing.assessmentSlug,
-    },
   });
-  if (!landingSave.success) return landingSave;
+  if (!landingInsert.success) return landingInsert;
+  ownedRows.push({
+    id: landingInsert.id,
+    key: landingKey(params.landingSlug),
+    updatedAt: landingInsert.updatedAt,
+  });
 
-  const compositionSave = await persistDraftWithAudit({
+  const compositionInsert = await insertDraft({
     key: compositionKey(params.landingSlug),
     data: params.composition,
-    actorId: params.actorId,
-    action: 'campaign.composition.save_draft',
-    metadata: {
-      landingSlug: params.landingSlug,
-      moduleCount: Array.isArray((params.composition as { modules?: unknown[] }).modules)
-        ? (params.composition as { modules: unknown[] }).modules.length
-        : 0,
-    },
   });
-  if (!compositionSave.success) {
-    const rolledBack = await deleteDraftKeys(campaignDraftKeys(params.landingSlug));
-    if (!rolledBack.success) {
-      return {
-        success: false,
-        error: `${compositionSave.error} Partial campaign rows remain after rollback failure.`,
-      };
-    }
-    return compositionSave;
-  }
+  if (!compositionInsert.success) return rollbackOwned(compositionInsert.error);
+  ownedRows.push({
+    id: compositionInsert.id,
+    key: compositionKey(params.landingSlug),
+    updatedAt: compositionInsert.updatedAt,
+  });
 
-  const emailsSave = await persistDraftWithAudit({
+  const emailsInsert = await insertDraft({
     key: emailsKey(params.landingSlug),
     data: params.emails,
-    actorId: params.actorId,
-    action: 'campaign.emails.save_draft',
-    metadata: {
-      landingSlug: params.landingSlug,
-      activation: 'disabled',
-      emailCount: params.emails.emails.length,
-    },
   });
-  if (!emailsSave.success) {
-    const rolledBack = await deleteDraftKeys(campaignDraftKeys(params.landingSlug));
-    if (!rolledBack.success) {
-      return {
-        success: false,
-        error: `${emailsSave.error} Partial campaign rows remain after rollback failure.`,
-      };
-    }
-    return emailsSave;
-  }
+  if (!emailsInsert.success) return rollbackOwned(emailsInsert.error);
+  ownedRows.push({
+    id: emailsInsert.id,
+    key: emailsKey(params.landingSlug),
+    updatedAt: emailsInsert.updatedAt,
+  });
 
-  const audit = await writeAudit({
-    actorId: params.actorId,
-    action: params.createAction,
-    key: landingKey(params.landingSlug),
-    metadata: params.createMetadata,
-  });
-  if (!audit.success) {
-    const rolledBack = await deleteDraftKeys(campaignDraftKeys(params.landingSlug));
-    if (!rolledBack.success) {
-      return {
-        success: false,
-        error: `${AUDIT_ERROR} Partial campaign rows remain after rollback failure.`,
-      };
-    }
-    return { success: false, error: AUDIT_ERROR };
+  const audits: Array<{ action: string; key: string; entityId: string; metadata: Record<string, unknown> }> = [
+    {
+      action: 'campaign.landing.save_draft',
+      key: landingKey(params.landingSlug),
+      entityId: landingInsert.id,
+      metadata: {
+        landingSlug: params.landing.landingSlug,
+        assessmentSlug: params.landing.assessmentSlug,
+      },
+    },
+    {
+      action: 'campaign.composition.save_draft',
+      key: compositionKey(params.landingSlug),
+      entityId: compositionInsert.id,
+      metadata: {
+        landingSlug: params.landingSlug,
+        moduleCount: Array.isArray((params.composition as { modules?: unknown[] }).modules)
+          ? (params.composition as { modules: unknown[] }).modules.length
+          : 0,
+      },
+    },
+    {
+      action: 'campaign.emails.save_draft',
+      key: emailsKey(params.landingSlug),
+      entityId: emailsInsert.id,
+      metadata: {
+        landingSlug: params.landingSlug,
+        activation: 'disabled',
+        emailCount: params.emails.emails.length,
+      },
+    },
+    {
+      action: params.createAction,
+      key: landingKey(params.landingSlug),
+      entityId: landingInsert.id,
+      metadata: params.createMetadata,
+    },
+  ];
+
+  for (const entry of audits) {
+    const audit = await writeAudit({
+      actorId: params.actorId,
+      action: entry.action,
+      key: entry.key,
+      entityId: entry.entityId,
+      metadata: entry.metadata,
+    });
+    if (!audit.success) return rollbackOwned(AUDIT_ERROR);
+    if (audit.auditId) ownedAudits.push(audit.auditId);
   }
 
   return { success: true };
