@@ -29,6 +29,11 @@ const dashboardSections: DashboardCard[] = [
     href: '/admin/campaigns',
   },
   {
+    title: 'Campaign Landings',
+    description: 'Author unpublished campaign landing drafts, module compositions, and nine no-send email drafts. Publishing stays held.',
+    href: '/admin/campaign-landings',
+  },
+  {
     title: 'Import Contacts',
     description: 'Migrate opted-in contacts from Klaviyo (or other sources) into the Fine Diet people system.',
     href: '/admin/import',

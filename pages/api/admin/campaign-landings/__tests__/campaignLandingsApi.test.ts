@@ -1,0 +1,190 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+import { createEmptyEmailSequence } from '@/lib/campaigns/campaignLandingTypes';
+
+const mockRequireRole = jest.fn();
+const mockList = jest.fn();
+const mockCreate = jest.fn();
+const mockClone = jest.fn();
+const mockGetBundle = jest.fn();
+const mockSaveLanding = jest.fn();
+const mockGetLanding = jest.fn();
+const mockGetComposition = jest.fn();
+const mockSaveComposition = jest.fn();
+const mockGetEmails = jest.fn();
+const mockSaveEmails = jest.fn();
+
+jest.mock('@/lib/authServer', () => ({
+  requireRoleFromApi: (...args: unknown[]) => mockRequireRole(...args),
+}));
+
+jest.mock('@/lib/campaigns/campaignLandingApi', () => ({
+  listCampaignLandings: (...args: unknown[]) => mockList(...args),
+  createCampaignDraft: (...args: unknown[]) => mockCreate(...args),
+  cloneCampaignDraft: (...args: unknown[]) => mockClone(...args),
+  getCampaignDraftBundle: (...args: unknown[]) => mockGetBundle(...args),
+  saveCampaignLandingDraft: (...args: unknown[]) => mockSaveLanding(...args),
+  getCampaignLandingDraft: (...args: unknown[]) => mockGetLanding(...args),
+  getCampaignCompositionForEditing: (...args: unknown[]) => mockGetComposition(...args),
+  saveCampaignCompositionDraft: (...args: unknown[]) => mockSaveComposition(...args),
+  getCampaignEmailsDraft: (...args: unknown[]) => mockGetEmails(...args),
+  saveCampaignEmailsDraft: (...args: unknown[]) => mockSaveEmails(...args),
+}));
+
+import listHandler from '@/pages/api/admin/campaign-landings/index';
+import landingHandler from '@/pages/api/admin/campaign-landings/[landingSlug]/index';
+import compositionHandler from '@/pages/api/admin/campaign-landings/[landingSlug]/composition';
+import emailsHandler from '@/pages/api/admin/campaign-landings/[landingSlug]/emails';
+import publishHandler from '@/pages/api/admin/campaign-landings/[landingSlug]/publish';
+
+function createResponse() {
+  const response = {
+    statusCode: 200,
+    body: undefined as unknown,
+    status(code: number) {
+      response.statusCode = code;
+      return response;
+    },
+    json(body: unknown) {
+      response.body = body;
+      return response;
+    },
+  };
+  return response;
+}
+
+async function invoke(
+  handler: (req: NextApiRequest, res: NextApiResponse) => Promise<unknown>,
+  req: Partial<NextApiRequest>,
+) {
+  const response = createResponse();
+  await handler(req as NextApiRequest, response as unknown as NextApiResponse);
+  return response;
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  mockRequireRole.mockResolvedValue({ id: 'admin-fixture', role: 'admin' });
+});
+
+describe('campaign landings API gates', () => {
+  it('requires an authenticated editor before listing or creating', async () => {
+    mockRequireRole.mockImplementation(async (_req, res) => {
+      res.status(401).json({ error: 'Unauthorized' });
+      return null;
+    });
+
+    const listed = await invoke(listHandler, { method: 'GET' });
+    expect(listed.statusCode).toBe(401);
+    expect(mockList).not.toHaveBeenCalled();
+
+    const created = await invoke(listHandler, {
+      method: 'POST',
+      body: { landingSlug: 'qa-campaign-alpha', assessmentSlug: 'gut-check', title: 'QA' },
+    });
+    expect(created.statusCode).toBe(401);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects create and clone payloads that omit required slugs', async () => {
+    const missingCreate = await invoke(listHandler, { method: 'POST', body: { title: 'QA' } });
+    expect(missingCreate.statusCode).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    const missingClone = await invoke(listHandler, {
+      method: 'POST',
+      body: { action: 'clone', landingSlug: 'qa-campaign-beta' },
+    });
+    expect(missingClone.statusCode).toBe(400);
+    expect(mockClone).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 when a landing save hits a version conflict', async () => {
+    mockSaveLanding.mockResolvedValue({
+      success: false,
+      conflict: true,
+      error: 'This draft changed since it was loaded. Reload and try again.',
+    });
+
+    const response = await invoke(landingHandler, {
+      method: 'PUT',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        record: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'QA',
+          destinationMode: 'first-question',
+        },
+        expectedUpdatedAt: '2026-12-19T00:00:00.000Z',
+      },
+    });
+
+    expect(response.statusCode).toBe(409);
+  });
+
+  it('rejects invalid landing metadata before save', async () => {
+    const response = await invoke(landingHandler, {
+      method: 'PUT',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: { record: { title: '' } },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(mockSaveLanding).not.toHaveBeenCalled();
+  });
+
+  it('forces email saves to remain no-send', async () => {
+    mockGetLanding.mockResolvedValue({
+      data: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'QA',
+        status: 'draft',
+        destinationMode: 'first-question',
+      },
+    });
+    mockSaveEmails.mockResolvedValue({ success: true, updatedAt: '2026-12-20T02:00:00.000Z' });
+
+    const sequence = createEmptyEmailSequence('qa-campaign-alpha', 'gut-check');
+    const response = await invoke(emailsHandler, {
+      method: 'PUT',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        sequence: {
+          ...sequence,
+          activation: 'enabled',
+          deliveryStatus: 'ready',
+          senderVerified: true,
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(mockSaveEmails).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sequence: expect.objectContaining({
+          activation: 'disabled',
+          deliveryStatus: 'not-configured',
+          senderVerified: false,
+        }),
+      }),
+    );
+  });
+
+  it('holds publish even for an authenticated admin', async () => {
+    const response = await invoke(publishHandler, {
+      method: 'POST',
+      query: { landingSlug: 'qa-campaign-alpha' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toMatchObject({ success: false });
+    expect(String((response.body as { error: string }).error)).toMatch(/held/i);
+  });
+
+  it('rejects non-POST publish attempts', async () => {
+    const response = await invoke(publishHandler, {
+      method: 'GET',
+      query: { landingSlug: 'qa-campaign-alpha' },
+    });
+    expect(response.statusCode).toBe(405);
+  });
+});
