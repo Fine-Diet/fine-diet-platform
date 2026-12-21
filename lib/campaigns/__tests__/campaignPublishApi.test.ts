@@ -213,7 +213,7 @@ import {
 const LANDING_UPDATED = '2026-12-20T07:00:00.000Z';
 const COMPOSITION_UPDATED = '2026-12-20T07:01:00.000Z';
 
-function seedDraft(overrides?: { invalidModule?: boolean }) {
+function seedDraft(overrides?: { invalidModule?: boolean; disallowedType?: string }) {
   mockDb.rows = [
     {
       id: '00000000-0000-4000-8000-000000000101',
@@ -238,17 +238,45 @@ function seedDraft(overrides?: { invalidModule?: boolean }) {
         version: 1,
         modules: overrides?.invalidModule
           ? [{ id: 'hero', type: 'hero.standard.v1', content: { headline: 'Missing images' } }]
-          : [
-              {
-                id: 'hero',
-                type: 'hero.standard.v1',
-                content: {
-                  headline: 'QA',
-                  ctaPrimaryHref: '/assessments/gut-check/start',
-                  images: { desktop: '/d.jpg', mobile: '/m.jpg' },
+          : overrides?.disallowedType
+            ? [
+                {
+                  id: 'unsafe',
+                  type: overrides.disallowedType,
+                  content:
+                    overrides.disallowedType === 'cta.program-offer.v1'
+                      ? { collectionSlug: 'nutrition' }
+                      : overrides.disallowedType === 'grid.program-collections-rail.v1'
+                        ? { heading: 'Programs' }
+                        : overrides.disallowedType === 'lead.waitlist-capture.v1'
+                          ? {
+                              variant: 'simple',
+                              title: 'Join',
+                              ctaLabel: 'Submit',
+                              campaignKey: 'qa',
+                              source: 'campaign',
+                            }
+                          : {
+                              variant: 'simple',
+                              title: 'Code',
+                              collectEmail: false,
+                              ctaLabel: 'Verify',
+                              source: 'campaign',
+                              campaignKey: 'qa',
+                            },
                 },
-              },
-            ],
+              ]
+            : [
+                {
+                  id: 'hero',
+                  type: 'hero.standard.v1',
+                  content: {
+                    headline: 'QA',
+                    ctaPrimaryHref: '/assessments/gut-check/start',
+                    images: { desktop: '/d.jpg', mobile: '/m.jpg' },
+                  },
+                },
+              ],
       },
     },
     {
@@ -316,6 +344,28 @@ describe('campaign publish adapter', () => {
       }),
     ).resolves.toMatchObject({ success: false, conflict: true });
     expect(mockDb.rpcCalls).toHaveLength(0);
+  });
+
+  it('refuses resolver, waitlist, and access-code modules before calling the RPC', async () => {
+    for (const disallowedType of [
+      'cta.program-offer.v1',
+      'grid.program-collections-rail.v1',
+      'lead.waitlist-capture.v1',
+      'access.code-gate.v1',
+    ]) {
+      seedDraft({ disallowedType });
+      const result = await publishCampaignLanding({
+        landingSlug: 'qa-campaign-alpha',
+        actorId: '00000000-0000-4000-8000-000000000201',
+        confirmed: true,
+        expectedLandingUpdatedAt: LANDING_UPDATED,
+        expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+      });
+      expect(result).toMatchObject({ success: false, invalid: true });
+      expect(String(result.success ? '' : result.error)).toContain(disallowedType);
+      expect(mockDb.rpcCalls).toHaveLength(0);
+      expect(mockDb.rows.some((row) => row.status === 'published')).toBe(false);
+    }
   });
 
   it('refuses invalid composition modules before calling the RPC', async () => {
@@ -503,6 +553,49 @@ describe('campaign publish adapter', () => {
   it('fail-closes a missing published pair and never reads draft rows as public', async () => {
     await expect(getPublishedCampaignSnapshot('qa-campaign-alpha')).resolves.toBeNull();
     expect(mockDb.rows.every((row) => row.status === 'draft')).toBe(true);
+  });
+
+  it('fail-closes a published snapshot that contains a disallowed module', async () => {
+    mockDb.rows.push(
+      {
+        id: '00000000-0000-4000-8000-000000000301',
+        key: 'campaign:landing:qa-campaign-alpha',
+        status: 'published',
+        updated_at: LANDING_UPDATED,
+        data: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'QA Campaign',
+          status: 'published',
+          publicationId: 'pub-unsafe',
+        },
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000302',
+        key: 'composition:campaign:qa-campaign-alpha',
+        status: 'published',
+        updated_at: COMPOSITION_UPDATED,
+        data: {
+          key: 'composition:campaign:qa-campaign-alpha',
+          publicationId: 'pub-unsafe',
+          modules: [
+            {
+              id: 'waitlist',
+              type: 'lead.waitlist-capture.v1',
+              content: {
+                variant: 'simple',
+                title: 'Join',
+                ctaLabel: 'Submit',
+                campaignKey: 'qa',
+                source: 'campaign',
+              },
+            },
+          ],
+        },
+      },
+    );
+
+    await expect(getPublishedCampaignSnapshot('qa-campaign-alpha')).resolves.toBeNull();
   });
 
   it('returns a conflict when published unpublish tokens are stale', async () => {

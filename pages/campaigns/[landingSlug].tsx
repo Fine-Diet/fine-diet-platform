@@ -5,8 +5,9 @@
  *
  * Reads one consistent published landing + composition pair. Draft rows are
  * never used as a public fallback. Missing, mismatched, or invalid pairs 404.
- * Assessment, checkout, and unapproved public links stay fail-closed. The
- * route itself remains held unless CAMPAIGN_PUBLIC_LANDING_ENABLED=true.
+ * Assessment, checkout, unapproved public links, and disallowed module types
+ * stay fail-closed. The route itself remains held unless
+ * CAMPAIGN_PUBLIC_LANDING_ENABLED=true.
  */
 
 import type { GetServerSideProps } from 'next';
@@ -14,6 +15,7 @@ import Head from 'next/head';
 
 import { ModuleRenderer } from '@/components/modules/ModuleRenderer';
 import { guardCampaignCompositionCtas, type CampaignCtaAssessmentState } from '@/lib/campaigns/campaignCtaGuard';
+import { findDisallowedCampaignModules } from '@/lib/campaigns/campaignModuleAllowlist';
 import { getPublishedCampaignSnapshot } from '@/lib/campaigns/campaignPublishApi';
 import {
   isCampaignPublicLandingEnabled,
@@ -65,6 +67,9 @@ export const getServerSideProps: GetServerSideProps<Props> = async (context) => 
 
   const snapshot = await getPublishedCampaignSnapshot(landingSlug);
   if (!snapshot) return { notFound: true };
+  if (findDisallowedCampaignModules(snapshot.composition.modules).length > 0) {
+    return { notFound: true };
+  }
 
   const guarded = guardCampaignCompositionCtas(snapshot.composition, snapshot.landing);
   return {

@@ -111,7 +111,12 @@ export default function CampaignLandingMetadataEditor({
       });
       const json = await res.json();
       if (!json.success) {
-        setError(json.error ?? (action === 'publish' ? 'Publishing is held.' : 'Unpublish failed.'));
+        const message = json.error ?? (action === 'publish' ? 'Publishing is held.' : 'Unpublish failed.');
+        setError(
+          res.status === 409
+            ? `${message} Reload this page to refresh the composition version token after editing modules.`
+            : message,
+        );
         return;
       }
       setNotice(

@@ -15,6 +15,15 @@
 - CMS editor `/admin/campaign-landings/[landingSlug]` now shows confirmation, approval note, draft tokens, published tokens, and publish/unpublish controls. While the gate is off, those actions stay disabled and the API remains 403.
 - Public `/campaigns/[landingSlug]` still 404s unless `CAMPAIGN_PUBLIC_LANDING_ENABLED=true`. It reads only a consistent published landing + composition pair and never falls back to drafts.
 - Checkout, Stripe, unsafe schemes, external URLs, and unapproved assessment links stay held even if an assessment CTA is released.
+- Public campaign landings use a conservative module allowlist. Resolver, checkout, waitlist, access-code, program-card, pathway, pricing, and offer-blur modules are rejected at publish, omitted from draft preview, and cause public SSR to 404 if they appear in a published snapshot.
+
+## Module-safety patch
+
+Allowlist: `lib/campaigns/campaignModuleAllowlist.ts`.
+
+Disallowed families include `cta.program-offer.v1`, `grid.program-collections-rail.v1`, `grid.program-cards.v1`, `nav.program-pathway.v1`, `lead.waitlist-capture.v1`, `access.code-gate.v1`, `pricing.tiers.v1`, and `hero.offer-blur.v1`.
+
+This source patch does not authorize SQL apply, Preview deploy, or flag changes.
 
 ## Proposed staging-only activation (NOT AUTHORIZED HERE)
 

@@ -12,6 +12,12 @@ import { compositionKey } from '@/lib/campaigns/campaignLandingTypes';
 import type { ModuleChrome } from '@/lib/modules/sectionChrome';
 import { inspectModules, type LooseModule, type ModuleValidity } from '@/lib/modules/compositionValidation';
 import { MODULE_REGISTRY } from '@/lib/modules/registry';
+import {
+  CAMPAIGN_PUBLIC_MODULE_ALLOWLIST,
+  findDisallowedCampaignModules,
+  isCampaignPublicModuleType,
+  uniqueCampaignModuleTypes,
+} from '@/lib/campaigns/campaignModuleAllowlist';
 
 interface EditorComposition {
   key: string;
@@ -25,7 +31,7 @@ interface Props {
   updatedAt: string | null;
 }
 
-const ALL_MODULE_TYPES = Object.keys(MODULE_REGISTRY) as string[];
+const ALL_MODULE_TYPES = CAMPAIGN_PUBLIC_MODULE_ALLOWLIST.filter((type) => type in MODULE_REGISTRY);
 
 function moduleLabel(type: string) {
   const parts = type.split('.');
@@ -43,6 +49,7 @@ export default function CampaignCompositionEditor({ landing, composition: initia
   const [addType, setAddType] = useState<string>(ALL_MODULE_TYPES[0] ?? '');
   const validity = useMemo<ModuleValidity[]>(() => inspectModules(modules), [modules]);
   const invalidCount = validity.filter((v) => !v.valid).length;
+  const disallowedModules = useMemo(() => findDisallowedCampaignModules(modules), [modules]);
 
   function markDirty() {
     setSaved(false);
@@ -142,6 +149,11 @@ export default function CampaignCompositionEditor({ landing, composition: initia
             {invalidCount} module{invalidCount === 1 ? '' : 's'} need attention. Invalid modules stay editable here and are dropped from preview render.
           </div>
         )}
+        {disallowedModules.length > 0 && (
+          <div className="mb-5 rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+            {disallowedModules.length} module{disallowedModules.length === 1 ? '' : 's'} cannot publish or render on a campaign landing: {uniqueCampaignModuleTypes(disallowedModules).join(', ')}. Preview omits them.
+          </div>
+        )}
         {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Draft saved. Publishing remains held.</div>}
 
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 mb-4 overflow-hidden">
@@ -161,7 +173,10 @@ export default function CampaignCompositionEditor({ landing, composition: initia
                       </div>
                       <span className="w-6 text-center text-xs font-mono text-gray-400">{i + 1}</span>
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-gray-900 truncate">{moduleLabel(mod.type)}</div>
+                        <div className="text-sm font-medium text-gray-900 truncate">
+                          {moduleLabel(mod.type)}
+                          {!isCampaignPublicModuleType(mod.type) ? ' · held from campaign publish' : ''}
+                        </div>
                         <div className="font-mono text-xs text-gray-400 truncate">{mod.id}</div>
                       </div>
                       <button type="button" onClick={() => setEditingIndex(editingIndex === i ? null : i)} className="text-xs font-medium text-blue-600 hover:text-blue-800">{editingIndex === i ? 'Close' : 'Edit fields'}</button>

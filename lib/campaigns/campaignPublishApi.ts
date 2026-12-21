@@ -23,6 +23,7 @@ import {
   sanitizeCampaignSlug,
   type CampaignLandingRecord,
 } from './campaignLandingTypes';
+import { campaignAllowlistError, findDisallowedCampaignModules } from './campaignModuleAllowlist';
 
 export const PUBLISH_RPC = 'publish_campaign_landing';
 export const UNPUBLISH_RPC = 'unpublish_campaign_landing';
@@ -125,9 +126,11 @@ export async function getPublishedCampaignSnapshot(
 
   const inspected = inspectComposition(compositionRow.data);
   if (!inspected || !inspected.allValid || inspected.key !== compositionKey(slug)) return null;
+  if (findDisallowedCampaignModules(inspected.modules).length > 0) return null;
 
   const composition = validateComposition(compositionRow.data);
   if (!composition || composition.modules.length !== inspected.modules.length) return null;
+  if (findDisallowedCampaignModules(composition.modules).length > 0) return null;
 
   return {
     landingSlug: slug,
@@ -170,6 +173,10 @@ export async function publishCampaignLanding(params: {
   const inspected = inspectComposition(drafts.composition.data);
   if (!inspected) {
     return { success: false, invalid: true, error: 'Draft composition failed validation' };
+  }
+  const allowlistError = campaignAllowlistError(inspected.modules);
+  if (allowlistError) {
+    return { success: false, invalid: true, error: allowlistError };
   }
   if (!inspected.allValid) {
     return {

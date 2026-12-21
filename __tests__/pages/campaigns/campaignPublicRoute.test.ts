@@ -151,6 +151,38 @@ describe('public campaign landing route', () => {
     });
   });
 
+  it('404s a published snapshot that still contains checkout, waitlist, or access-code modules', async () => {
+    for (const type of [
+      'cta.program-offer.v1',
+      'grid.program-collections-rail.v1',
+      'lead.waitlist-capture.v1',
+      'access.code-gate.v1',
+    ]) {
+      mockSnapshot.mockResolvedValue({
+        landingSlug: 'qa-campaign-alpha',
+        publicationId: 'pub-1',
+        landing: {
+          landingSlug: 'qa-campaign-alpha',
+          assessmentSlug: 'gut-check',
+          title: 'QA Campaign',
+          status: 'published',
+          destinationMode: 'first-question',
+        },
+        composition: {
+          key: 'composition:campaign:qa-campaign-alpha',
+          modules: [{ id: 'unsafe', type, content: {} }],
+        },
+        landingUpdatedAt: '2026-12-20T08:00:00.000Z',
+        compositionUpdatedAt: '2026-12-20T08:00:00.000Z',
+      });
+
+      const result = await getServerSideProps({
+        params: { landingSlug: 'qa-campaign-alpha' },
+      } as never);
+      expect(result).toEqual({ notFound: true });
+    }
+  });
+
   it('never falls back to draft landing reads', () => {
     const source = readFileSync(resolve(process.cwd(), 'pages/campaigns/[landingSlug].tsx'), 'utf8');
     expect(source).toMatch(/getPublishedCampaignSnapshot/);

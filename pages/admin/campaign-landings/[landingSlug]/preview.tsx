@@ -6,6 +6,7 @@ import { ModuleRenderer } from '@/components/modules/ModuleRenderer';
 import { isAuthRedirect, requireCampaignEditorFromSSR } from '@/lib/campaigns/campaignAdminAuth';
 import { getCampaignCompositionForPreview, getCampaignLandingDraft } from '@/lib/campaigns/campaignLandingApi';
 import { guardCampaignCompositionCtas, type CampaignCtaAssessmentState } from '@/lib/campaigns/campaignCtaGuard';
+import { filterCampaignPublicModules, uniqueCampaignModuleTypes } from '@/lib/campaigns/campaignModuleAllowlist';
 import type { CampaignLandingRecord } from '@/lib/campaigns/campaignLandingTypes';
 import type { PageComposition } from '@/lib/modules/types';
 
@@ -13,9 +14,10 @@ interface Props {
   landing: CampaignLandingRecord;
   composition: PageComposition | null;
   cta: CampaignCtaAssessmentState;
+  heldModuleTypes: string[];
 }
 
-export default function CampaignLandingPreview({ landing, composition, cta }: Props) {
+export default function CampaignLandingPreview({ landing, composition, cta, heldModuleTypes }: Props) {
   return (
     <>
       <Head>
@@ -40,6 +42,11 @@ export default function CampaignLandingPreview({ landing, composition, cta }: Pr
           {cta.checkoutReason} Stored CTA destination remains <span className="font-mono">{cta.intendedHref}</span>. Preview links are held and do not open the public assessment, checkout, or email send path.
         </div>
       )}
+      {heldModuleTypes.length > 0 && (
+        <div id="campaign-modules-held" className="bg-amber-50 border-b border-amber-200 px-4 py-3 text-sm text-amber-900">
+          Held from preview: {heldModuleTypes.join(', ')}. Resolver, checkout, waitlist, access-code, and billing modules are omitted and cannot publish.
+        </div>
+      )}
       <main className="min-h-screen bg-neutral-0">
         {composition && composition.modules.length > 0 ? (
           <ModuleRenderer composition={composition} />
@@ -61,14 +68,21 @@ export const getServerSideProps: GetServerSideProps<Props> = async (context) => 
   const landing = await getCampaignLandingDraft(landingSlug);
   if (!landing) return { notFound: true };
   const composition = await getCampaignCompositionForPreview(landingSlug);
-  const guarded = composition
-    ? guardCampaignCompositionCtas(composition, landing.data)
+  const filtered = composition
+    ? filterCampaignPublicModules(composition.modules)
+    : { allowed: [], held: [] };
+  const previewComposition = composition
+    ? { ...composition, modules: filtered.allowed }
+    : null;
+  const guarded = previewComposition
+    ? guardCampaignCompositionCtas(previewComposition, landing.data)
     : { composition: null, cta: guardCampaignCompositionCtas({ key: 'empty', modules: [] }, landing.data).cta };
   return {
     props: {
       landing: landing.data,
       composition: guarded.composition,
       cta: guarded.cta,
+      heldModuleTypes: uniqueCampaignModuleTypes(filtered.held),
     },
   };
 };
