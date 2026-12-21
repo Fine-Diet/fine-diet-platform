@@ -19,9 +19,17 @@ const mockGetComposition = jest.fn();
 const mockSaveComposition = jest.fn();
 const mockGetEmails = jest.fn();
 const mockSaveEmails = jest.fn();
+const mockPublishLanding = jest.fn();
+const mockUnpublishLanding = jest.fn();
 
 jest.mock('@/lib/authServer', () => ({
   requireRoleFromApi: (...args: unknown[]) => mockRequireRole(...args),
+}));
+
+jest.mock('@/lib/campaigns/campaignPublishApi', () => ({
+  publishCampaignLanding: (...args: unknown[]) => mockPublishLanding(...args),
+  unpublishCampaignLanding: (...args: unknown[]) => mockUnpublishLanding(...args),
+  getPublishedCampaignSnapshot: jest.fn(),
 }));
 
 jest.mock('@/lib/campaigns/campaignLandingApi', () => ({
@@ -68,9 +76,17 @@ async function invoke(
   return response;
 }
 
+const originalPublishFlag = process.env.CAMPAIGN_PUBLISH_ENABLED;
+
 beforeEach(() => {
   jest.resetAllMocks();
   mockRequireRole.mockResolvedValue({ id: 'admin-fixture', role: 'admin' });
+  delete process.env.CAMPAIGN_PUBLISH_ENABLED;
+});
+
+afterAll(() => {
+  if (originalPublishFlag === undefined) delete process.env.CAMPAIGN_PUBLISH_ENABLED;
+  else process.env.CAMPAIGN_PUBLISH_ENABLED = originalPublishFlag;
 });
 
 describe('campaign landings API gates', () => {
@@ -191,6 +207,26 @@ describe('campaign landings API gates', () => {
     expect(response.statusCode).toBe(403);
     expect(response.body).toMatchObject({ success: false });
     expect(String((response.body as { error: string }).error)).toMatch(/held/i);
+    expect(mockPublishLanding).not.toHaveBeenCalled();
+  });
+
+  it('holds publish for editor, user, and staff while the activation gate is off', async () => {
+    for (const role of ['editor', 'user', 'staff'] as const) {
+      mockRequireRole.mockImplementation(async (_req, res, allowed: string[]) => {
+        if (!allowed.includes(role)) {
+          res.status(403).json({ error: 'Forbidden' });
+          return null;
+        }
+        return { id: `${role}-fixture`, role };
+      });
+      const response = await invoke(publishHandler, {
+        method: 'POST',
+        query: { landingSlug: 'qa-campaign-alpha' },
+        body: { action: 'publish', confirmed: true },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(mockPublishLanding).not.toHaveBeenCalled();
+    }
   });
 
   it('rejects non-POST publish attempts', async () => {
@@ -199,6 +235,71 @@ describe('campaign landings API gates', () => {
       query: { landingSlug: 'qa-campaign-alpha' },
     });
     expect(response.statusCode).toBe(405);
+  });
+
+  it('forbids editor, user, and staff publishing when the activation gate is on', async () => {
+    process.env.CAMPAIGN_PUBLISH_ENABLED = 'true';
+    for (const role of ['editor', 'user', 'staff'] as const) {
+      mockRequireRole.mockImplementation(async (_req, res, allowed: string[]) => {
+        expect(allowed).toEqual(['admin']);
+        if (!allowed.includes(role)) {
+          res.status(403).json({ error: 'Forbidden' });
+          return null;
+        }
+        return { id: `${role}-fixture`, role };
+      });
+      const response = await invoke(publishHandler, {
+        method: 'POST',
+        query: { landingSlug: 'qa-campaign-alpha' },
+        body: {
+          action: 'publish',
+          confirmed: true,
+          expectedLandingUpdatedAt: '2026-12-20T07:00:00.000Z',
+          expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+        },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(mockPublishLanding).not.toHaveBeenCalled();
+    }
+  });
+
+  it('publishes for an admin only after the activation gate, confirmation, and version tokens', async () => {
+    process.env.CAMPAIGN_PUBLISH_ENABLED = 'true';
+    mockPublishLanding.mockResolvedValue({
+      success: true,
+      publicationId: 'pub-1',
+      publishedLandingUpdatedAt: '2026-12-20T08:00:00.000Z',
+      publishedCompositionUpdatedAt: '2026-12-20T08:00:00.000Z',
+    });
+
+    const missingConfirm = await invoke(publishHandler, {
+      method: 'POST',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: { action: 'publish' },
+    });
+    expect(missingConfirm.statusCode).toBe(400);
+    expect(mockPublishLanding).not.toHaveBeenCalled();
+
+    const published = await invoke(publishHandler, {
+      method: 'POST',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        action: 'publish',
+        confirmed: true,
+        approvalNote: 'staging rehearsal',
+        expectedLandingUpdatedAt: '2026-12-20T07:00:00.000Z',
+        expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+      },
+    });
+    expect(published.statusCode).toBe(200);
+    expect(mockPublishLanding).toHaveBeenCalledWith(
+      expect.objectContaining({
+        landingSlug: 'qa-campaign-alpha',
+        confirmed: true,
+        expectedLandingUpdatedAt: '2026-12-20T07:00:00.000Z',
+        expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+      }),
+    );
   });
 
   it('returns 409 when a save omits the draft version token', async () => {

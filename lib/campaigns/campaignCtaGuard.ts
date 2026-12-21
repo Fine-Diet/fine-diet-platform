@@ -3,8 +3,9 @@
  *
  * Assessment destinations stay held unless the assessment is registered and
  * publicly active. Checkout and Stripe destinations stay held independently of
- * assessment activation. Stored hrefs are rewritten at render time and are
- * never treated as a checkout or assessment release.
+ * assessment activation. Unapproved public links, unsafe schemes, and external
+ * URLs are rewritten at render time and are never treated as a checkout or
+ * assessment release.
  */
 
 import { getAssessmentEntry, isSupportedAssessmentSlug } from '@/lib/assessments/assessmentRegistry';
@@ -22,6 +23,7 @@ const HREF_KEYS = new Set([
   'ctaPrimaryHref',
   'ctaSecondaryHref',
   'ctaDestination',
+  'successCtaHref',
 ]);
 
 export interface CampaignCtaAssessmentState {
@@ -87,8 +89,21 @@ export function resolveCampaignCtaState(
   };
 }
 
+function decodeHref(href: string): string {
+  const trimmed = href.trim();
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+function isHrefKey(key: string): boolean {
+  return HREF_KEYS.has(key) || key.endsWith('Href');
+}
+
 function isAssessmentHref(href: string, assessmentSlug: string): boolean {
-  const normalized = href.trim();
+  const normalized = decodeHref(href);
   return (
     normalized === `/assessments/${assessmentSlug}` ||
     normalized.startsWith(`/assessments/${assessmentSlug}/`) ||
@@ -98,18 +113,60 @@ function isAssessmentHref(href: string, assessmentSlug: string): boolean {
   );
 }
 
-function isCheckoutHref(href: string): boolean {
-  const normalized = href.trim().toLowerCase();
-  return normalized.includes('/checkout') || normalized.includes('stripe.com');
+export function isCheckoutHref(href: string): boolean {
+  const normalized = decodeHref(href).toLowerCase();
+  return (
+    normalized.includes('/checkout') ||
+    normalized.includes('/api/checkout') ||
+    normalized.includes('stripe.com') ||
+    normalized.includes('buy.stripe') ||
+    normalized.includes('checkout.stripe')
+  );
 }
 
 function isAnyAssessmentHref(href: string): boolean {
-  const normalized = href.trim().toLowerCase();
+  const normalized = decodeHref(href).toLowerCase();
   return (
     normalized.startsWith('/assessments/') ||
     normalized.startsWith('/admin/assessments/') ||
     normalized.startsWith('/lp/')
   );
+}
+
+function isUnsafeScheme(href: string): boolean {
+  const normalized = decodeHref(href).toLowerCase();
+  return (
+    normalized.startsWith('javascript:') ||
+    normalized.startsWith('data:') ||
+    normalized.startsWith('vbscript:') ||
+    normalized.startsWith('//')
+  );
+}
+
+function isExternalHttpHref(href: string): boolean {
+  return /^https?:\/\//i.test(decodeHref(href));
+}
+
+function isApprovedRelativeHref(href: string): boolean {
+  const normalized = decodeHref(href);
+  return normalized.startsWith('/') || normalized.startsWith('#');
+}
+
+export function shouldHoldCampaignHref(
+  href: string,
+  assessmentSlug: string,
+  holdAssessmentHrefs: boolean,
+): boolean {
+  if (!href.trim()) return false;
+  if (isCheckoutHref(href) || isUnsafeScheme(href) || isExternalHttpHref(href)) return true;
+  if (!isApprovedRelativeHref(href)) return true;
+  if (holdAssessmentHrefs && (isAssessmentHref(href, assessmentSlug) || isAnyAssessmentHref(href))) {
+    return true;
+  }
+  if (!holdAssessmentHrefs && isAnyAssessmentHref(href) && !isAssessmentHref(href, assessmentSlug)) {
+    return true;
+  }
+  return false;
 }
 
 function rewriteValue(
@@ -124,12 +181,10 @@ function rewriteValue(
 
   const next: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof child === 'string' && HREF_KEYS.has(key)) {
-      const shouldHold =
-        isCheckoutHref(child) ||
-        (holdAssessmentHrefs && (isAssessmentHref(child, assessmentSlug) || isAnyAssessmentHref(child))) ||
-        (!holdAssessmentHrefs && isAnyAssessmentHref(child) && !isAssessmentHref(child, assessmentSlug));
-      next[key] = shouldHold ? HELD_CTA_HREF : child;
+    if (typeof child === 'string' && isHrefKey(key)) {
+      next[key] = shouldHoldCampaignHref(child, assessmentSlug, holdAssessmentHrefs)
+        ? HELD_CTA_HREF
+        : child;
     } else {
       next[key] = rewriteValue(child, assessmentSlug, holdAssessmentHrefs);
     }

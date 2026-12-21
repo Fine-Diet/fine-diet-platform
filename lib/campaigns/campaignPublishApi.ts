@@ -1,10 +1,11 @@
 /**
  * Campaign publish/unpublish adapter.
  *
- * Runtime activation stays held: the public admin publish route still returns
- * 403 and does not call this module. When a later Strategy gate wires the
- * route, publish and unpublish go through the NO-APPLY SQL RPCs so landing +
- * composition + audit commit in one transaction.
+ * Runtime activation stays held behind CAMPAIGN_PUBLISH_ENABLED, which is
+ * default-off. Currently deployed environments omit that flag, so the live
+ * admin publish route still returns 403. When a later Strategy gate enables
+ * the flag, publish and unpublish go through the NO-APPLY SQL RPCs so landing
+ * + composition + audit commit in one transaction.
  *
  * This adapter never writes campaign emails, never sends mail, and never
  * activates assessments, checkout, or entitlements.

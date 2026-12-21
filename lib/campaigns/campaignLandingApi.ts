@@ -3,7 +3,7 @@
  *
  * Reads and writes unpublished `site_content` drafts only. Publishing is a
  * separate release gate implemented in campaignPublishApi and remains held
- * at the live admin publish route.
+ * unless CAMPAIGN_PUBLISH_ENABLED=true.
  */
 
 import { supabaseAdmin } from '@/lib/supabaseServerClient';

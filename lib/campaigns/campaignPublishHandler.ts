@@ -1,9 +1,10 @@
 /**
  * Admin publish/unpublish request handler.
  *
- * This module is source-complete for later activation. The live route
- * `pages/api/admin/campaign-landings/[landingSlug]/publish.ts` does not import
- * it and continues to return HTTP 403.
+ * The live route imports this module only when CAMPAIGN_PUBLISH_ENABLED=true.
+ * Currently deployed environments omit that flag, so the live route still
+ * returns HTTP 403. When enabled, this handler is admin-only and requires
+ * explicit confirmation plus version tokens.
  */
 
 import type { NextApiRequest, NextApiResponse } from 'next';

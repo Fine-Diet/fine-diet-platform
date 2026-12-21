@@ -406,4 +406,125 @@ describe('campaign publish adapter', () => {
     ]);
     await expect(getPublishedCampaignSnapshot('qa-campaign-alpha')).resolves.toBeNull();
   });
+
+  it('allows repeat publish with the same draft tokens and writes a new audit pair', async () => {
+    const first = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+    const second = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    expect(mockDb.rpcCalls).toHaveLength(2);
+    expect(mockDb.rows.filter((row) => row.status === 'published')).toHaveLength(2);
+    expect(mockDb.audits.map((row) => row.action)).toEqual([
+      'campaign.landing.publish',
+      'campaign.composition.publish',
+      'campaign.landing.publish',
+      'campaign.composition.publish',
+    ]);
+    expect(mockDb.rows.find((row) => row.key === 'campaign:emails:qa-campaign-alpha')?.status).toBe('draft');
+  });
+
+  it('returns not found when unpublish is replayed after the pair is gone', async () => {
+    const published = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+    const tokens = {
+      expectedPublishedLandingUpdatedAt: published.success ? published.publishedLandingUpdatedAt : null,
+      expectedPublishedCompositionUpdatedAt: published.success
+        ? published.publishedCompositionUpdatedAt
+        : null,
+    };
+    await unpublishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      ...tokens,
+    });
+
+    const replay = await unpublishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      ...tokens,
+    });
+    expect(replay).toMatchObject({ success: false, notFound: true });
+    expect(mockDb.rows.filter((row) => row.status === 'published')).toHaveLength(0);
+  });
+
+  it('returns a conflict when a concurrent draft save invalidates publish tokens', async () => {
+    const landing = mockDb.rows.find((row) => row.key === 'campaign:landing:qa-campaign-alpha');
+    if (landing) landing.updated_at = '2026-12-20T07:30:00.000Z';
+
+    const result = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+    expect(result).toMatchObject({ success: false, conflict: true });
+    expect(mockDb.rows.some((row) => row.status === 'published')).toBe(false);
+    expect(mockDb.audits).toHaveLength(0);
+  });
+
+  it('writes no published rows or audits when the publish RPC fails', async () => {
+    mockDb.failRpc = 'publish transaction failed';
+    const result = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+    expect(result.success).toBe(false);
+    expect(mockDb.rows.some((row) => row.status === 'published')).toBe(false);
+    expect(mockDb.audits).toHaveLength(0);
+    expect(mockDb.rows.find((row) => row.key === 'campaign:emails:qa-campaign-alpha')?.data).toMatchObject({
+      activation: 'disabled',
+    });
+  });
+
+  it('fail-closes a missing published pair and never reads draft rows as public', async () => {
+    await expect(getPublishedCampaignSnapshot('qa-campaign-alpha')).resolves.toBeNull();
+    expect(mockDb.rows.every((row) => row.status === 'draft')).toBe(true);
+  });
+
+  it('returns a conflict when published unpublish tokens are stale', async () => {
+    const published = await publishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedLandingUpdatedAt: LANDING_UPDATED,
+      expectedCompositionUpdatedAt: COMPOSITION_UPDATED,
+    });
+    expect(published.success).toBe(true);
+
+    const stale = await unpublishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedPublishedLandingUpdatedAt: '2026-12-19T00:00:00.000Z',
+      expectedPublishedCompositionUpdatedAt: published.success
+        ? published.publishedCompositionUpdatedAt
+        : null,
+    });
+    expect(stale).toMatchObject({ success: false, conflict: true });
+    expect(mockDb.rows.filter((row) => row.status === 'published')).toHaveLength(2);
+  });
 });

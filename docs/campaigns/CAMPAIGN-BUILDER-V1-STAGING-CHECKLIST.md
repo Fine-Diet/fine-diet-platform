@@ -117,7 +117,7 @@ Run authenticated QA against the isolated Preview and staging database only.
 | Concurrent create of `qa-campaign-gamma` | one complete bundle; loser does not delete the winner |
 | Concurrent clone onto `qa-campaign-delta` | one complete bundle; source unchanged |
 | Missing or stale version token | 409; stored row unchanged |
-| Publish | 403 |
+| Publish | 403 while `CAMPAIGN_PUBLISH_ENABLED` is unset |
 | Campaign send route | absent |
 | Proof/send/cron paths | fail closed; no Resend/n8n/Stripe side effect |
 | `content_audit_log.entity_id = null` insert | rejected by `NOT NULL` |

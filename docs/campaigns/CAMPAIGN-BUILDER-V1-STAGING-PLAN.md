@@ -100,7 +100,7 @@ Campaign Builder itself has no send route. Evidence:
 
 - `pages/admin/campaign-landings/[landingSlug]/emails.tsx` renders a disabled **Send disabled** control and never posts to a send API.
 - `pages/api/admin/campaign-landings/[landingSlug]/emails.ts` forces `activation: 'disabled'`, `deliveryStatus: 'not-configured'`, `senderVerified: false`.
-- `pages/api/admin/campaign-landings/[landingSlug]/publish.ts` always returns 403.
+- `pages/api/admin/campaign-landings/[landingSlug]/publish.ts` returns 403 unless `CAMPAIGN_PUBLISH_ENABLED=true`. Currently deployed environments omit that flag.
 - There is no `pages/api/admin/campaign-landings/[landingSlug]/send` handler.
 
 That is not sufficient for a hosted Preview. Other app surfaces can send if credentials exist:
@@ -128,7 +128,7 @@ Treat the current adapter as fail-closed with compensating rollback, not as a si
 | Create/clone audit fails after some audits | Owned rows and owned audit ids are deleted |
 | Competing create/clone of the same slug | One complete bundle remains; the loser does not delete the winner's rows |
 | Incomplete leftover slug | Create/clone refuse and leave the leftover rows for manual review |
-| Publish | Always 403 |
+| Publish | 403 unless `CAMPAIGN_PUBLISH_ENABLED=true` |
 | Email activation | Forced `disabled`; no send route |
 
 Crash leftovers after a failed compensating rollback need operator review. They are not auto-deleted, because deleting by slug alone can remove another writer's in-progress rows.

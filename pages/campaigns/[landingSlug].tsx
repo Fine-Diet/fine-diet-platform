@@ -4,9 +4,9 @@
  * Route: /campaigns/[landingSlug]
  *
  * Reads one consistent published landing + composition pair. Draft rows are
- * never used. Missing, mismatched, or invalid pairs 404. Assessment and
- * checkout CTAs stay fail-closed. The route itself remains held unless
- * CAMPAIGN_PUBLIC_LANDING_ENABLED=true.
+ * never used as a public fallback. Missing, mismatched, or invalid pairs 404.
+ * Assessment, checkout, and unapproved public links stay fail-closed. The
+ * route itself remains held unless CAMPAIGN_PUBLIC_LANDING_ENABLED=true.
  */
 
 import type { GetServerSideProps } from 'next';

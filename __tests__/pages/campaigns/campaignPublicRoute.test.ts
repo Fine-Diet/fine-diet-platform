@@ -8,6 +8,8 @@ jest.mock('@/components/modules/ModuleRenderer', () => ({
   ModuleRenderer: () => null,
 }));
 
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { getServerSideProps } from '@/pages/campaigns/[landingSlug]';
 import { HELD_CTA_HREF } from '@/lib/campaigns/campaignCtaGuard';
 
@@ -97,5 +99,61 @@ describe('public campaign landing route', () => {
         cta: { publicActive: true, checkoutHeld: true },
       },
     });
+  });
+
+  it('holds unapproved public links on a published snapshot', async () => {
+    mockSnapshot.mockResolvedValue({
+      landingSlug: 'qa-campaign-alpha',
+      publicationId: 'pub-1',
+      landing: {
+        landingSlug: 'qa-campaign-alpha',
+        assessmentSlug: 'gut-check',
+        title: 'QA Campaign',
+        status: 'published',
+        destinationMode: 'first-question',
+      },
+      composition: {
+        key: 'composition:campaign:qa-campaign-alpha',
+        modules: [
+          {
+            id: 'hero',
+            type: 'hero.standard.v1',
+            content: {
+              headline: 'QA',
+              ctaPrimaryHref: '/assessments/gut-check/start',
+              ctaSecondaryHref: 'https://example.com/offer',
+              images: { desktop: '/d.jpg', mobile: '/m.jpg' },
+            },
+          },
+        ],
+      },
+      landingUpdatedAt: '2026-12-20T08:00:00.000Z',
+      compositionUpdatedAt: '2026-12-20T08:00:00.000Z',
+    });
+
+    const result = await getServerSideProps({
+      params: { landingSlug: 'qa-campaign-alpha' },
+    } as never);
+
+    expect(result).toMatchObject({
+      props: {
+        composition: {
+          modules: [
+            {
+              content: {
+                ctaPrimaryHref: '/assessments/gut-check/start',
+                ctaSecondaryHref: HELD_CTA_HREF,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it('never falls back to draft landing reads', () => {
+    const source = readFileSync(resolve(process.cwd(), 'pages/campaigns/[landingSlug].tsx'), 'utf8');
+    expect(source).toMatch(/getPublishedCampaignSnapshot/);
+    expect(source).not.toMatch(/getCampaignLandingDraft|getCampaignDraftBundle|campaignLandingApi/);
   });
 });

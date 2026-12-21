@@ -40,4 +40,23 @@ describe('campaign publish SQL artifact', () => {
     expect(rollback).toMatch(/DROP FUNCTION IF EXISTS public\.publish_campaign_landing/);
     expect(rollback).toMatch(/NO-APPLY/);
   });
+
+  it('writes publish and unpublish audits inside the same transactional functions', () => {
+    const publishFn = sql.slice(
+      sql.indexOf('CREATE OR REPLACE FUNCTION public.publish_campaign_landing'),
+      sql.indexOf('CREATE OR REPLACE FUNCTION public.unpublish_campaign_landing'),
+    );
+    const unpublishFn = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.unpublish_campaign_landing'));
+    expect(publishFn.indexOf('campaign.landing.publish')).toBeGreaterThan(-1);
+    expect(publishFn.indexOf('campaign.composition.publish')).toBeGreaterThan(
+      publishFn.indexOf('campaign.landing.publish'),
+    );
+    expect(publishFn.indexOf('RETURN jsonb_build_object')).toBeGreaterThan(
+      publishFn.indexOf('campaign.composition.publish'),
+    );
+    expect(unpublishFn.indexOf('campaign.landing.unpublish')).toBeGreaterThan(-1);
+    expect(unpublishFn.indexOf('DELETE FROM public.site_content')).toBeGreaterThan(
+      unpublishFn.indexOf('campaign.composition.unpublish'),
+    );
+  });
 });

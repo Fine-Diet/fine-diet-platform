@@ -120,12 +120,59 @@ describe('campaign publish handler', () => {
     expect(response.statusCode).toBe(409);
   });
 
-  it('keeps the live publish route held and unwired', () => {
+  it('maps stale publish tokens to 409', async () => {
+    mockPublish.mockResolvedValue({
+      success: false,
+      conflict: true,
+      error: 'This campaign changed since it was loaded. Reload and try again.',
+    });
+
+    const response = await invoke({
+      method: 'POST',
+      query: { landingSlug: 'qa-campaign-alpha' },
+      body: {
+        action: 'publish',
+        confirmed: true,
+        expectedLandingUpdatedAt: '2026-12-19T00:00:00.000Z',
+        expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+      },
+    });
+    expect(response.statusCode).toBe(409);
+  });
+
+  it('forbids editor, user, and staff publishing when the handler is reached', async () => {
+    for (const role of ['editor', 'user', 'staff'] as const) {
+      mockRequireRole.mockImplementation(async (_req, res, allowed: string[]) => {
+        expect(allowed).toEqual(['admin']);
+        if (!allowed.includes(role)) {
+          res.status(403).json({ error: 'Forbidden' });
+          return null;
+        }
+        return { id: `${role}-fixture`, role };
+      });
+      const response = await invoke({
+        method: 'POST',
+        query: { landingSlug: 'qa-campaign-alpha' },
+        body: {
+          action: 'publish',
+          confirmed: true,
+          expectedLandingUpdatedAt: '2026-12-20T07:00:00.000Z',
+          expectedCompositionUpdatedAt: '2026-12-20T07:01:00.000Z',
+        },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(mockPublish).not.toHaveBeenCalled();
+    }
+  });
+
+  it('wires the live publish route behind a default-off activation gate', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'pages/api/admin/campaign-landings/[landingSlug]/publish.ts'),
       'utf8',
     );
+    expect(source).toMatch(/isCampaignPublishEnabled/);
+    expect(source).toMatch(/handleCampaignPublishRequest/);
     expect(source).toMatch(/status\(403\)/);
-    expect(source).not.toMatch(/campaignPublishApi|campaignPublishHandler|publishCampaignLanding/);
+    expect(source).toMatch(/CAMPAIGN_PUBLISH_ENABLED/);
   });
 });
