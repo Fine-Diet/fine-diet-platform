@@ -1,0 +1,156 @@
+import type { GetServerSideProps } from 'next';
+import Head from 'next/head';
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+
+import { isAuthRedirect, requireCampaignEditorFromSSR } from '@/lib/campaigns/campaignAdminAuth';
+import { getCampaignEmailsDraft, getCampaignLandingDraft } from '@/lib/campaigns/campaignLandingApi';
+import type { CampaignEmailDraft, CampaignEmailSequence, CampaignLandingRecord } from '@/lib/campaigns/campaignLandingTypes';
+
+interface Props {
+  landing: CampaignLandingRecord;
+  sequence: CampaignEmailSequence;
+  updatedAt: string | null;
+}
+
+export default function CampaignEmailsEditor({ landing, sequence: initial, updatedAt: initialUpdatedAt }: Props) {
+  const [sequence, setSequence] = useState(initial);
+  const [updatedAt, setUpdatedAt] = useState(initialUpdatedAt);
+  const [selectedKey, setSelectedKey] = useState(initial.emails[0]?.key ?? 'T0');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const selected = useMemo(
+    () => sequence.emails.find((email) => email.key === selectedKey) ?? sequence.emails[0],
+    [sequence.emails, selectedKey],
+  );
+
+  function updateSelected(patch: Partial<CampaignEmailDraft>) {
+    setSequence((prev) => ({
+      ...prev,
+      emails: prev.emails.map((email) => (email.key === selected.key ? { ...email, ...patch } : email)),
+    }));
+    setSaved(false);
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    setError('');
+    setSaved(false);
+    try {
+      const res = await fetch(`/api/admin/campaign-landings/${landing.landingSlug}/emails`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sequence, expectedUpdatedAt: updatedAt }),
+      });
+      const json = await res.json();
+      if (!json.success) {
+        setError(json.error ?? 'Save failed');
+        return;
+      }
+      setUpdatedAt(json.updatedAt);
+      setSaved(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Head>
+        <title>{`Emails — ${landing.title} · Admin`}</title>
+        <meta name="robots" content="noindex,nofollow" />
+      </Head>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 text-gray-900">
+        <div className="mb-6 text-sm text-gray-500">
+          <Link href="/admin/campaign-landings" className="hover:text-gray-700">Campaign landings</Link>
+          {' / '}
+          <Link href={`/admin/campaign-landings/${landing.landingSlug}`} className="hover:text-gray-700 font-mono">{landing.landingSlug}</Link>
+          {' / '}
+          <span className="text-gray-700">Emails</span>
+        </div>
+        <div className="mb-6 flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Campaign email drafts</h1>
+            <p className="mt-1 text-sm text-gray-600">Nine no-send drafts. Activation stays disabled. This page never sends mail.</p>
+          </div>
+          <button type="button" onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 disabled:opacity-40">
+            {saving ? 'Saving…' : 'Save drafts'}
+          </button>
+        </div>
+        {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Sending remains disabled.</div>}
+
+        <div className="grid gap-6 md:grid-cols-[220px_1fr]">
+          <ul className="bg-white rounded-lg shadow-sm border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+            {sequence.emails.map((email) => (
+              <li key={email.key}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedKey(email.key)}
+                  className={`w-full text-left px-4 py-3 text-sm ${selected.key === email.key ? 'bg-blue-50 text-blue-800' : 'text-gray-900 hover:bg-gray-50'}`}
+                >
+                  <div className="font-medium">{email.key}</div>
+                  <div className="text-xs text-gray-500 truncate">{email.subject}</div>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <div className="space-y-4">
+            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5 space-y-3">
+              <div className="text-xs uppercase tracking-wide text-gray-400">{selected.category} · {selected.timing}</div>
+              <label className="block text-sm">Subject
+                <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.subject} onChange={(e) => updateSelected({ subject: e.target.value })} />
+              </label>
+              <label className="block text-sm">Preview text
+                <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.preheader} onChange={(e) => updateSelected({ preheader: e.target.value })} />
+              </label>
+              <label className="block text-sm">Eligibility
+                <textarea className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" rows={2} value={selected.eligibility} onChange={(e) => updateSelected({ eligibility: e.target.value })} />
+              </label>
+              <label className="block text-sm">Body paragraphs, one per line
+                <textarea className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" rows={8} value={selected.body.join('\n')} onChange={(e) => updateSelected({ body: e.target.value.split('\n').filter((line) => line.trim().length > 0) })} />
+              </label>
+              <label className="block text-sm">CTA label
+                <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.ctaLabel} onChange={(e) => updateSelected({ ctaLabel: e.target.value })} />
+              </label>
+              <label className="block text-sm">CTA destination
+                <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.ctaDestination} onChange={(e) => updateSelected({ ctaDestination: e.target.value })} />
+              </label>
+            </div>
+
+            <div className="bg-neutral-50 rounded-lg border border-gray-200 p-5">
+              <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Visual preview · no send</div>
+              <div className="bg-white rounded-md border border-gray-200 p-5">
+                <div className="text-xs text-gray-400">Preview text: {selected.preheader}</div>
+                <h2 className="mt-2 text-xl font-semibold text-gray-900">{selected.subject}</h2>
+                <div className="mt-4 space-y-3 text-sm text-gray-700">
+                  {selected.body.map((paragraph, index) => (
+                    <p key={`${selected.key}-${index}`}>{paragraph}</p>
+                  ))}
+                </div>
+                <div className="mt-5 inline-flex rounded-md bg-gray-900 px-4 py-2 text-sm text-white">{selected.ctaLabel}</div>
+                <p className="mt-2 text-xs text-gray-500">Destination held: {selected.ctaDestination}</p>
+                <button type="button" disabled className="mt-4 px-3 py-1.5 rounded-md bg-gray-200 text-xs text-gray-500 cursor-not-allowed">
+                  Send disabled
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export const getServerSideProps: GetServerSideProps<Props> = async (context) => {
+  const auth = await requireCampaignEditorFromSSR(context);
+  if (isAuthRedirect(auth)) return auth;
+  const landingSlug = String(context.params?.landingSlug ?? '');
+  const landing = await getCampaignLandingDraft(landingSlug);
+  if (!landing) return { notFound: true };
+  const emails = await getCampaignEmailsDraft(landingSlug);
+  if (!emails) return { notFound: true };
+  return { props: { landing: landing.data, sequence: emails.data, updatedAt: emails.updatedAt } };
+};
