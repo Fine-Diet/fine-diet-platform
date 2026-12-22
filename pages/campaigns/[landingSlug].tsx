@@ -25,7 +25,7 @@ import type { CampaignLandingRecord } from '@/lib/campaigns/campaignLandingTypes
 import type { PageComposition } from '@/lib/modules/types';
 
 interface Props {
-  landing: CampaignLandingRecord;
+  landing: Pick<CampaignLandingRecord, 'title' | 'landingSlug' | 'status'>;
   composition: PageComposition;
   cta: CampaignCtaAssessmentState;
 }
@@ -74,7 +74,13 @@ export const getServerSideProps: GetServerSideProps<Props> = async (context) => 
   const guarded = guardCampaignCompositionCtas(snapshot.composition, snapshot.landing);
   return {
     props: {
-      landing: snapshot.landing,
+      // Next.js serializes page props. Never spread a CMS record here, even
+      // when reading an older publication with internal approval fields.
+      landing: {
+        title: snapshot.landing.title,
+        landingSlug: snapshot.landing.landingSlug,
+        status: snapshot.landing.status,
+      },
       composition: guarded.composition,
       cta: guarded.cta,
     },

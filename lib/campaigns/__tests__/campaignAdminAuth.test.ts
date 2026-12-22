@@ -20,8 +20,8 @@ describe('campaign editor SSR auth', () => {
     }
   });
 
-  it('keeps non-editor users out of the campaign editor', async () => {
-    mockGetCurrentUser.mockResolvedValue({ id: 'member-1', role: 'member' });
+  it.each(['user', 'staff', 'coach'])('keeps %s out of the campaign editor', async (role) => {
+    mockGetCurrentUser.mockResolvedValue({ id: 'member-1', role });
     const result = await requireCampaignEditorFromSSR(context);
     expect(isAuthRedirect(result)).toBe(true);
     if (isAuthRedirect(result)) {

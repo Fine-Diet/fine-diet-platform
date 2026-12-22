@@ -64,20 +64,20 @@ jest.mock('@/lib/supabaseServerClient', () => {
     }
 
     const publicationId = mockNextUuid();
-    const now = '2026-12-20T08:00:00.000Z';
+    const now = new Date(Date.UTC(2026, 11, 20, 8, 0, 0, mockDb.rpcCalls.length)).toISOString();
     const publishedLanding = {
-      ...clone(landing.data),
+      landingSlug: slug,
+      assessmentSlug: landing.data.assessmentSlug,
+      title: landing.data.title,
+      destinationMode: landing.data.destinationMode ?? 'first-question',
       status: 'published',
       publicationId,
       publishedAt: now,
-      approvedBy: args.p_actor_id,
-      approvedAt: args.p_approved_at,
-      approvedLandingUpdatedAt: landing.updated_at,
-      approvedCompositionUpdatedAt: composition.updated_at,
-      approvalNote: args.p_approval_note ?? null,
     };
     const publishedComposition = {
-      ...clone(composition.data),
+      key: composition.data.key,
+      version: composition.data.version ?? 1,
+      modules: clone(composition.data.modules),
       publicationId,
       publishedAt: now,
     };
@@ -300,6 +300,7 @@ beforeEach(() => {
 
 describe('campaign publish adapter', () => {
   it('publishes landing and composition through one RPC and leaves emails draft-only', async () => {
+    mockDb.rows[0].data.notes = 'private draft note';
     const result = await publishCampaignLanding({
       landingSlug: 'qa-campaign-alpha',
       actorId: '00000000-0000-4000-8000-000000000201',
@@ -323,6 +324,13 @@ describe('campaign publish adapter', () => {
     const snapshot = await getPublishedCampaignSnapshot('qa-campaign-alpha');
     expect(snapshot?.publicationId).toBe(result.success ? result.publicationId : null);
     expect(snapshot?.landing.status).toBe('published');
+    expect(snapshot?.landing).not.toHaveProperty('notes');
+    expect(snapshot?.landing).not.toHaveProperty('approvedBy');
+    expect(snapshot?.landing).not.toHaveProperty('approvalNote');
+    expect(mockDb.audits[0]).toMatchObject({
+      actor_id: '00000000-0000-4000-8000-000000000201',
+      metadata: { approvalNote: 'staging rehearsal' },
+    });
   });
 
   it('refuses publish without confirmation or version tokens', async () => {
@@ -476,6 +484,19 @@ describe('campaign publish adapter', () => {
     expect(first.success).toBe(true);
     expect(second.success).toBe(true);
     expect(mockDb.rpcCalls).toHaveLength(2);
+    if (!first.success || !second.success) throw new Error('Expected both publishes to succeed');
+    expect(second.publicationId).not.toBe(first.publicationId);
+    expect(second.publishedLandingUpdatedAt).not.toBe(first.publishedLandingUpdatedAt);
+    const stale = await unpublishCampaignLanding({
+      landingSlug: 'qa-campaign-alpha',
+      actorId: '00000000-0000-4000-8000-000000000201',
+      confirmed: true,
+      expectedPublishedLandingUpdatedAt: first.publishedLandingUpdatedAt,
+      expectedPublishedCompositionUpdatedAt: first.publishedCompositionUpdatedAt,
+    });
+    expect(stale).toMatchObject({ success: false, conflict: true });
+    const current = await getPublishedCampaignSnapshot('qa-campaign-alpha');
+    expect(current?.publicationId).toBe(second.publicationId);
     expect(mockDb.rows.filter((row) => row.status === 'published')).toHaveLength(2);
     expect(mockDb.audits.map((row) => row.action)).toEqual([
       'campaign.landing.publish',

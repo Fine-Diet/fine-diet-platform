@@ -49,3 +49,14 @@ Until that later authorization, leave both flags unset/false and leave the RPCs 
 - No main merge
 - No production content, assessment, email, checkout, or measurement activation
 - PR stays draft
+
+## Privacy checks before any further activation
+
+These changes require separate staging approval. Both flags stay off until review.
+The new private-reads SQL is a separate, persistent policy. It is not part of the temporary function rollback.
+
+1. Verify RLS is enabled on site_content. Check existing policies and that the server uses service_role for campaign reads. Review campaign-builder-v1-private-reads-NO-APPLY.sql separately before installing the RPCs. If the policy already exists, verify its exact definition instead of recreating it.
+2. In isolated staging only, check a signed-in user or staff session is redirected away from the editor and gets 403 from campaign APIs. Check editor publish denial while enabled. Use the synthetic alpha draft only.
+3. Publish with distinctive synthetic draft and approval notes. Confirm that the service role sees the pair and the admin audit retains actor, versions, and approval note. Verify both anonymous and signed-in client queries see zero campaign rows while unrelated public content retains its prior visibility. Verify the public HTML and serialized props have no internal notes, approval fields, or actor IDs.
+4. A second explicitly confirmed publish of the same draft creates a new publication ID and two more audit entries. Verify that the old published tokens cannot unpublish the new revision. Unpublish using current tokens and verify 404, zero published rows, and unchanged draft versions.
+5. Disable both flags and remove the temporary functions as approved. Keep the read restriction in place. A separate policy rollback requires zero published campaigns and disabled publishing.

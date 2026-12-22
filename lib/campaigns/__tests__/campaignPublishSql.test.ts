@@ -60,3 +60,27 @@ describe('campaign publish SQL artifact', () => {
     );
   });
 });
+
+describe('campaign public data boundary', () => {
+  it('stores approval details only in the audit log', () => {
+    const payload = sql.slice(sql.indexOf('v_published_landing :='), sql.indexOf('INSERT INTO public.content_audit_log'));
+    expect(payload).toMatch(/v_published_landing := jsonb_build_object/);
+    expect(payload).toMatch(/v_published_composition := jsonb_build_object/);
+    expect(payload).not.toMatch(/p_actor_id|p_approval_note|approvedBy|approvalNote|notes|sourcePR/);
+    expect(sql).toMatch(/'approvalNote', nullif/);
+    expect(sql).toMatch(/'approvedLandingUpdatedAt', v_landing.updated_at/);
+    expect(sql).toMatch(/'approvedCompositionUpdatedAt', v_composition.updated_at/);
+  });
+
+  it('limits direct campaign reads independently of temporary publish functions', () => {
+    const policy = readFileSync(
+      resolve(process.cwd(), 'docs/campaigns/sql/campaign-builder-v1-private-reads-NO-APPLY.sql'),
+      'utf8',
+    );
+    expect(policy).toMatch(/AS RESTRICTIVE FOR SELECT TO anon, authenticated/);
+    for (const prefix of ['campaign:landing:', 'composition:campaign:', 'campaign:emails:']) {
+      expect(policy).toContain("key NOT LIKE '" + prefix + "%'");
+    }
+    expect(rollback).not.toMatch(/DROP POLICY/i);
+  });
+});

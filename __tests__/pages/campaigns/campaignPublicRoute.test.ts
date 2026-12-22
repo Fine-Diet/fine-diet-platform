@@ -101,6 +101,31 @@ describe('public campaign landing route', () => {
     });
   });
 
+  it('keeps editorial and approval metadata out of serialized public props', async () => {
+    const slug = 'qa-campaign-alpha';
+    mockSnapshot.mockResolvedValue({
+      landing: {
+        landingSlug: slug,
+        title: 'QA',
+        assessmentSlug: 'gut-check',
+        destinationMode: 'first-question',
+        status: 'published',
+        notes: 'private-draft',
+        sourcePR: 'private-source',
+        approvalNote: 'private-approval',
+        approvedBy: 'private-actor',
+        approvedLandingUpdatedAt: 'private-token',
+        extra: { text: 'private-unknown' },
+      },
+      composition: { key: 'composition:campaign:' + slug, modules: [] },
+    });
+    const result = await getServerSideProps({ params: { landingSlug: slug } } as never);
+    if (!('props' in result)) throw new Error('Expected public props');
+    const props = await result.props;
+    expect(props.landing).toEqual({ landingSlug: slug, title: 'QA', status: 'published' });
+    expect(JSON.stringify(props)).not.toContain('private-');
+  });
+
   it('holds unapproved public links on a published snapshot', async () => {
     mockSnapshot.mockResolvedValue({
       landingSlug: 'qa-campaign-alpha',

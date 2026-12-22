@@ -111,26 +111,28 @@ BEGIN
     RAISE EXCEPTION 'locked composition JSON failed structural validation' USING ERRCODE = '22023';
   END IF;
 
-  v_published_landing := v_landing.data
-    || jsonb_build_object(
-      'status', 'published',
-      'publicationId', v_publication_id,
-      'publishedAt', v_now,
-      'approvedBy', p_actor_id,
-      'approvedAt', p_approved_at,
-      'approvedLandingUpdatedAt', v_landing.updated_at,
-      'approvedCompositionUpdatedAt', v_composition.updated_at,
-      'approvalNote', nullif(btrim(coalesce(p_approval_note, '')), '')
-    );
+  -- Only the rendering contract belongs in the snapshot. Approval details,
+  -- actor and version tokens are retained by the transactional audit below.
+  v_published_landing := jsonb_build_object(
+    'landingSlug', v_slug,
+    'assessmentSlug', v_landing.data->>'assessmentSlug',
+    'title', v_landing.data->>'title',
+    'destinationMode', coalesce(v_landing.data->>'destinationMode', 'first-question'),
+    'status', 'published',
+    'publicationId', v_publication_id,
+    'publishedAt', v_now
+  );
 
-  v_published_composition := v_composition.data
-    || jsonb_build_object(
-      'publicationId', v_publication_id,
-      'publishedAt', v_now
-    );
+  v_published_composition := jsonb_build_object(
+    'key', v_composition_key,
+    'version', coalesce(v_composition.data->'version', '1'::jsonb),
+    'modules', v_composition.data->'modules',
+    'publicationId', v_publication_id,
+    'publishedAt', v_now
+  );
 
   INSERT INTO public.site_content (key, status, data, updated_at, updated_by)
-  VALUES (v_landing_key, 'published', v_published_landing, v_now, p_actor_id)
+  VALUES (v_landing_key, 'published', v_published_landing, v_now, NULL)
   ON CONFLICT (key, status) DO UPDATE
     SET data = EXCLUDED.data,
         updated_at = EXCLUDED.updated_at,
@@ -138,7 +140,7 @@ BEGIN
   RETURNING id, updated_at INTO v_published_landing_id, v_published_landing_updated_at;
 
   INSERT INTO public.site_content (key, status, data, updated_at, updated_by)
-  VALUES (v_composition_key, 'published', v_published_composition, v_now, p_actor_id)
+  VALUES (v_composition_key, 'published', v_published_composition, v_now, NULL)
   ON CONFLICT (key, status) DO UPDATE
     SET data = EXCLUDED.data,
         updated_at = EXCLUDED.updated_at,
