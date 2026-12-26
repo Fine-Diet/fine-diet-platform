@@ -97,7 +97,20 @@ export const ASSESSMENT_REGISTRY: readonly AssessmentRegistryEntry[] = Object.fr
     canonicalPath: '/assessments/baseline-readiness',
     hasFileFallback: false,
   },
-]);
+
+  {
+    slug: 'eating-typology',
+    assessmentType: 'eating-typology',
+    title: 'What Does Your Diet Look Like?',
+    shortTitle: 'Eating Typology',
+    description: 'Explore your everyday eating tendencies with a brief educational quiz.',
+    defaultVersion: 1,
+    role: 'entry',
+    status: 'draft',
+    catalogVisible: false,
+    canonicalPath: '/assessments/eating-typology',
+    hasFileFallback: false,
+  },]);
 
 /**
  * Validate a registry for unique slug + assessmentType. Duplicate keys would

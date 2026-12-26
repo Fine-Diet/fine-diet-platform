@@ -1,0 +1,652 @@
+{
+  "version": "v1-internal",
+  "assessmentType": "eating-typology",
+  "rulesVersion": "v1",
+  "contentVersion": "v1",
+  "packs": {
+    "rhythm-keeper": {
+      "label": "The Rhythm Keeper",
+      "summary": "Your eating tends to have a familiar rhythm. The times you eat and the sequence of meals or snacks often feel predictable. That rhythm may make food decisions easier. It doesn’t tell us what you eat or whether your routine fits your needs.",
+      "keyPatterns": [
+        "Familiar meal times",
+        "A repeatable sequence of meals or snacks",
+        "Some predictability in day-to-day eating"
+      ],
+      "firstFocusAreas": [
+        "Notice which part of your usual routine feels easiest to maintain and which changes when the day gets busy. Try observing one of those changes over the next few days."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "The Rhythm Keeper",
+          "body": [
+            "Your eating tends to have a familiar rhythm. The times you eat and the sequence of meals or snacks often feel predictable. That rhythm may make food decisions easier. It doesn’t tell us what you eat or whether your routine fits your needs.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Familiar meal times",
+            "A repeatable sequence of meals or snacks",
+            "Some predictability in day-to-day eating"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Notice which part of your usual routine feels easiest to maintain and which changes when the day gets busy. Try observing one of those changes over the next few days."
+          ],
+          "stepBullets": [
+            "Notice which part of your usual routine feels easiest to maintain and which changes when the day gets busy. Try observing one of those changes over the next few days.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Notice which part of your usual routine feels easiest to maintain and which changes when the day gets busy. Try observing one of those changes over the next few days."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "improviser": {
+      "label": "The Improviser",
+      "summary": "Your eating often adapts to what the day brings. You may decide what to eat in the moment or make a choice based on what is available. That flexibility can be useful; it does not necessarily mean your eating lacks structure or quality.",
+      "keyPatterns": [
+        "Decisions made at mealtime",
+        "Choices adapted to circumstances",
+        "Flexibility with available options"
+      ],
+      "firstFocusAreas": [
+        "Think of two easy food options you genuinely enjoy and can access on a busy day. Notice when having those options makes decisions easier."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "The Improviser",
+          "body": [
+            "Your eating often adapts to what the day brings. You may decide what to eat in the moment or make a choice based on what is available. That flexibility can be useful; it does not necessarily mean your eating lacks structure or quality.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Decisions made at mealtime",
+            "Choices adapted to circumstances",
+            "Flexibility with available options"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Think of two easy food options you genuinely enjoy and can access on a busy day. Notice when having those options makes decisions easier."
+          ],
+          "stepBullets": [
+            "Think of two easy food options you genuinely enjoy and can access on a busy day. Notice when having those options makes decisions easier.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Think of two easy food options you genuinely enjoy and can access on a busy day. Notice when having those options makes decisions easier."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "catch-up-eater": {
+      "label": "The Catch-Up Eater",
+      "summary": "Your day sometimes takes priority over your intended eating times. You may find yourself eating later than you planned because an earlier opportunity passed. This describes timing, not the amount of food you eat, your health, or whether you need to change.",
+      "keyPatterns": [
+        "Eating delayed by other demands",
+        "Later-than-intended meals",
+        "A chance to notice scheduling patterns"
+      ],
+      "firstFocusAreas": [
+        "Over the next few days, notice what happens before you delay eating and whether you would like to make room for an earlier opportunity. No prescribed meal schedule."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "The Catch-Up Eater",
+          "body": [
+            "Your day sometimes takes priority over your intended eating times. You may find yourself eating later than you planned because an earlier opportunity passed. This describes timing, not the amount of food you eat, your health, or whether you need to change.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Eating delayed by other demands",
+            "Later-than-intended meals",
+            "A chance to notice scheduling patterns"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Over the next few days, notice what happens before you delay eating and whether you would like to make room for an earlier opportunity. No prescribed meal schedule."
+          ],
+          "stepBullets": [
+            "Over the next few days, notice what happens before you delay eating and whether you would like to make room for an earlier opportunity. No prescribed meal schedule.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Over the next few days, notice what happens before you delay eating and whether you would like to make room for an earlier opportunity. No prescribed meal schedule."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "favorites-eater": {
+      "label": "The Favorites Eater",
+      "summary": "Familiar foods and rituals are a recurring part of how you eat. A favorite meal, snack or food experience may be something you look forward to. Enjoyment and familiarity are meaningful; they don’t tell us whether your overall diet is varied or adequate.",
+      "keyPatterns": [
+        "Recurring food favorites",
+        "Meaningful eating rituals",
+        "Enjoyment and familiarity"
+      ],
+      "firstFocusAreas": [
+        "Choose a favorite meal and notice what makes it appealing. If you feel curious, explore one variation that preserves what you enjoy."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "The Favorites Eater",
+          "body": [
+            "Familiar foods and rituals are a recurring part of how you eat. A favorite meal, snack or food experience may be something you look forward to. Enjoyment and familiarity are meaningful; they don’t tell us whether your overall diet is varied or adequate.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Recurring food favorites",
+            "Meaningful eating rituals",
+            "Enjoyment and familiarity"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Choose a favorite meal and notice what makes it appealing. If you feel curious, explore one variation that preserves what you enjoy."
+          ],
+          "stepBullets": [
+            "Choose a favorite meal and notice what makes it appealing. If you feel curious, explore one variation that preserves what you enjoy.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Choose a favorite meal and notice what makes it appealing. If you feel curious, explore one variation that preserves what you enjoy."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "intentional-eater": {
+      "label": "The Intentional Eater",
+      "summary": "Personal goals and priorities often influence your food choices. You may think ahead or deliberately choose something that fits what matters to you. Being intentional does not automatically mean a choice meets your nutritional needs.",
+      "keyPatterns": [
+        "Choices related to personal goals",
+        "Some planning ahead",
+        "Purposeful decisions in everyday life"
+      ],
+      "firstFocusAreas": [
+        "Choose one personal food-related goal and notice how easy it is to act on it during ordinary days. Consider whether the goal and your routine fit together."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "The Intentional Eater",
+          "body": [
+            "Personal goals and priorities often influence your food choices. You may think ahead or deliberately choose something that fits what matters to you. Being intentional does not automatically mean a choice meets your nutritional needs.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Choices related to personal goals",
+            "Some planning ahead",
+            "Purposeful decisions in everyday life"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Choose one personal food-related goal and notice how easy it is to act on it during ordinary days. Consider whether the goal and your routine fit together."
+          ],
+          "stepBullets": [
+            "Choose one personal food-related goal and notice how easy it is to act on it during ordinary days. Consider whether the goal and your routine fit together.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Choose one personal food-related goal and notice how easy it is to act on it during ordinary days. Consider whether the goal and your routine fit together."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "mixed-tendencies": {
+      "label": "Your Eating Has a Few Different Sides",
+      "summary": "Your answers suggest more than one recurring eating tendency. That is normal: routines, flexibility, food favorites and goals can coexist, and your patterns may change.",
+      "keyPatterns": [
+        "Several recurring eating tendencies",
+        "Patterns that can coexist",
+        "No type is inherently better than another"
+      ],
+      "firstFocusAreas": [
+        "Pick the tendency you most recognize and observe one ordinary eating decision in the next few days."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "Your Eating Has a Few Different Sides",
+          "body": [
+            "Your answers suggest more than one recurring eating tendency. That is normal: routines, flexibility, food favorites and goals can coexist, and your patterns may change.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "Several recurring eating tendencies",
+            "Patterns that can coexist",
+            "No type is inherently better than another"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Pick the tendency you most recognize and observe one ordinary eating decision in the next few days."
+          ],
+          "stepBullets": [
+            "Pick the tendency you most recognize and observe one ordinary eating decision in the next few days.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Pick the tendency you most recognize and observe one ordinary eating decision in the next few days."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    },
+    "no-clear-pattern": {
+      "label": "No Single Pattern Stands Out",
+      "summary": "Your answers do not point to one recurring tendency in the past week. This is a meaningful result, not a failure. A short self-report cannot capture everything about how you eat.",
+      "keyPatterns": [
+        "No strongly recurring tendency identified",
+        "Your week may have varied",
+        "You can learn more through gentle observation"
+      ],
+      "firstFocusAreas": [
+        "Notice what influences your food decisions over the next few days, if you feel curious."
+      ],
+      "methodPositioning": "Fine Diet begins with observation, not a grade. Your type describes reported tendencies; it does not establish health, nutrition quality or care eligibility.",
+      "copyVersion": "v1",
+      "campaignVariantId": null,
+      "channels": {
+        "web": {
+          "enabled": true
+        },
+        "email": {
+          "enabled": false,
+          "subject": "",
+          "preheader": ""
+        },
+        "pdf": {
+          "enabled": false
+        }
+      },
+      "flow": {
+        "page1": {
+          "headline": "No Single Pattern Stands Out",
+          "body": [
+            "Your answers do not point to one recurring tendency in the past week. This is a meaningful result, not a failure. A short self-report cannot capture everything about how you eat.",
+            "This is an educational snapshot of your last seven days, not a diagnosis or a fixed identity."
+          ],
+          "snapshotTitle": "What We're Seeing",
+          "snapshotBullets": [
+            "No strongly recurring tendency identified",
+            "Your week may have varied",
+            "You can learn more through gentle observation"
+          ],
+          "meaningTitle": "What This Often Means",
+          "meaningBody": "Eating patterns can respond to routines, priorities and circumstances. No type is inherently better than another."
+        },
+        "page2": {
+          "headline": "One small thing to explore",
+          "body": [
+            "Notice what influences your food decisions over the next few days, if you feel curious."
+          ],
+          "stepBullets": [
+            "Notice what influences your food decisions over the next few days, if you feel curious.",
+            "If the observation is useful, repeat it on another ordinary day.",
+            "You can revisit this assessment after your patterns change."
+          ],
+          "videoCtaLabel": "",
+          "videoAssetUrl": null,
+          "emailHelper": "",
+          "pdfHelper": ""
+        },
+        "page3": {
+          "problemHeadline": "Understand your patterns before choosing a next step",
+          "problemBody": [
+            "A short questionnaire offers a starting observation, not a complete nutrition picture."
+          ],
+          "tryTitle": "What to try first",
+          "tryBullets": [
+            "Notice what influences your food decisions over the next few days, if you feel curious."
+          ],
+          "tryCloser": "Small observations can be useful without becoming a rigid plan.",
+          "mechanismTitle": "The Fine Diet Method",
+          "mechanismBodyTop": "We use observation and context to help people explore eating patterns without judgment.",
+          "mechanismPills": [
+            "Understand patterns",
+            "Consider context",
+            "Choose your next step"
+          ],
+          "mechanismBodyBottom": "Choose support based on what you want, not a personality label.",
+          "methodTitle": "Choose the next step that fits you",
+          "methodBody": [
+            "You can explore self-guided tools, individualized nutrition support, or free education. No purchase is required to use this insight."
+          ],
+          "methodLearnTitle": "Ways to explore",
+          "methodLearnBullets": [
+            "Learn from your daily food patterns",
+            "Explore support if you want it",
+            "Return when your circumstances change"
+          ],
+          "methodCtaLabel": "Explore Fine Diet",
+          "methodCtaUrl": "/the-fine-diet-method",
+          "methodEmailLinkLabel": ""
+        }
+      }
+    }
+  }
+}

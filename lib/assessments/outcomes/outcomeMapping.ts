@@ -37,6 +37,7 @@ import type {
 } from './types';
 import { gutCheckLevelOutcomeMapper } from './gutCheckLevelMapping';
 import { baselineReadinessLevelOutcomeMapper } from './baselineReadinessLevelMapping';
+import { eatingTypologyPersonaOutcomeMapper } from './eatingTypologyPersonaMapping';
 
 // ---------------------------------------------------------------------------
 // Mapper registry (keyed by assessmentType)
@@ -54,6 +55,7 @@ import { baselineReadinessLevelOutcomeMapper } from './baselineReadinessLevelMap
 const OUTCOME_MAPPERS: Readonly<Record<string, OutcomeMapper>> = Object.freeze({
   'gut-check': gutCheckLevelOutcomeMapper,
   'baseline-readiness': baselineReadinessLevelOutcomeMapper,
+  'eating-typology': eatingTypologyPersonaOutcomeMapper,
 });
 
 /** Look up the mapper registered for an assessment type. Exported for tests + admin. */
