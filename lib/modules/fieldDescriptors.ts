@@ -158,6 +158,15 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       placeholder: '/programs/nutrition/baseline',
     },
     {
+      key: 'ctaSpacing',
+      label: 'Space above CTA',
+      type: 'select',
+      optional: true,
+      group: 'Hero CTA',
+      options: ['default', 'relaxed'],
+      hint: 'default = 8px; relaxed = 12px between hero copy and CTA.',
+    },
+    {
       key: 'ctaSecondaryLabel',
       label: 'Secondary link label',
       type: 'text',
@@ -394,6 +403,14 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       options: ['dark', 'light'],
       hint: 'dark = neutral-950 band (default). light = pale band.',
+    },
+    {
+      key: 'eyebrowCase',
+      label: 'Card eyebrow case',
+      type: 'select',
+      optional: true,
+      options: ['uppercase', 'natural'],
+      hint: 'natural preserves the authored case; uppercase is the existing default.',
     },
     {
       key: 'cards',

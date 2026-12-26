@@ -75,6 +75,8 @@ export interface HeroStandardV1Content {
    */
   ctaPrimaryLabel?: string;
   ctaPrimaryHref?: string;
+  /** Space between hero copy and CTA. Omitted keeps the existing 8px gap. */
+  ctaSpacing?: 'default' | 'relaxed';
   /** Secondary copy/link rendered as a plain link beneath the primary CTA. */
   ctaSecondaryLabel?: string;
   ctaSecondaryHref?: string;
