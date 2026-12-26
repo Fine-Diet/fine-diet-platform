@@ -26,6 +26,7 @@ import type { CaseStudyScrollCardsV1Content } from '@/lib/modules/types';
 
 interface Props {
   content: CaseStudyScrollCardsV1Content;
+  darkestSurface?: boolean;
 }
 
 const AUTO_INTERVAL = 6000;  // ms between auto-advances
@@ -139,7 +140,7 @@ function CaseCard({
 
 // ─── Main module ──────────────────────────────────────────────────────────────
 
-export function CaseStudyScrollCardsV1({ content }: Props) {
+export function CaseStudyScrollCardsV1({ content, darkestSurface = false }: Props) {
   const total = content.cards.length;
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -198,7 +199,7 @@ export function CaseStudyScrollCardsV1({ content }: Props) {
     <section className="py-12 sm:py-16">
       {/* Section heading */}
       <div className="mx-auto max-w-3xl px-6 sm:px-10 mb-8">
-        <h2 className="antialiased font-sans text-3xl font-semibold leading-tight text-brand-900 sm:text-4xl">
+        <h2 className={`antialiased font-sans text-3xl font-semibold leading-tight sm:text-4xl ${darkestSurface ? 'text-white' : 'text-brand-900'}`}>
           {content.sectionHeading}
         </h2>
       </div>
@@ -231,8 +232,8 @@ export function CaseStudyScrollCardsV1({ content }: Props) {
               aria-label={`Go to case study ${i + 1}`}
               className={`h-1.5 rounded-full transition-all duration-300 ${
                 i === activeIndex
-                  ? 'w-6 bg-brand-900'
-                  : 'w-1.5 bg-brand-900/25 hover:bg-brand-900/50'
+                  ? (darkestSurface ? 'w-6 bg-white' : 'w-6 bg-brand-900')
+                  : (darkestSurface ? 'w-1.5 bg-white/30 hover:bg-white/60' : 'w-1.5 bg-brand-900/25 hover:bg-brand-900/50')
               }`}
             />
           ))}

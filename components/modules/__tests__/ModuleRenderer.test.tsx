@@ -158,3 +158,21 @@ describe('ModuleRenderer — unknown module types', () => {
     expect(shells).toHaveLength(1);
   });
 });
+
+describe('ModuleRenderer — darkest surface and following overlap', () => {
+  it('passes the surface opt-in and the following explicit overlap to the inner module', () => {
+    const shells = wrapperShells([PLAIN('a', { surface: 'neutral-950' }), PLAIN('b', { overlap: true })], 'flat');
+    expect(className(shells[0])).toContain('bg-neutral-950');
+    const child = shells[0].props as { children: React.ReactElement<{ darkestSurface: boolean; followingOverlap: number }> };
+    expect(child.children.props.darkestSurface).toBe(true);
+    expect(child.children.props.followingOverlap).toBe(32);
+  });
+
+  it('accounts for the existing stacked fallback overlap but leaves flat siblings untouched', () => {
+    for (const [layout, expected] of [['flat', 0], ['stacked', 32]] as const) {
+      const shells = wrapperShells([PLAIN('a'), PLAIN('b')], layout);
+      const child = shells[0].props as { children: React.ReactElement<{ followingOverlap: number }> };
+      expect(child.children.props.followingOverlap).toBe(expected);
+    }
+  });
+});

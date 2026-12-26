@@ -1,12 +1,8 @@
 /**
  * Module: persuasion.simple-cta.v1
  *
- * Standalone persuasion block. Supports two variants:
- *   - 'list'      — heading + short intro + structured list + full-width CTA
- *   - 'paragraph' — heading + body paragraphs + full-width CTA
- *
- * Classification: new module — reusable persuasion family
- * CTA: always full-width link pill, spanning container width.
+ * Optional heading and copy (list or paragraph) with a full-width CTA.
+ * With no visible copy, auto spacing renders a compact standalone button.
  */
 
 import Link from 'next/link';
@@ -15,30 +11,57 @@ import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: PersuasionSimpleCtaV1Content;
+  darkestSurface?: boolean;
+  followingOverlap?: 0 | 32 | 64;
 }
 
-export function PersuasionSimpleCtaV1({ content }: Props) {
+export function PersuasionSimpleCtaV1({ content, darkestSurface = false, followingOverlap = 0 }: Props) {
   const variant = content.variant ?? 'list';
+  const heading = content.heading?.trim();
+  const intro = variant === 'list' ? content.intro?.trim() : undefined;
+  const items = (content.items ?? []).filter((item) => item.trim());
+  const paragraphs = variant === 'paragraph'
+    ? (content.bodyParagraphs ?? []).filter((para) => para.trim())
+    : [];
+  const hasCopy = Boolean(heading || intro || items.length || paragraphs.length);
+  const spacing = content.spacing ?? 'auto';
+  // Retain 16/24px of visible bottom space even when the next section overlaps.
+  const compactBottom = followingOverlap === 64
+    ? 'pb-20 sm:pb-[88px]'
+    : followingOverlap === 32 ? 'pb-12 sm:pb-14' : 'pb-4 sm:pb-6';
+  const isCompact = spacing === 'compact' || (spacing === 'auto' && !hasCopy);
+  const padding = spacing === 'flush-top'
+    ? `pt-0 ${compactBottom}`
+    : isCompact
+      ? `pt-4 sm:pt-6 ${compactBottom}`
+      : followingOverlap === 64 ? 'pt-14 sm:pt-16 lg:pt-20 pb-20 sm:pb-[88px]' : 'py-14 sm:py-16 lg:py-20';
+
+  const titleTone = darkestSurface ? 'text-white' : 'text-brand-900';
+  const bodyTone = darkestSurface ? 'text-white/70' : 'text-brand-900/70';
+  const listTone = darkestSurface ? 'text-white/80' : 'text-brand-900/80';
+  const markerTone = darkestSurface ? 'text-white/60' : 'text-brand-900/40';
 
   return (
-    <section className="px-6 py-14 sm:px-10 sm:py-16 lg:py-20">
+    <section className={`px-6 sm:px-10 ${padding}${darkestSurface ? ' bg-neutral-950' : ''}`}>
       <div className="mx-auto max-w-3xl">
-        <h2 className="antialiased mb-5 font-sans text-3xl font-semibold leading-tight text-brand-900 sm:text-4xl lg:text-5xl lg:leading-tight">
-          {content.heading}
-        </h2>
+        {heading && (
+          <h2 className={`antialiased mb-5 font-sans text-3xl font-semibold leading-tight sm:text-4xl lg:text-5xl lg:leading-tight ${titleTone}`}>
+            {heading}
+          </h2>
+        )}
 
         {variant === 'list' && (
           <>
-            {content.intro && (
-              <p className="antialiased mb-3 text-base font-light leading-5 text-brand-900/70">
-                {content.intro}
+            {intro && (
+              <p className={`antialiased mb-3 text-base font-light leading-5 ${bodyTone}`}>
+                {intro}
               </p>
             )}
-            {content.items && content.items.length > 0 && (
+            {items.length > 0 && (
               <ul className="mb-8">
-                {content.items.map((item, i) => (
-                  <li key={i} className="antialiased flex items-start gap-3 text-base font-light leading-normal text-brand-900/80">
-                    <span className="flex-shrink-0 text-brand-900/40">&mdash;</span>
+                {items.map((item, i) => (
+                  <li key={i} className={`antialiased flex items-start gap-3 text-base font-light leading-normal ${listTone}`}>
+                    <span className={`flex-shrink-0 ${markerTone}`}>&mdash;</span>
                     <span>{item}</span>
                   </li>
                 ))}
@@ -47,18 +70,18 @@ export function PersuasionSimpleCtaV1({ content }: Props) {
           </>
         )}
 
-        {variant === 'paragraph' && (
+        {variant === 'paragraph' && (paragraphs.length > 0 || items.length > 0) && (
           <div className="mb-8 space-y-4">
-            {content.bodyParagraphs?.map((para, i) => (
-              <p key={i} className="antialiased text-base font-light leading-5 text-brand-900/70">
+            {paragraphs.map((para, i) => (
+              <p key={i} className={`antialiased text-base font-light leading-5 ${bodyTone}`}>
                 {para}
               </p>
             ))}
-            {content.items && content.items.length > 0 && (
-              <ul className="mt-4 space-y-2">
-                {content.items.map((item, i) => (
-                  <li key={i} className="antialiased flex items-start gap-3 text-base font-light leading-5 text-brand-900/80">
-                    <span className="mt-px flex-shrink-0 text-brand-900/40">&mdash;</span>
+            {items.length > 0 && (
+              <ul className={`${paragraphs.length > 0 ? 'mt-4 ' : ''}space-y-2`}>
+                {items.map((item, i) => (
+                  <li key={i} className={`antialiased flex items-start gap-3 text-base font-light leading-5 ${listTone}`}>
+                    <span className={`mt-px flex-shrink-0 ${markerTone}`}>&mdash;</span>
                     <span>{item}</span>
                   </li>
                 ))}

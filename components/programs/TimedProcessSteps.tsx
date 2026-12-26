@@ -38,9 +38,10 @@ function usePrefersReducedMotion(): boolean {
 export interface TimedProcessStepsProps {
   heading: string;
   steps: CategoryProcessStep[];
+  darkestSurface?: boolean;
 }
 
-export default function TimedProcessSteps({ heading, steps }: TimedProcessStepsProps) {
+export default function TimedProcessSteps({ heading, steps, darkestSurface = false }: TimedProcessStepsProps) {
   const total = steps.length;
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -106,13 +107,13 @@ export default function TimedProcessSteps({ heading, steps }: TimedProcessStepsP
   if (total === 0) return null;
 
   return (
-    <section className="bg-brand-50 px-6 py-14 sm:py-16">
+    <section className={`px-6 py-14 sm:py-16 ${darkestSurface ? 'bg-neutral-950' : 'bg-brand-50'}`}>
       <div className="mx-auto max-w-3xl">
-        <h2 className="text-2xl font-semibold text-brand-900 antialiased sm:text-3xl">
+        <h2 className={`text-2xl font-semibold antialiased sm:text-3xl ${darkestSurface ? 'text-white' : 'text-brand-900'}`}>
           {heading}
         </h2>
 
-        <div className="mt-8 overflow-hidden rounded-3xl border border-brand-900/20 divide-y divide-brand-900/20">
+        <div className={`mt-8 overflow-hidden rounded-3xl border divide-y ${darkestSurface ? 'border-white/20 divide-white/20' : 'border-brand-900/20 divide-brand-900/20'}`}>
           {steps.map((step, index) => {
             const isActive = index === activeIndex;
             return (
@@ -122,18 +123,18 @@ export default function TimedProcessSteps({ heading, steps }: TimedProcessStepsP
                 onClick={() => handleSelect(index)}
                 aria-current={isActive ? 'step' : undefined}
                 className={`relative grid w-full grid-cols-[2rem_1fr] items-start gap-x-5 px-6 py-5 text-left transition-colors sm:grid-cols-[2rem_1.2fr_1.8fr] sm:gap-x-8 sm:px-8 sm:py-6 ${
-                  isActive ? 'bg-white/90' : 'bg-white/30'
+                  darkestSurface ? (isActive ? 'bg-white/[0.15]' : 'bg-white/5') : (isActive ? 'bg-white/90' : 'bg-white/30')
                 }`}
               >
                 <span
-                  className={`pt-0.5 text-base leading-snug text-brand-900 transition-colors ${
+                  className={`pt-0.5 text-base leading-snug ${darkestSurface ? 'text-white' : 'text-brand-900'} transition-colors ${
                     isActive ? 'font-semibold' : 'font-light'
                   }`}
                 >
                   {step.stepNumber}
                 </span>
                 <h3
-                  className={`text-base leading-snug text-brand-900 antialiased transition-colors ${
+                  className={`text-base leading-snug ${darkestSurface ? 'text-white' : 'text-brand-900'} antialiased transition-colors ${
                     isActive ? 'font-semibold' : 'font-light'
                   }`}
                 >
@@ -151,11 +152,11 @@ export default function TimedProcessSteps({ heading, steps }: TimedProcessStepsP
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[4px] bg-brand-900/10"
+                    className={`absolute inset-x-0 bottom-0 h-[4px] ${darkestSurface ? 'bg-white/10' : 'bg-brand-900/10'}`}
                   >
                     <span
                       ref={barRef}
-                      className="block h-full bg-brand-900/90"
+                      className={`block h-full ${darkestSurface ? 'bg-white/90' : 'bg-brand-900/90'}`}
                       style={{ width: '0%' }}
                     />
                   </span>

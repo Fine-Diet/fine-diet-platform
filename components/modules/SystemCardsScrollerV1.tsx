@@ -18,12 +18,13 @@ export interface SystemCardsScrollerV1Content {
 
 interface Props {
   content: SystemCardsScrollerV1Content;
+  darkestSurface?: boolean;
 }
 
 const AUTO_INTERVAL = 6000;
 const RESUME_DELAY = 8000;
 
-export function SystemCardsScrollerV1({ content }: Props) {
+export function SystemCardsScrollerV1({ content, darkestSurface = false }: Props) {
   const cards = content.cards ?? [];
   const total = cards.length;
   const [activeIndex, setActiveIndex] = useState(0);
@@ -31,7 +32,7 @@ export function SystemCardsScrollerV1({ content }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const autoTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isDark = (content.surface ?? 'dark') === 'dark';
+  const isDark = darkestSurface || (content.surface ?? 'dark') === 'dark';
 
   const scrollTo = useCallback((index: number) => {
     const container = scrollRef.current;

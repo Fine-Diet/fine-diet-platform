@@ -15,13 +15,15 @@ import TimedProcessSteps from '@/components/programs/TimedProcessSteps';
 
 interface Props {
   content: ProcessTimedStepsV1Content;
+  darkestSurface?: boolean;
 }
 
-export function ProcessTimedStepsV1({ content }: Props) {
+export function ProcessTimedStepsV1({ content, darkestSurface = false }: Props) {
   if (!content.steps || content.steps.length === 0) return null;
 
   return (
     <TimedProcessSteps
+      darkestSurface={darkestSurface}
       heading={content.heading}
       steps={content.steps.map((step) => ({
         stepNumber: step.stepNumber,

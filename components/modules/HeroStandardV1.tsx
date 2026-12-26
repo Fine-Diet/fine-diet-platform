@@ -64,6 +64,7 @@ function HeroBottomRail({ items }: { items: string[] }) {
 
 interface Props {
   content: HeroStandardV1Content;
+  darkestSurface?: boolean;
 }
 
 const useIsMobile = () => {
@@ -78,7 +79,7 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-export function HeroStandardV1({ content }: Props) {
+export function HeroStandardV1({ content, darkestSurface = false }: Props) {
   const router = useRouter();
   const isMobile = useIsMobile();
   const bgSrc = isMobile ? content.images.mobile : content.images.desktop;
@@ -94,17 +95,21 @@ export function HeroStandardV1({ content }: Props) {
 
   return (
     <section className="relative isolate overflow-hidden">
-      <div className="absolute inset-0">
-        <Image
-          src={bgSrc}
-          alt={content.images.alt ?? content.headline}
-          fill
-          priority
-          className="object-cover"
-          sizes="100vw"
-        />
-        <div className={`absolute inset-0 ${overlayClass}`} />
-      </div>
+      {darkestSurface ? (
+        <div className="absolute inset-0 bg-neutral-950" />
+      ) : (
+        <div className="absolute inset-0">
+          <Image
+            src={bgSrc}
+            alt={content.images.alt ?? content.headline}
+            fill
+            priority
+            className="object-cover"
+            sizes="100vw"
+          />
+          <div className={`absolute inset-0 ${overlayClass}`} />
+        </div>
+      )}
 
       <div
         className={`relative mx-auto flex ${heightClass} max-w-[1200px] flex-col items-center justify-center gap-2 px-6 text-center sm:px-10${

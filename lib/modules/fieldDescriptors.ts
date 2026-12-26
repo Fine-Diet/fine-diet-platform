@@ -417,7 +417,9 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       key: 'heading',
       label: 'Heading',
       type: 'textarea',
+      optional: true,
       placeholder: "You've tried everything. Now try something built for you.",
+      hint: 'Leave blank for a standalone CTA; empty copy takes up no space.',
     },
     {
       key: 'variant',
@@ -426,6 +428,14 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       options: ['list', 'paragraph'],
       hint: '"list" shows bullet items. "paragraph" shows body paragraphs.',
+    },
+    {
+      key: 'spacing',
+      label: 'Section spacing',
+      type: 'select',
+      optional: true,
+      options: ['auto', 'standard', 'compact', 'flush-top'],
+      hint: 'Auto: compact when button-only; standard with copy. Flush-top: no top padding, for a CTA that follows an already padded section.',
     },
     {
       key: 'intro',

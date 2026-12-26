@@ -34,17 +34,18 @@ const ICONS: Record<FeatureIconName, ComponentType<IconProps>> = {
 
 interface Props {
   content: FeatureIconTilesV1Content;
+  darkestSurface?: boolean;
 }
 
-export function FeatureIconTilesV1({ content }: Props) {
+export function FeatureIconTilesV1({ content, darkestSurface = false }: Props) {
   if (content.tiles.length === 0) return null;
-  const isDark = (content.surface ?? 'dark') === 'dark';
+  const isDark = darkestSurface || (content.surface ?? 'dark') === 'dark';
 
   return (
     <section
       className={cn(
         'px-6 py-16 sm:py-20',
-        isDark ? 'bg-brand-900 text-white' : 'bg-brand-50 text-brand-900',
+        darkestSurface ? 'bg-neutral-950 text-white' : isDark ? 'bg-brand-900 text-white' : 'bg-brand-50 text-brand-900',
       )}
     >
       <div className="mx-auto max-w-3xl">

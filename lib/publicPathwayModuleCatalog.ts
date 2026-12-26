@@ -155,8 +155,8 @@ export const PUBLIC_PATHWAY_MODULE_STYLE_CATALOG: ModuleDefinition[] = [
     editableFields: { copy: true, buttons: true },
     dataContract: {
       contentSource: 'runtime composition JSON → persuasion.simple-cta.v1',
-      requiredProps: ['heading'],
-      optionalProps: ['intro', 'items[]', 'bodyParagraphs[]', 'ctaLabel', 'ctaHref', 'variant'],
+      requiredProps: ['ctaLabel', 'ctaHref'],
+      optionalProps: ['heading', 'intro', 'items[]', 'bodyParagraphs[]', 'variant', 'spacing'],
       fallbackStates: ['ready'],
     },
     governance: { cmsEditable: true, developerOwned: true },
