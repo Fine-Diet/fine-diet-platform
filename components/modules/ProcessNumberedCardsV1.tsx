@@ -14,11 +14,12 @@ export interface ProcessNumberedCardsV1Content {
 
 interface Props {
   content: ProcessNumberedCardsV1Content;
+  darkestSurface?: boolean;
 }
 
-export function ProcessNumberedCardsV1({ content }: Props) {
+export function ProcessNumberedCardsV1({ content, darkestSurface = false }: Props) {
   if (!content.steps || content.steps.length === 0) return null;
-  const isDark = (content.surface ?? 'dark') === 'dark';
+  const isDark = darkestSurface || (content.surface ?? 'dark') === 'dark';
 
   return (
     <section

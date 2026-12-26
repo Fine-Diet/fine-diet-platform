@@ -117,7 +117,7 @@ export function ModuleChromePanel({ chrome, onChange }: Props) {
           >
             {MODULE_CHROME_SURFACES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {s === 'neutral-950' ? 'neutral-950 (darkest)' : s}
               </option>
             ))}
           </select>
@@ -143,7 +143,8 @@ export function ModuleChromePanel({ chrome, onChange }: Props) {
         <label className="text-sm text-gray-700">
           <span className="font-medium">Text tone</span>
           <select
-            value={c.textTone ?? 'inherit'}
+            value={c.surface === 'neutral-950' ? 'light' : c.textTone ?? 'inherit'}
+            disabled={c.surface === 'neutral-950'}
             onChange={(e) =>
               update({ textTone: e.target.value as ModuleChrome['textTone'] })
             }
@@ -159,7 +160,7 @@ export function ModuleChromePanel({ chrome, onChange }: Props) {
       </div>
 
       <p className="px-4 pb-3 text-[11px] text-purple-500">
-        Safe presets only — no custom CSS. Saved with the composition draft.
+        Safe presets only — no custom CSS. The darkest preset uses light text and preserves foreground media. Saved with the composition draft.
       </p>
     </div>
   );

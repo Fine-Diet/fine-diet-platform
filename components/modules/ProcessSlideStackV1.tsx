@@ -30,6 +30,7 @@ import type { ProcessSlideStackV1Content } from '@/lib/modules/types';
 
 interface Props {
   content: ProcessSlideStackV1Content;
+  darkestSurface?: boolean;
 }
 
 // Ascending background colors by original step index (0-based)
@@ -47,7 +48,7 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-export function ProcessSlideStackV1({ content }: Props) {
+export function ProcessSlideStackV1({ content, darkestSurface = false }: Props) {
   const [activeIndex, setActiveIndex] = useState(content.defaultOpenIndex ?? 0);
   const isMobile = useIsMobile();
   const activeStep = content.steps[activeIndex];
@@ -58,14 +59,16 @@ export function ProcessSlideStackV1({ content }: Props) {
      * -mt-8 overlaps the flat-bottomed hero above.
      * bg-brand-900 is the base; a gradient overlay fades to neutral-0 at ~55%.
      */
-    <section className="relative -mt-8 w-full overflow-hidden rounded-t-[2rem] bg-brand-900">
+    <section className={`relative -mt-8 w-full overflow-hidden rounded-t-[2rem] ${darkestSurface ? 'bg-neutral-950' : 'bg-brand-900'}`}>
 
       {/* Gradient: dark top → neutral-0 bottom */}
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{ background: 'linear-gradient(to bottom, transparent 65%, #f3f3ea 65%)' }}
-        aria-hidden="true"
-      />
+      {!darkestSurface && (
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{ background: 'linear-gradient(to bottom, transparent 65%, #f3f3ea 65%)' }}
+          aria-hidden="true"
+        />
+      )}
 
       {/* ── Content ── */}
       <div className="relative px-6 pb-10 pt-10 sm:px-6 sm:pt-14">

@@ -221,7 +221,7 @@ export interface ProcessTimedStepsV1Content {
 
 /** persuasion.simple-cta.v1 — Standalone persuasion block with structured list or paragraphs + CTA */
 export interface PersuasionSimpleCtaV1Content {
-  heading: string;
+  heading?: string;
   intro?: string;
   items?: string[];
   bodyParagraphs?: string[];
@@ -229,6 +229,8 @@ export interface PersuasionSimpleCtaV1Content {
   ctaHref: string;
   /** 'list' = bullet list layout. 'paragraph' = body paragraphs layout. */
   variant?: 'list' | 'paragraph';
+  /** Auto (default) keeps the original spacing for copy, compact for button-only. */
+  spacing?: 'auto' | 'standard' | 'compact' | 'flush-top';
 }
 
 /** ambient.marquee-strip.v1 — Auto-scrolling repeating text strip */

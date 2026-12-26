@@ -209,13 +209,14 @@ export const systemCardsScrollerV1Schema = z.object({
 });
 
 export const persuasionSimpleCtaV1Schema = z.object({
-  heading: z.string(),
+  heading: z.string().optional(),
   intro: z.string().optional(),
   items: z.array(z.string()).optional(),
   bodyParagraphs: z.array(z.string()).optional(),
   ctaLabel: z.string(),
   ctaHref: z.string(),
   variant: z.enum(['list', 'paragraph']).optional(),
+  spacing: z.enum(['auto', 'standard', 'compact', 'flush-top']).optional(),
 });
 
 export const ambientMarqueeStripV1Schema = z.object({

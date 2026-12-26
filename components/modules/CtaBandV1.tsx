@@ -17,6 +17,7 @@ import type { CtaBandV1Content } from '@/lib/modules/types';
 
 interface Props {
   content: CtaBandV1Content;
+  darkestSurface?: boolean;
 }
 
 const useIsMobile = () => {
@@ -31,7 +32,7 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-export function CtaBandV1({ content }: Props) {
+export function CtaBandV1({ content, darkestSurface = false }: Props) {
   const router = useRouter();
   const isMobile = useIsMobile();
   const bgSrc = content.images
@@ -43,7 +44,7 @@ export function CtaBandV1({ content }: Props) {
   return (
     <section className="relative isolate overflow-hidden">
       <div className="absolute inset-0">
-        {bgSrc ? (
+        {bgSrc && !darkestSurface ? (
           <>
             <Image
               src={bgSrc}
@@ -55,7 +56,7 @@ export function CtaBandV1({ content }: Props) {
             <div className="absolute inset-0 backdrop-blur-lg bg-black/50" />
           </>
         ) : (
-          <div className="absolute inset-0 bg-neutral-700" />
+          <div className={`absolute inset-0 ${darkestSurface ? 'bg-neutral-950' : 'bg-neutral-700'}`} />
         )}
       </div>
 

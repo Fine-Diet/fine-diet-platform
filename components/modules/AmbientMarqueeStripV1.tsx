@@ -16,9 +16,10 @@ import type { AmbientMarqueeStripV1Content } from '@/lib/modules/types';
 
 interface Props {
   content: AmbientMarqueeStripV1Content;
+  darkestSurface?: boolean;
 }
 
-export function AmbientMarqueeStripV1({ content }: Props) {
+export function AmbientMarqueeStripV1({ content, darkestSurface = false }: Props) {
   const direction = content.direction ?? 'left';
   const speed = content.speed ?? 40; // pixels per second
   const pauseOnHover = content.pauseOnHover ?? false;
@@ -36,7 +37,7 @@ export function AmbientMarqueeStripV1({ content }: Props) {
 
   return (
     <div
-      className={`w-full overflow-hidden border-y border-brand-900/10 bg-neutral-0 py-3 ${pauseOnHover ? 'group' : ''}`}
+      className={`w-full overflow-hidden border-y py-3 ${darkestSurface ? 'border-white/20 bg-neutral-950' : 'border-brand-900/10 bg-neutral-0'} ${pauseOnHover ? 'group' : ''}`}
     >
       <div
         className={`flex whitespace-nowrap ${animClass} ${pauseOnHover ? 'group-hover:[animation-play-state:paused]' : ''}`}
@@ -45,7 +46,7 @@ export function AmbientMarqueeStripV1({ content }: Props) {
         {Array.from({ length: repeats }).map((_, i) => (
           <span
             key={i}
-            className="antialiased inline-block px-4 text-xs font-light uppercase tracking-widest text-brand-900/50 sm:text-sm"
+            className={`antialiased inline-block px-4 text-xs font-light uppercase tracking-widest sm:text-sm ${darkestSurface ? 'text-white/70' : 'text-brand-900/50'}`}
           >
             {displayText}
           </span>

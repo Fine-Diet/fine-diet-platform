@@ -43,8 +43,28 @@ export function ModuleRenderer({ composition, layout = 'flat' }: Props) {
           return null;
         }
 
-        const Component = entry.component as React.ComponentType<{ content: unknown }>;
-        const node = <Component content={mod.content} />;
+        const Component = entry.component as React.ComponentType<{
+          content: unknown;
+          darkestSurface?: boolean;
+          followingOverlap?: 0 | 32 | 64;
+        }>;
+        // Compact CTAs need to reserve the following layer's overlap; otherwise
+        // the next section can paint over the button or steal its hit area.
+        const next = composition.modules.slice(index + 1).find((candidate) => MODULE_REGISTRY[candidate.type]);
+        const wrapperOverlap = next && (next.chrome?.overlap || (layout === 'stacked' && !hasChromeEffect(next.chrome)));
+        const intrinsicOverlap = next?.type === 'process.slide-stack.v1';
+        const followingOverlap: 0 | 32 | 64 = wrapperOverlap && intrinsicOverlap
+          ? 64
+          : wrapperOverlap || intrinsicOverlap ? 32 : 0;
+        // Explicit opt-in only. Solid section modules theme their own paint and text;
+        // image/card modules keep their foreground media on the dark wrapper.
+        const node = (
+          <Component
+            content={mod.content}
+            darkestSurface={mod.chrome?.surface === 'neutral-950'}
+            followingOverlap={followingOverlap}
+          />
+        );
 
         // Instance-level section chrome (safe enum/token only). When present and
         // requesting a visible effect, it takes over this module's wrapper in BOTH

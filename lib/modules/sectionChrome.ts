@@ -34,6 +34,7 @@ export const MODULE_CHROME_SURFACES = [
   'brand-900',
   'neutral-0',
   'neutral-900',
+  'neutral-950',
   'white',
 ] as const;
 export type ModuleChromeSurface = (typeof MODULE_CHROME_SURFACES)[number];
@@ -78,6 +79,7 @@ const SURFACE_CLASS: Record<ModuleChromeSurface, string> = {
   'brand-900': 'bg-brand-900',
   'neutral-0': 'bg-neutral-0',
   'neutral-900': 'bg-neutral-900',
+  'neutral-950': 'bg-neutral-950',
   white: 'bg-white',
 };
 
@@ -135,12 +137,16 @@ export function resolveModuleChromeClasses(
   const surface = SURFACE_CLASS[chrome.surface ?? 'none'] ?? '';
   if (surface) parts.push(surface);
 
-  const tone = BORDER_TONE_CLASS[chrome.borderTone ?? 'subtle'] ?? '';
+  const tone = chrome.surface === 'neutral-950'
+    ? (chrome.borderTone === 'strong' || chrome.borderTone === 'light' ? 'border-white/40' : 'border-white/20')
+    : BORDER_TONE_CLASS[chrome.borderTone ?? 'subtle'] ?? '';
   if (chrome.topBorder) parts.push('border-t');
   if (chrome.bottomBorder) parts.push('border-b');
   if ((chrome.topBorder || chrome.bottomBorder) && tone) parts.push(tone);
 
-  const text = TEXT_TONE_CLASS[chrome.textTone ?? 'inherit'] ?? '';
+  const text = chrome.surface === 'neutral-950'
+    ? 'text-white'
+    : TEXT_TONE_CLASS[chrome.textTone ?? 'inherit'] ?? '';
   if (text) parts.push(text);
 
   if (opts.zClass) parts.push(opts.zClass);

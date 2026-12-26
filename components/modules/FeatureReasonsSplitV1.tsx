@@ -24,6 +24,7 @@ import { ctaAttributes } from '@/lib/marketing/cta';
 
 interface Props {
   content: FeatureReasonsSplitV1Content;
+  darkestSurface?: boolean;
 }
 
 /**
@@ -52,19 +53,24 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-export function FeatureReasonsSplitV1({ content }: Props) {
+export function FeatureReasonsSplitV1({ content, darkestSurface = false }: Props) {
   const isMobile = useIsMobile();
   const imgSrc = isMobile ? content.imageMobile : content.imageDesktop;
   const hasImage = Boolean(content.imageDesktop || content.imageMobile);
+
+  const tone = darkestSurface ? 'text-white' : 'text-brand-900';
+  const secondary = darkestSurface ? 'text-white/70' : 'text-brand-900/70';
+  const bodyTone = darkestSurface ? 'text-white/70' : 'text-brand-900/68';
+  const surface = darkestSurface ? 'bg-neutral-950 border-white/20' : 'bg-brand-50 border-brand-900/20';
 
   const reasons = (
     <ul className="mt-10 grid grid-cols-[max-content_1fr] gap-x-8 gap-y-5">
       {content.items.map((item, index) => (
         <li key={`${item.label}-${index}`} className="contents">
-          <span className="self-start text-base font-semibold uppercase tracking-[-0.01em] text-brand-900 antialiased">
+          <span className={`self-start text-base font-semibold uppercase tracking-[-0.01em] antialiased ${tone}`}>
             {item.label}
           </span>
-          <span className="self-start text-base font-light leading-5 text-brand-900/70 antialiased">
+          <span className={`self-start text-base font-light leading-5 antialiased ${secondary}`}>
             {item.sentence}
           </span>
         </li>
@@ -88,15 +94,15 @@ export function FeatureReasonsSplitV1({ content }: Props) {
 
   if (hasImage) {
     return (
-      <section className="overflow-hidden border-b border-brand-900/20 bg-brand-50">
+      <section className={`overflow-hidden border-b ${surface}`}>
         <div className="grid min-h-[30rem] lg:grid-cols-2">
           <div className="order-2 flex items-center px-6 py-16 sm:px-12 lg:order-1 lg:justify-end lg:px-14 lg:py-20">
             <div className="mx-auto w-full max-w-3xl lg:mx-0 lg:max-w-[30rem]">
-              <h2 className="max-w-2xl text-3xl font-semibold leading-tight text-brand-900 antialiased sm:text-4xl lg:max-w-md">
+              <h2 className={`max-w-2xl text-3xl font-semibold leading-tight antialiased sm:text-4xl lg:max-w-md ${tone}`}>
                 {content.heading}
               </h2>
               {content.body && (
-                <p className="mt-4 max-w-2xl text-base leading-5 text-brand-900/68 antialiased lg:max-w-md">
+                <p className={`mt-4 max-w-2xl text-base leading-5 antialiased lg:max-w-md ${bodyTone}`}>
                   {content.body}
                 </p>
               )}
@@ -119,13 +125,13 @@ export function FeatureReasonsSplitV1({ content }: Props) {
   }
 
   return (
-    <section className="overflow-hidden border-b border-brand-900/20 bg-brand-50 px-6 py-16">
+    <section className={`overflow-hidden border-b px-6 py-16 ${surface}`}>
       <div className="mx-auto max-w-3xl">
-        <h2 className="text-2xl font-semibold text-brand-900 antialiased sm:text-4xl">
+        <h2 className={`text-2xl font-semibold antialiased sm:text-4xl ${tone}`}>
           {content.heading}
         </h2>
         {content.body && (
-          <p className="mt-4 text-base leading-5 text-brand-900/68 antialiased">
+          <p className={`mt-4 text-base leading-5 antialiased ${bodyTone}`}>
             {content.body}
           </p>
         )}

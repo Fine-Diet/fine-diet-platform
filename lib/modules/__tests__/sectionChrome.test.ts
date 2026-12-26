@@ -141,3 +141,15 @@ describe('moduleChromeSchema', () => {
     expect(moduleChromeSchema.safeParse({ roundedBottom: 'yes' }).success).toBe(false);
   });
 });
+
+describe('neutral-950 shared section surface', () => {
+  it('uses the darkest background, light text and visible enabled borders', () => {
+    const chrome = moduleChromeSchema.parse({ surface: 'neutral-950', topBorder: true });
+    expect(hasChromeEffect(chrome)).toBe(true);
+    const classes = resolveModuleChromeClasses(chrome);
+    expect(classes).toContain('bg-neutral-950');
+    expect(classes).toContain('text-white');
+    expect(classes).toContain('border-white/20');
+    expect(resolveModuleChromeClasses({ surface: 'neutral-950', textTone: 'dark' })).toContain('text-white');
+  });
+});
