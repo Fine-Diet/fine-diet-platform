@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils';
 export interface SystemCardsScrollerV1Content {
   heading: string;
   intro?: string;
+  /** Natural preserves the authored letter case; default retains uppercase. */
+  eyebrowCase?: 'uppercase' | 'natural';
   cards: Array<{
     id?: string;
     eyebrow?: string;
@@ -131,7 +133,8 @@ export function SystemCardsScrollerV1({ content, darkestSurface = false }: Props
               {card.eyebrow && (
                 <p
                   className={cn(
-                    'mb-2 text-xs font-semibold uppercase tracking-[0.18em]',
+                    'mb-2 text-xs font-semibold',
+                    content.eyebrowCase === 'natural' ? 'normal-case tracking-wide' : 'uppercase tracking-[0.18em]',
                     isDark ? 'text-white/45' : 'text-brand-900/38',
                   )}
                 >

@@ -112,7 +112,7 @@ export function HeroStandardV1({ content, darkestSurface = false }: Props) {
       )}
 
       <div
-        className={`relative mx-auto flex ${heightClass} max-w-[1200px] flex-col items-center justify-center gap-2 px-6 text-center sm:px-10${
+        className={`relative mx-auto flex ${heightClass} max-w-[1200px] flex-col items-center justify-center ${content.ctaSpacing === 'relaxed' ? 'gap-3' : 'gap-2'} px-6 text-center sm:px-10${
           showRail ? ' pb-28' : ' py-0'
         }`}
       >

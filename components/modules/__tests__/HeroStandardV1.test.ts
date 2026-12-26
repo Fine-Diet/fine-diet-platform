@@ -113,7 +113,7 @@ describe('hero.standard.v1 start-style fields are editable from the admin input 
   it('keeps the original four CTA fields grouped under "Hero CTA"', () => {
     const ctaFields = descriptors.filter((d) => d.key.startsWith('cta'));
     expect(ctaFields.map((d) => d.key).sort()).toEqual(
-      ['ctaNote', 'ctaPrimaryHref', 'ctaPrimaryLabel', 'ctaSecondaryHref', 'ctaSecondaryLabel'].sort(),
+      ['ctaNote', 'ctaPrimaryHref', 'ctaPrimaryLabel', 'ctaSecondaryHref', 'ctaSecondaryLabel', 'ctaSpacing'].sort(),
     );
     for (const field of ctaFields) {
       expect(field.group).toBe('Hero CTA');
@@ -139,7 +139,7 @@ describe('hero.standard.v1 CTA is editable from the admin input model', () => {
 
   it('groups the CTA fields under a "Hero CTA" group', () => {
     const ctaFields = descriptors.filter((d) => d.key.startsWith('cta'));
-    expect(ctaFields).toHaveLength(5);
+    expect(ctaFields).toHaveLength(6);
     for (const field of ctaFields) {
       expect(field.group).toBe('Hero CTA');
       expect(field.optional).toBe(true);

@@ -50,6 +50,7 @@ export const heroStandardV1Schema = z.object({
   // Composition-driven hero CTA (wide primary pill + secondary copy/link).
   ctaPrimaryLabel: z.string().optional(),
   ctaPrimaryHref: z.string().optional(),
+  ctaSpacing: z.enum(['default', 'relaxed']).optional(),
   ctaSecondaryLabel: z.string().optional(),
   ctaSecondaryHref: z.string().optional(),
   images: responsiveImageSlotSchema,
@@ -195,6 +196,7 @@ export const processNumberedCardsV1Schema = z.object({
 export const systemCardsScrollerV1Schema = z.object({
   heading: z.string(),
   intro: z.string().optional(),
+  eyebrowCase: z.enum(['uppercase', 'natural']).optional(),
   cards: z.array(
     z.object({
       id: z.string().optional(),
