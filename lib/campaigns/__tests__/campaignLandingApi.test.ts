@@ -1,3 +1,4 @@
+import { newDesign } from '../emailDesign';
 import { createEmptyEmailSequence } from '../campaignLandingTypes';
 
 type SiteRow = {
@@ -697,4 +698,35 @@ describe('campaign draft adapter write path', () => {
     expect(await getCampaignDraftBundle('qa-campaign-alpha')).not.toBeNull();
     expect((await getCampaignDraftBundle('qa-campaign-beta'))?.emails?.data.activation).toBe('disabled');
   });
+});
+
+it('round trips and clones a design without changing other drafts or bypassing stale checks', async () => {
+  seedDraft('qa-campaign-alpha', 'gut-check');
+  const slug = 'qa-campaign-alpha';
+  const before = (await getCampaignEmailsDraft(slug))!;
+  const sequence = createEmptyEmailSequence(slug, 'gut-check');
+  sequence.emails[1].design = {
+    ...newDesign(),
+    modules: ['two', 'one'].map(id => ({
+      type: 'spacer', id, height: 8, surface: 'theme', top: 0, bottom: 0, inset: 0,
+    })),
+  };
+  const args = { sequence, actorId, expectedUpdatedAt: before.updatedAt };
+  expect((await saveCampaignEmailsDraft(args)).success).toBe(true);
+  expect(mockDb.audits.some(a => a.action === 'campaign.emails.save_draft')).toBe(true);
+  expect(await saveCampaignEmailsDraft(args)).toMatchObject({success: false, conflict: true});
+  expect((await getCampaignEmailsDraft(slug))?.data).toEqual(sequence);
+  const target = 'qa-campaign-beta';
+  expect((await cloneCampaignDraft({sourceLandingSlug: slug, landingSlug: target, actorId})).success).toBe(true);
+  expect((await getCampaignEmailsDraft(target))?.data).toEqual({...sequence, landingSlug: target});
+});
+
+it('does not replace a future design with blank emails during clone', async () => {
+  seedDraft('qa-campaign-alpha', 'gut-check');
+  const row = mockDb.rows.find(r => r.key.startsWith('campaign:emails:'))!;
+  const data = row.data as ReturnType<typeof createEmptyEmailSequence>;
+  Object.assign(data.emails[1], {design: {version: 2}});
+  const result = await cloneCampaignDraft({sourceLandingSlug:'qa-campaign-alpha', landingSlug:'qa-campaign-beta', actorId});
+  expect(result.success).toBe(false);
+  expect(mockDb.rows).toHaveLength(3);
 });

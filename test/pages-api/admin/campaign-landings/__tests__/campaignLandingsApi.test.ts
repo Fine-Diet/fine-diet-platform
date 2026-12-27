@@ -341,3 +341,28 @@ describe('campaign landings API gates', () => {
     }
   });
 });
+
+it.each([401, 403])('blocks unauthorized email access (%i) before reading drafts', async code => {
+  mockRequireRole.mockImplementation(async (_req, res, roles) => {
+    expect(roles).toEqual(['editor', 'admin']);
+    res.status(code).json({});
+    return null;
+  });
+  for (const method of ['GET', 'PUT']) {
+    expect((await invoke(emailsHandler, { method })).statusCode).toBe(code);
+  }
+  expect(mockGetLanding).not.toHaveBeenCalled();
+  expect(mockSaveEmails).not.toHaveBeenCalled();
+});
+
+it('reports stale editor email saves as 409', async () => {
+  mockRequireRole.mockResolvedValue({ id: 'fixture', role: 'editor' });
+  mockGetLanding.mockResolvedValue({ data: { assessmentSlug: 'gut-check' } });
+  mockSaveEmails.mockResolvedValue({ success: false, conflict: true });
+  const landingSlug = 'qa-campaign-alpha';
+  const sequence = createEmptyEmailSequence(landingSlug, 'gut-check');
+  const response = await invoke(emailsHandler, {
+    method: 'PUT', query: { landingSlug }, body: { sequence, expectedUpdatedAt: 'stale' },
+  });
+  expect(response.statusCode).toBe(409);
+});

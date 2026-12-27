@@ -5,17 +5,19 @@
  * Used in admin editors to replace manual URL inputs.
  */
 
-import { useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import type { MediaAsset } from '@/lib/mediaAssetsTypes';
 
 interface ImagePickerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (url: string) => void;
+  onSelect: (url: string, asset: MediaAsset) => void;
+  accepts?: (asset: MediaAsset) => boolean;
   currentValue?: string;
 }
 
-export function ImagePickerModal({ isOpen, onClose, onSelect, currentValue }: ImagePickerModalProps) {
+export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentValue }: ImagePickerModalProps) {
+  const preview = useRef<HTMLImageElement>(null);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -50,7 +52,7 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, currentValue }: Im
 
   // Filter assets by search term
   const filteredAssets = assets.filter((asset) =>
-    asset.filename.toLowerCase().includes(searchTerm.toLowerCase())
+    (!accepts || accepts(asset)) && asset.filename.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleSelect = (asset: MediaAsset) => {
@@ -59,7 +61,10 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, currentValue }: Im
 
   const handleConfirm = () => {
     if (selectedAsset) {
-      onSelect(selectedAsset.public_url);
+      const img = preview.current;
+      onSelect(selectedAsset.public_url, img?.naturalWidth ? {
+        ...selectedAsset, width: img.naturalWidth, height: img.naturalHeight,
+      } : selectedAsset);
       onClose();
     }
   };
@@ -158,6 +163,8 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, currentValue }: Im
             <div className="flex items-center gap-4">
               <div className="flex-shrink-0">
                 <img
+                  ref={preview}
+                  key={selectedAsset.id}
                   src={selectedAsset.public_url}
                   alt={selectedAsset.alt_text || selectedAsset.filename}
                   className="w-20 h-20 object-cover rounded-lg border border-gray-300"

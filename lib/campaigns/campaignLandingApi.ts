@@ -715,6 +715,10 @@ export async function cloneCampaignDraft(params: {
     return { success: false, error: `Validation failed: ${validatedComposition.error.message}` };
   }
 
+  // A malformed or newer design must never be cloned as nine empty drafts.
+  if (!source.emails && (await readRow(emailsKey(source.landing.data.landingSlug)))) {
+    return { success: false, error: 'Cannot clone invalid campaign email drafts' };
+  }
   const sourceEmails =
     source.emails?.data ??
     createEmptyEmailSequence(landingSlug, source.landing.data.assessmentSlug);

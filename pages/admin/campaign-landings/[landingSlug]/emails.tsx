@@ -1,4 +1,6 @@
 import type { GetServerSideProps } from 'next';
+import { EmailDesigner } from '@/components/admin/EmailDesigner';
+import { designSchema, newDesign } from '@/lib/campaigns/emailDesign';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -34,6 +36,12 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   }
 
   async function handleSave() {
+    const invalid = sequence.emails.find(e => e.design && !designSchema.safeParse(e.design).success);
+    if (invalid) {
+      setSelectedKey(invalid.key);
+      setError('Complete the highlighted design fields in ' + invalid.key + ' before saving.');
+      return;
+    }
     setSaving(true);
     setError('');
     setSaved(false);
@@ -50,6 +58,8 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
       }
       setUpdatedAt(json.updatedAt);
       setSaved(true);
+    } catch {
+      setError('Could not confirm save. Check your connection and retry.');
     } finally {
       setSaving(false);
     }
@@ -81,7 +91,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
         {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Sending remains disabled.</div>}
 
-        <div className="grid gap-6 md:grid-cols-[220px_1fr]">
+        <div className="grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
           <ul className="bg-white rounded-lg shadow-sm border border-gray-200 divide-y divide-gray-100 overflow-hidden">
             {sequence.emails.map((email) => (
               <li key={email.key}>
@@ -97,7 +107,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             ))}
           </ul>
 
-          <div className="space-y-4">
+          <fieldset disabled={saving} className="space-y-4 min-w-0">
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5 space-y-3">
               <div className="text-xs uppercase tracking-wide text-gray-400">{selected.category} · {selected.timing}</div>
               <label className="block text-sm">Subject
@@ -120,6 +130,14 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
               </label>
             </div>
 
+            {selected.design ? (
+              <EmailDesigner key={selected.key} email={selected} design={selected.design}
+                onChange={design => updateSelected({ design })} />
+            ) : <>
+            {selected.key !== 'T0' && selected.category !== 'transactional' && (
+              <button type="button" onClick={() => updateSelected({ design: newDesign() })}
+                className="rounded-md bg-brand-400 px-4 py-2 text-brand-50">Create image design</button>
+            )}
             <div className="bg-neutral-50 rounded-lg border border-gray-200 p-5">
               <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Visual preview · no send</div>
               <div className="bg-white rounded-md border border-gray-200 p-5">
@@ -137,7 +155,8 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
                 </button>
               </div>
             </div>
-          </div>
+            </>}
+          </fieldset>
         </div>
       </div>
     </>
