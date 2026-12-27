@@ -39,13 +39,21 @@ function Select<T extends string | number>({
     </label>
   );
 }
-function AssetButton({ asset, set }: { asset?: EmailAsset; set: (a: EmailAsset) => void }) {
+function AssetButton({
+  asset,
+  set,
+  folder,
+}: {
+  folder: string;
+  asset?: EmailAsset;
+  set: (a: EmailAsset) => void;
+}) {
   const [open, show] = useState(false);
   const [error, fail] = useState('');
   return (
     <div>
       <button type="button" className={button} onClick={() => show(true)}>
-        {asset?.path ? 'Replace slice' : 'Choose library image'}
+        {asset?.path ? 'Replace slice' : 'Upload or choose image'}
       </button>
       {asset?.path && (
         <span className="ml-2 break-all">
@@ -55,6 +63,7 @@ function AssetButton({ asset, set }: { asset?: EmailAsset; set: (a: EmailAsset) 
       {error && <p role="alert">{error}</p>}
       {open && (
         <ImagePickerModal
+          uploadFolder={folder}
           isOpen
           onClose={() => show(false)}
           accepts={(a) =>
@@ -96,10 +105,12 @@ function fresh(type: EmailModule['type']): EmailModule {
 
 export function EmailDesigner({
   email,
+  landingSlug,
   design: d,
   onChange,
 }: {
   email: CampaignEmailDraft;
+  landingSlug: string;
   design: EmailDesign;
   onChange: (d?: EmailDesign) => void;
 }) {
@@ -133,7 +144,7 @@ export function EmailDesigner({
         </button>
       </div>
       <p>
-        Upload separate JPG, PNG or GIF slices in{' '}
+        Upload slices directly in the image picker or use{' '}
         <a className="underline" href="/admin/assets" target="_blank" rel="noreferrer">
           Assets
         </a>
@@ -141,8 +152,8 @@ export function EmailDesigner({
         links.
       </p>
       <p className="text-gray-600">
-        The theme controls the header, footer and canvas. Modules inherit the canvas unless overridden.
-        Artwork retains its exported colors.
+        Include your logo in the first image. The theme controls the footer and canvas. Modules inherit
+        the canvas unless overridden. Artwork retains its exported colors.
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Select label="Theme" value={d.theme} options={tones} set={(theme) => change({ theme })} />
@@ -156,18 +167,6 @@ export function EmailDesigner({
           />
         ))}
         <Select
-          label="Header"
-          value={d.header.surface}
-          options={surfaces}
-          set={(surface) => change({ header: { ...d.header, surface } })}
-        />
-        <Select
-          label="Header inset"
-          value={d.header.inset}
-          options={spaces}
-          set={(inset) => change({ header: { ...d.header, inset } })}
-        />
-        <Select
           label="Footer"
           value={d.footer.surface}
           options={surfaces}
@@ -175,14 +174,6 @@ export function EmailDesigner({
         />
       </div>
       <div className="flex flex-wrap gap-4">
-        <label>
-          <input
-            type="checkbox"
-            checked={d.header.home}
-            onChange={(e) => change({ header: { ...d.header, home: e.target.checked } })}
-          />{' '}
-          Header homepage link
-        </label>
         <label>
           <input
             type="checkbox"
@@ -224,7 +215,11 @@ export function EmailDesigner({
             </div>
             {(m.type === 'image' || m.type === 'cta') && (
               <>
-                <AssetButton asset={m.asset} set={(asset) => patch({ asset })} />
+                <AssetButton
+                  folder={`campaigns/${landingSlug}/${email.key.toLowerCase()}`}
+                  asset={m.asset}
+                  set={(asset) => patch({ asset })}
+                />
                 {m.type === 'cta' && m.asset && (
                   <button type="button" className={button} onClick={() => patch({ asset: undefined })}>
                     Use native button

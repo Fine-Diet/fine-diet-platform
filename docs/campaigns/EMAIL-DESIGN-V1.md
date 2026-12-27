@@ -22,13 +22,13 @@ The repository includes Eina03 in public/fonts. Validate these starting sizes, t
 | Light | neutral 50 | brand 50 | brand 400 | neutral 600 | accent 900 |
 | Dark | neutral 900 | brand 400 | brand 50 | neutral 50 | accent 100 |
 
-The renderer reads styles/theme.ts. Buttons reverse ink and background. The header and footer use a live Fine Diet name with independent surface controls. Check the outer gutter at 800 px.
+The renderer reads styles/theme.ts. Buttons reverse ink and background. Put the logo in the first image and include the brand in its alt text. Only the footer carries a fixed live Fine Diet name. Check the outer gutter at 800 px.
 
-Upload optimized JPG, PNG or GIF to Assets, using paths such as `campaigns/demo/e1/01-hero-light-v1.jpg`. Use simple folder names with letters, digits, hyphens or underscores. Keep a static first frame for motion. Use only public artwork with no personal data. Store the bucket path and native dimensions. Review the action alt text, transcript and destination for each slice. Only silent, unlinked art can be decorative. Use live disclosures. Public first-party HTTPS paths are held as metadata. Check the plain-text preview for duplicate prose when the original body and transcripts overlap.
+Choose **+ image → Upload or choose image** to upload an optimized JPG, PNG or GIF up to 3 MB. New uploads automatically use `campaigns/{landingSlug}/{emailKey}` with lowercase email keys. Confirm with **Select Image**. Browse by folder in the picker or Assets. Files remain public even if you discard the draft. Use simple folder names with letters, digits, hyphens or underscores. Keep a static first frame for motion. Use only public artwork with no personal data. Store the bucket path and native dimensions. Review the action alt text, transcript and destination for each slice. Only silent, unlinked art can be decorative. Use live disclosures. Public first-party HTTPS paths are held as metadata. Check the plain-text preview for duplicate prose when the original body and transcripts overlap.
 
 ## Architecture and QA
 
-The optional design contains strict versioned fields, mandatory header and footer slots and an ordered module array. Add future hybrid modules to the same schema, controls, renderer and tests. The preview uses escaped table markup in a sandboxed frame. Images off simulates fallback copy. Email clients may handle actual blocking differently.
+The optional design contains strict versioned fields, a shared footer and preserved legacy header metadata and an ordered module array. Add future hybrid modules to the same schema, controls, renderer and tests. The preview uses escaped table markup in a sandboxed frame. Images off simulates fallback copy. Email clients may handle actual blocking differently.
 
 Run from the repository root using installed development dependencies.
 

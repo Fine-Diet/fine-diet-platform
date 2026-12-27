@@ -12,6 +12,8 @@ import { useState, useEffect, useRef } from 'react';
 import { getCurrentUserWithRoleFromSSR, AuthenticatedUser } from '@/lib/authServer';
 import type { MediaAsset } from '@/lib/mediaAssetsTypes';
 
+import { AssetFolderFilter, assetFolder } from '@/components/admin/AssetFolderFilter';
+
 interface AssetsPageProps {
   user: AuthenticatedUser;
 }
@@ -20,6 +22,8 @@ export default function AssetsPage({ user }: AssetsPageProps) {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [folderFilter, setFolderFilter] = useState('');
+  const visibleAssets = assets.filter(asset => !folderFilter || assetFolder(asset) === folderFilter);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAsset, setSelectedAsset] = useState<MediaAsset | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,8 +75,8 @@ export default function AssetsPage({ user }: AssetsPageProps) {
         try {
           const base64Data = reader.result as string;
           
-          // Determine folder based on file name or use misc
-          const folder = 'misc'; // Can be enhanced with folder selection UI
+          // Keep new uploads in the selected library folder.
+          const folder = folderFilter || 'misc';
 
           const response = await fetch('/api/admin/assets/upload', {
             method: 'POST',
@@ -260,6 +264,10 @@ export default function AssetsPage({ user }: AssetsPageProps) {
             </div>
           )}
 
+          <div className="mb-4 max-w-lg">
+            <AssetFolderFilter assets={assets} value={folderFilter} onChange={setFolderFilter} />
+            <p className="mt-1 text-sm break-all">Upload to {folderFilter || 'misc'} · public URLs</p>
+          </div>
           {/* Upload Area */}
           <div
             className={`mb-6 border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
@@ -322,13 +330,13 @@ export default function AssetsPage({ user }: AssetsPageProps) {
             <div className="text-center py-12">
               <p className="text-gray-600">Loading assets...</p>
             </div>
-          ) : assets.length === 0 ? (
+          ) : visibleAssets.length === 0 ? (
             <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
               <p className="text-gray-600">No assets found. Upload an image to get started.</p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-              {assets.map((asset) => (
+              {visibleAssets.map((asset) => (
                 <button
                   key={asset.id}
                   onClick={() => handleAssetClick(asset)}

@@ -44,13 +44,32 @@ const assert = require('node:assert/strict');
     });
     const path = 'qa/100-art.png',
       url = 'https://synthetic.supabase.co/storage/v1/object/public/assets/' + path;
+    const uploadedPath = 'campaigns/qa/e1/101-logo.png';
+    const uploadedUrl = url.replace(path, uploadedPath);
+    let uploadRequest;
     let saved,
       unexpected = [];
     await p.route('**/*', (route) => {
       const r = route.request();
       if (r.url() === 'http://localhost/')
         return route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body></body>' });
-      if (r.url() === url)
+      if (r.url() === 'http://localhost/api/admin/assets/upload' && r.method() === 'POST') {
+        uploadRequest = r.postDataJSON();
+        return route.fulfill({
+          json: {
+            success: true,
+            asset: {
+              id: 'logo',
+              filename: 'logo.png',
+              bucket: 'assets',
+              path: uploadedPath,
+              public_url: uploadedUrl,
+              mime_type: 'image/png',
+            },
+          },
+        });
+      }
+      if (r.url() === url || r.url() === uploadedUrl)
         return route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') });
       if (r.url() === 'http://localhost/api/admin/assets')
         return route.fulfill({
@@ -81,11 +100,31 @@ const assert = require('node:assert/strict');
     await p.getByText('E1', { exact: true }).click();
     await click('Create image design');
     await click('+ image');
-    await click('Choose library image');
+    await click('Upload or choose image');
     await p.getByRole('button', { name: /art.png/ }).click();
     await p.waitForFunction(
       () => [...document.images].length === 2 && [...document.images].every((i) => i.naturalWidth),
     );
+    await click('Select Image');
+    await click('Replace slice');
+    const file = p.locator('input[type=file]');
+    await file.setInputFiles({
+      name: 'big.jpg',
+      mimeType: 'image/jpeg',
+      buffer: Buffer.alloc(3 * 1024 * 1024 + 1),
+    });
+    await p.getByText(/Optimize this slice/).waitFor();
+    assert.equal(uploadRequest, undefined);
+    await file.setInputFiles({
+      name: 'logo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    });
+    await p.getByText('logo.png', { exact: true }).last().waitFor();
+    assert.equal(uploadRequest.folder, 'campaigns/qa/e1');
+    assert.equal(uploadRequest.file, 'data:image/png;base64,' + png);
+    assert.equal(await p.getByLabel('Browse folder').inputValue(), 'campaigns/qa/e1');
+    assert.equal(await p.getByRole('button', { name: /art.png/ }).count(), 0);
     await click('Select Image');
     await p.getByLabel(/Alt text/).fill('A pause at the table');
     await p.getByLabel(/Full slice/).fill('Take a moment to notice your meal.');
@@ -128,6 +167,7 @@ const assert = require('node:assert/strict');
     assert.equal(saved.sequence.emails.length, 9);
     assert.equal(saved.expectedUpdatedAt, 'v1');
     assert.equal(saved.sequence.emails[1].design.modules[1].asset.width, 1200);
+    assert.equal(saved.sequence.emails[1].design.modules[1].asset.path, uploadedPath);
     assert.deepEqual(unexpected, []);
     console.log('Editor OK');
   } finally {

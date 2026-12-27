@@ -72,7 +72,7 @@ const moduleSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('spacer'), height: spacing }).strict(),
 ]);
 export type EmailModule = z.infer<typeof moduleSchema>;
-// Header and footer are mandatory, shared slots, outside the reorderable body.
+// Keep previous header settings readable for existing V1 drafts. The first slice now owns branding.
 export const designSchema = z
   .object({
     version: z.literal(1),
@@ -109,7 +109,7 @@ export function newDesign(): EmailDesign {
     outer: 'theme',
     canvas: 'theme',
     defaultSurface: 'theme',
-    header: { surface: 'theme', home: true, inset: 24 },
+    header: { surface: 'theme', home: false, inset: 0 },
     footer: { surface: 'theme', contact: true },
     modules: [],
   };

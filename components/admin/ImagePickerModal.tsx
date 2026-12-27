@@ -8,7 +8,11 @@
 import { useRef, useState, useEffect } from 'react';
 import type { MediaAsset } from '@/lib/mediaAssetsTypes';
 
+import { assetFolder, AssetFolderFilter } from './AssetFolderFilter';
+import { EmailSliceUpload } from './EmailSliceUpload';
+
 interface ImagePickerModalProps {
+  uploadFolder?: string;
   isOpen: boolean;
   onClose: () => void;
   onSelect: (url: string, asset: MediaAsset) => void;
@@ -16,7 +20,8 @@ interface ImagePickerModalProps {
   currentValue?: string;
 }
 
-export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentValue }: ImagePickerModalProps) {
+export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, uploadFolder }: ImagePickerModalProps) {
+  const [folder, setFolder] = useState('');
   const preview = useRef<HTMLImageElement>(null);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,8 +56,9 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentVa
   };
 
   // Filter assets by search term
-  const filteredAssets = assets.filter((asset) =>
-    (!accepts || accepts(asset)) && asset.filename.toLowerCase().includes(searchTerm.toLowerCase())
+  const eligible = assets.filter(asset => !accepts || accepts(asset));
+  const filteredAssets = eligible.filter((asset) =>
+    (!folder || folder === assetFolder(asset)) && asset.filename.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleSelect = (asset: MediaAsset) => {
@@ -81,7 +87,7 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentVa
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+      <div className="bg-white rounded-lg max-w-6xl w-full max-h-[90vh] overflow-auto flex flex-col">
         {/* Header */}
         <div className="p-6 border-b border-gray-200 flex items-center justify-between">
           <h2 className="text-2xl font-bold text-gray-900">Select Image</h2>
@@ -95,8 +101,19 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentVa
           </button>
         </div>
 
+        {uploadFolder && (
+          <EmailSliceUpload folder={uploadFolder} disabled={loading} onUploaded={asset => {
+            if (accepts && !accepts(asset)) throw new Error('Uploaded asset is not compatible with this design.');
+            setError(null);
+            setSearchTerm('');
+            setAssets(current => [asset, ...current]);
+            setFolder(uploadFolder);
+            setSelectedAsset(asset);
+          }}/>
+        )}
         {/* Search */}
-        <div className="p-4 border-b border-gray-200">
+        <div className="p-4 border-b border-gray-200 space-y-2">
+          {uploadFolder && <AssetFolderFilter assets={eligible} value={folder} suggested={uploadFolder} onChange={setFolder}/>}
           <input
             type="text"
             placeholder="Search by filename..."
@@ -107,7 +124,7 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentVa
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-auto p-4">
+        <div className="flex-1 min-h-[120px] overflow-auto p-4">
           {loading ? (
             <div className="text-center py-12">
               <p className="text-gray-600">Loading assets...</p>
@@ -119,7 +136,7 @@ export function ImagePickerModal({ isOpen, onClose, onSelect, accepts, currentVa
           ) : filteredAssets.length === 0 ? (
             <div className="text-center py-12">
               <p className="text-gray-600">
-                {searchTerm ? 'No assets found matching your search.' : 'No assets found. Upload images in the Asset Library.'}
+                {searchTerm || folder ? 'No assets found matching your search.' : 'No assets found. Upload images in the Asset Library.'}
               </p>
             </div>
           ) : (

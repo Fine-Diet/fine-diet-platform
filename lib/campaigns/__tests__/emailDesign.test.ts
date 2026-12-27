@@ -90,3 +90,12 @@ it('inverts shared footer independently and keeps decorative images silent', () 
   expect(html).toContain('bgcolor="#302a21"');
   expect(html).toContain('bgcolor="#f3f3ea"');
 });
+
+it('starts with the logo slice and keeps only the footer identity for previously saved designs', () => {
+  const legacy = { ...design, header: { home: true, inset: 24, surface: 'light' } as const };
+  const { html, destinations } = renderEmailDesign({ ...email, design: legacy });
+  expect(html.match(/<strong>Fine Diet<\/strong>/g)).toHaveLength(1);
+  expect(html.indexOf('<img')).toBeLessThan(html.indexOf('<strong>Fine Diet'));
+  expect(destinations).not.toContain('Fine Diet — https://myfinediet.com/');
+  expect(designSchema.parse(legacy)).toEqual(legacy);
+});

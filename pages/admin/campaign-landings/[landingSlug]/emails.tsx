@@ -110,6 +110,11 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
           <fieldset disabled={saving} className="space-y-4 min-w-0">
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5 space-y-3">
               <div className="text-xs uppercase tracking-wide text-gray-400">{selected.category} · {selected.timing}</div>
+              {selected.key === 'T0' && (
+                <p className="rounded-md bg-blue-50 p-3 text-sm text-blue-900">
+                  T0 is a planning draft. Edits here do not change the separate assessment results notification.
+                </p>
+              )}
               <label className="block text-sm">Subject
                 <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.subject} onChange={(e) => updateSelected({ subject: e.target.value })} />
               </label>
@@ -131,7 +136,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             </div>
 
             {selected.design ? (
-              <EmailDesigner key={selected.key} email={selected} design={selected.design}
+              <EmailDesigner landingSlug={landing.landingSlug} key={selected.key} email={selected} design={selected.design}
                 onChange={design => updateSelected({ design })} />
             ) : <>
             {selected.key !== 'T0' && selected.category !== 'transactional' && (

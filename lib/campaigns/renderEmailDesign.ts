@@ -40,9 +40,8 @@ export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
   ) {
     return `<tr><td align="center" bgcolor="${p.bg}" style="background:${p.bg};color:${p.ink};font:16px/1.5 Arial,sans-serif;overflow-wrap:anywhere;word-break:break-word;padding:${top}px ${inset}px ${bottom}px;${style}">${content}</td></tr>`;
   }
-  const header = palette(d.header.surface);
-  text.push(destination('Fine Diet', d.header.home ? home : undefined), ...email.body);
-  let rows = row(header, '<strong>Fine Diet</strong>', 24, 24, d.header.inset, 'font-size:26px');
+  text.push(...email.body);
+  let rows = '';
   for (const m of d.modules) {
     const p = palette(m.surface, bodyTone);
     const add = (s: string, style = '') => {
