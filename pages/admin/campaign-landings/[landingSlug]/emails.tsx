@@ -1,4 +1,7 @@
 import type { GetServerSideProps } from 'next';
+import { EmailDesigner } from '@/components/admin/EmailDesigner';
+import { designSchema, newDesign } from '@/lib/campaigns/emailDesign';
+import { EmailProofPanel } from '@/components/admin/EmailProofPanel';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -18,6 +21,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   const [updatedAt, setUpdatedAt] = useState(initialUpdatedAt);
   const [selectedKey, setSelectedKey] = useState(initial.emails[0]?.key ?? 'T0');
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const selected = useMemo(
@@ -26,6 +30,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   );
 
   function updateSelected(patch: Partial<CampaignEmailDraft>) {
+    setDirty(true);
     setSequence((prev) => ({
       ...prev,
       emails: prev.emails.map((email) => (email.key === selected.key ? { ...email, ...patch } : email)),
@@ -34,6 +39,12 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   }
 
   async function handleSave() {
+    const invalid = sequence.emails.find(e => e.design && !designSchema.safeParse(e.design).success);
+    if (invalid) {
+      setSelectedKey(invalid.key);
+      setError('Complete the highlighted design fields in ' + invalid.key + ' before saving.');
+      return;
+    }
     setSaving(true);
     setError('');
     setSaved(false);
@@ -49,7 +60,10 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         return;
       }
       setUpdatedAt(json.updatedAt);
+      setDirty(false);
       setSaved(true);
+    } catch {
+      setError('Could not confirm save. Check your connection and retry.');
     } finally {
       setSaving(false);
     }
@@ -72,16 +86,18 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         <div className="mb-6 flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Campaign email drafts</h1>
-            <p className="mt-1 text-sm text-gray-600">Nine no-send drafts. Activation stays disabled. This page never sends mail.</p>
+            <p className="mt-1 text-sm text-gray-600">Nine drafts. Campaign delivery is disabled. Inbox tests are separate.</p>
           </div>
           <button type="button" onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 disabled:opacity-40">
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
+        <EmailProofPanel slug={landing.landingSlug} messageKey={selected.key}
+          enabled={!!selected.design?.modules.length} version={updatedAt} dirty={dirty || saving} />
         {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
-        {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Sending remains disabled.</div>}
+        {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Campaign delivery remains disabled.</div>}
 
-        <div className="grid gap-6 md:grid-cols-[220px_1fr]">
+        <div className="grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
           <ul className="bg-white rounded-lg shadow-sm border border-gray-200 divide-y divide-gray-100 overflow-hidden">
             {sequence.emails.map((email) => (
               <li key={email.key}>
@@ -97,9 +113,14 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             ))}
           </ul>
 
-          <div className="space-y-4">
+          <fieldset disabled={saving} className="space-y-4 min-w-0">
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-5 space-y-3">
               <div className="text-xs uppercase tracking-wide text-gray-400">{selected.category} · {selected.timing}</div>
+              {selected.key === 'T0' && (
+                <p className="rounded-md bg-blue-50 p-3 text-sm text-blue-900">
+                  T0 is a planning draft. Edits here do not change the separate assessment results notification.
+                </p>
+              )}
               <label className="block text-sm">Subject
                 <input className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-gray-900" value={selected.subject} onChange={(e) => updateSelected({ subject: e.target.value })} />
               </label>
@@ -120,6 +141,14 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
               </label>
             </div>
 
+            {selected.design ? (
+              <EmailDesigner landingSlug={landing.landingSlug} key={selected.key} email={selected} design={selected.design}
+                onChange={design => updateSelected({ design })} />
+            ) : <>
+            {selected.key !== 'T0' && selected.category !== 'transactional' && (
+              <button type="button" onClick={() => updateSelected({ design: newDesign() })}
+                className="rounded-md bg-brand-400 px-4 py-2 text-brand-50">Create image design</button>
+            )}
             <div className="bg-neutral-50 rounded-lg border border-gray-200 p-5">
               <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Visual preview · no send</div>
               <div className="bg-white rounded-md border border-gray-200 p-5">
@@ -137,7 +166,8 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
                 </button>
               </div>
             </div>
-          </div>
+            </>}
+          </fieldset>
         </div>
       </div>
     </>

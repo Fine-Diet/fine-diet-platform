@@ -10,6 +10,7 @@
  */
 
 import { z } from 'zod';
+import { designSchema } from './emailDesign';
 
 export const CAMPAIGN_LANDING_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -49,6 +50,9 @@ export const campaignEmailDraftSchema = z.object({
   body: z.array(z.string().min(1)).min(1),
   ctaLabel: z.string(),
   ctaDestination: z.string(),
+  design: designSchema.optional(),
+}).refine(email => !email.design || (email.key !== 'T0' && email.category !== 'transactional'), {
+  path: ['design'], message: 'Transactional messages stay live text',
 });
 
 export type CampaignEmailDraft = z.infer<typeof campaignEmailDraftSchema>;

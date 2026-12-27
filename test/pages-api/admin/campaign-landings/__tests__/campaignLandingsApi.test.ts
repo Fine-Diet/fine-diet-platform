@@ -333,11 +333,36 @@ describe('campaign landings API gates', () => {
     const landingRoutes = readdirSync(resolve(apiRoot, '[landingSlug]'));
     const sendRouteNames = ['send.ts', 'send.tsx', 'send.js', 'send.jsx'];
 
-    expect(landingRoutes.sort()).toEqual(['composition.ts', 'emails.ts', 'index.ts', 'publish.ts']);
+    expect(landingRoutes.sort()).toEqual(['composition.ts', 'email-proof.ts', 'emails.ts', 'index.ts', 'publish.ts']);
     expect(landingRoutes.filter((name) => sendRouteNames.includes(name))).toEqual([]);
     for (const name of sendRouteNames) {
       expect(existsSync(resolve(apiRoot, '[landingSlug]', name))).toBe(false);
       expect(existsSync(resolve(apiRoot, name))).toBe(false);
     }
   });
+});
+
+it.each([401, 403])('blocks unauthorized email access (%i) before reading drafts', async code => {
+  mockRequireRole.mockImplementation(async (_req, res, roles) => {
+    expect(roles).toEqual(['editor', 'admin']);
+    res.status(code).json({});
+    return null;
+  });
+  for (const method of ['GET', 'PUT']) {
+    expect((await invoke(emailsHandler, { method })).statusCode).toBe(code);
+  }
+  expect(mockGetLanding).not.toHaveBeenCalled();
+  expect(mockSaveEmails).not.toHaveBeenCalled();
+});
+
+it('reports stale editor email saves as 409', async () => {
+  mockRequireRole.mockResolvedValue({ id: 'fixture', role: 'editor' });
+  mockGetLanding.mockResolvedValue({ data: { assessmentSlug: 'gut-check' } });
+  mockSaveEmails.mockResolvedValue({ success: false, conflict: true });
+  const landingSlug = 'qa-campaign-alpha';
+  const sequence = createEmptyEmailSequence(landingSlug, 'gut-check');
+  const response = await invoke(emailsHandler, {
+    method: 'PUT', query: { landingSlug }, body: { sequence, expectedUpdatedAt: 'stale' },
+  });
+  expect(response.statusCode).toBe(409);
 });
