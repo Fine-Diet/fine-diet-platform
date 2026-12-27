@@ -19,7 +19,7 @@ jest.mock('@/lib/supabaseServerClient', () => ({
 const original = process.env;
 const originalFetch = global.fetch;
 const fetchMock = jest.fn();
-const command = { key: 'E1', confirm: true, expectedUpdatedAt: 'v1' };
+const command = { key: 'E1', confirm: true, expectedUpdatedAt: 'v1', recipient: 'owner@example.com' };
 const db = {
   insert: jest.fn().mockReturnThis(),
   select: jest.fn().mockReturnThis(),
@@ -54,7 +54,7 @@ beforeEach(() => {
     CAMPAIGN_PROOF_RECIPIENT: 'owner@example.com',
   };
   global.fetch = fetchMock;
-  mockAuth.mockResolvedValue({ id: 'editor' });
+  mockAuth.mockResolvedValue({ id: 'editor', role: 'editor' });
   mockFrom.mockReturnValue(db);
   const data = createEmptyEmailSequence('example', 'demo');
   const design = newDesign();
@@ -125,6 +125,10 @@ describe('isolated sender', () => {
   });
   it.each([
     { to: 'other@example.com' },
+    { recipient: 'not-an-email' },
+    { recipient: 'owner@example.com,other@example.com' },
+    { recipient: 'owner@example.com\nother@example.com' },
+    { recipient: ['owner@example.com', 'other@example.com'] },
     { bcc: 'other@example.com' },
     { key: 'T0' },
     { confirm: false },
@@ -168,6 +172,17 @@ describe('isolated sender', () => {
       'campaign_email_proofs',
       'campaign_email_proofs',
     ]);
+  });
+  it('allows an admin to choose exactly one different inbox', async () => {
+    mockAuth.mockResolvedValueOnce({ id: 'admin', role: 'admin' });
+    expect(await run({ ...command, recipient: '  other@example.com  ' })).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).to).toEqual(['other@example.com']);
+  });
+  it('rejects a recipient change by an editor before claiming or sending', async () => {
+    expect(await run({ ...command, recipient: 'other@example.com' })).toBe(403);
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it('never retries unknown responses or bypasses the minute limit', async () => {
     db.single.mockResolvedValueOnce({ error: { code: '23505' } });
