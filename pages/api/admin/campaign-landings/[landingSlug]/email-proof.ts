@@ -2,13 +2,13 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { z } from 'zod';
 import { requireRoleFromApi } from '@/lib/authServer';
 import { getCampaignEmailsDraft, getCampaignLandingDraft } from '@/lib/campaigns/campaignLandingApi';
-import { deliverProof, proofContent, proofConfig } from '@/lib/campaigns/emailProof';
+import { deliverProof, proofContent, proofConfig, proofRecipientSchema } from '@/lib/campaigns/emailProof';
 import { assetUrl } from '@/lib/campaigns/emailDesign';
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 
 const key = z.enum(['E1', 'E2', 'E3', 'A1', 'A2', 'C1', 'C2', 'C3']);
 const command = z
-  .object({ key, expectedUpdatedAt: z.string().min(1), confirm: z.literal(true) })
+  .object({ key, expectedUpdatedAt: z.string().min(1), confirm: z.literal(true), recipient: proofRecipientSchema })
   .strict();
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -31,7 +31,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .order('created_at', { ascending: false })
       .limit(5);
     if (error) return fail(503, 'History unavailable');
-    return res.status(200).json({ success: true, recipient: config.recipient, history: data });
+    return res.status(200).json({ success: true, recipient: config.recipient, canChangeRecipient: actor.role === 'admin', history: data });
   }
   if (req.method !== 'POST') return fail(405, 'Method not allowed');
   if (
@@ -42,7 +42,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return fail(403, 'Use the staging editor');
   const input = command.safeParse(req.body);
   if (!input.success)
-    return fail(400, 'Confirm a saved message. Recipient and content overrides are prohibited.');
+    return fail(400, 'Confirm a saved message and enter one valid email address. Content overrides are prohibited.');
+  if (actor.role !== 'admin' && input.data.recipient !== config.recipient)
+    return fail(403, 'Only an admin can change the test recipient.');
   const [landing, sequence] = await Promise.all([
     getCampaignLandingDraft(slug),
     getCampaignEmailsDraft(slug),
@@ -94,7 +96,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (claim.error?.code === '23505')
     return fail(429, 'A test was just requested. Wait until the next minute.');
   if (claim.error || !claim.data) return fail(503, 'Unable to record test. Nothing was sent.');
-  const outcome = await deliverProof(claim.data.id, content);
+  const outcome = await deliverProof(claim.data.id, content, input.data.recipient);
   const recorded = await history().update(outcome).eq('id', claim.data.id).select('id').single();
   if (recorded.error || !recorded.data || outcome.status === 'unknown')
     return fail(502, 'Delivery uncertain. Check your inbox before retrying.');
