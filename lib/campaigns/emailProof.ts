@@ -1,9 +1,13 @@
 import { createHash } from 'crypto';
+import { z } from 'zod';
 import type { CampaignEmailDraft } from './campaignLandingTypes';
 import { renderEmailDesign } from './renderEmailDesign';
 
-// No fallback to RESEND_API_KEY or the campaign sender. Pin the one approved
-// recipient independently of deployment settings, without publishing it in Git.
+// No fallback to RESEND_API_KEY or the campaign sender. Keep the approved default
+// recipient independently pinned; only an authorized admin may choose another inbox.
+export const proofRecipientSchema = z.string().trim().max(254).email().refine(
+  value => !/[\s,;<>]/.test(value), 'Enter one email address',
+);
 export function proofConfig() {
   const recipient = process.env.CAMPAIGN_PROOF_RECIPIENT;
   const token = process.env.CAMPAIGN_PROOF_RESEND_KEY;
@@ -40,9 +44,15 @@ export function proofContent(email: CampaignEmailDraft) {
   };
 }
 
-export async function deliverProof(id: string, content: NonNullable<ReturnType<typeof proofContent>>) {
+export async function deliverProof(
+  id: string,
+  content: NonNullable<ReturnType<typeof proofContent>>,
+  recipient: string,
+) {
   const config = proofConfig();
   if (!config) throw new Error('Proof delivery disabled');
+  const destination = proofRecipientSchema.safeParse(recipient);
+  if (!destination.success) return { status: 'rejected', provider_id: null };
   try {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -55,7 +65,7 @@ export async function deliverProof(id: string, content: NonNullable<ReturnType<t
       },
       body: JSON.stringify({
         from: content.from,
-        to: [config.recipient],
+        to: [destination.data],
         subject: content.subject,
         html: content.html,
         text: content.text,
