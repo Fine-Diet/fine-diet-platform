@@ -156,7 +156,7 @@ describe('isolated sender', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.resend.com/emails');
     expect(JSON.parse(init.body)).toEqual({
-      from: 'Fine Diet Preview <onboarding@resend.dev>',
+      from: 'Fine Diet Preview <preview@email.myfinediet.com>',
       to: ['owner@example.com'],
       subject: '[TEST] E1 draft subject',
       html: expect.stringContaining('<img'),
