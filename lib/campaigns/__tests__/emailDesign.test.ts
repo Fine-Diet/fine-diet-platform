@@ -99,3 +99,30 @@ it('starts with the logo slice and keeps only the footer identity for previously
   expect(destinations).not.toContain('Fine Diet — https://myfinediet.com/');
   expect(designSchema.parse(legacy)).toEqual(legacy);
 });
+
+it('supports custom RGB colors at every active surface without changing existing presets', () => {
+  const custom: EmailDesign = {
+    ...design, theme: '#123456', outer: '#ABCDEF', canvas: '#FEDCBA',
+    defaultSurface: '#102030', footer: { ...design.footer, surface: '#FFFFFF' },
+    modules: [{ ...image, surface: '#112233' }, { ...base, id: 'inherit', type: 'spacer', height: 24 }],
+  };
+  expect(designSchema.parse(custom)).toEqual(custom);
+  const { html } = renderEmailDesign({ ...email, design: custom });
+  for (const color of ['#ABCDEF', '#FEDCBA', '#102030', '#FFFFFF', '#112233'])
+    expect(html).toContain('bgcolor="' + color + '"');
+  expect(html).toContain('background:#112233;color:#FFFFFF');
+  expect(html).toContain('background:#FFFFFF;color:#000000');
+  const inherited = renderEmailDesign({ ...email, design: { ...newDesign(), theme: '#123456', modules: [image] } });
+  expect(inherited.html).toContain('bgcolor="#123456"');
+  expect(inherited.html).not.toContain('background:undefined');
+  expect(designSchema.parse(design)).toEqual(design);
+});
+it.each(['#123', '#12345678', '#ABCDEX', 'red', '#FFFFFF;url(https://example.com)', '#FFFFFF" onload="alert(1)'])(
+  'rejects invalid or injected hex values %s',
+  value => {
+    for (const field of ['theme', 'outer', 'canvas', 'defaultSurface'])
+      expect(designSchema.safeParse({ ...design, [field]: value }).success).toBe(false);
+    expect(designSchema.safeParse({ ...design, footer: { ...design.footer, surface: value } }).success).toBe(false);
+    expect(designSchema.safeParse({ ...design, modules: [{ ...image, surface: value }] }).success).toBe(false);
+  },
+);
