@@ -92,6 +92,8 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
+        <EmailProofPanel slug={landing.landingSlug} messageKey={selected.key}
+          enabled={!!selected.design?.modules.length} version={updatedAt} dirty={dirty || saving} />
         {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
         {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Campaign delivery remains disabled.</div>}
 
@@ -139,10 +141,6 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
               </label>
             </div>
 
-            {selected.design && selected.design.modules.length > 0 && (
-              <EmailProofPanel key={selected.key} slug={landing.landingSlug}
-                messageKey={selected.key} version={updatedAt} dirty={dirty} />
-            )}
             {selected.design ? (
               <EmailDesigner landingSlug={landing.landingSlug} key={selected.key} email={selected} design={selected.design}
                 onChange={design => updateSelected({ design })} />
