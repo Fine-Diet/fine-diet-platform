@@ -111,6 +111,40 @@ describe('isolated sender', () => {
       return hash;
     });
   });
+  describe('controlled production authoring', () => {
+    beforeEach(() => {
+      process.env.VERCEL_ENV = 'production';
+      process.env.VERCEL_PROJECT_ID = 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I';
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tssvlflebugqhtogqdfs.supabase.co';
+      process.env.CAMPAIGN_PROOF_PRODUCTION_ENABLED = 'true';
+      delete process.env.CAMPAIGN_PUBLISH_ENABLED;
+      delete process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED;
+    });
+    it('allows the dedicated proof configuration with publishing held', () => {
+      expect(proofConfig()).toEqual({ recipient: 'owner@example.com', token: 'fake' });
+    });
+    it.each([
+      ['VERCEL_ENV', 'preview'],
+      ['VERCEL_PROJECT_ID', 'wrong'],
+      ['NEXT_PUBLIC_SUPABASE_URL', 'https://kifelefcrypszqmelokc.supabase.co'],
+      ['CAMPAIGN_PROOF_PRODUCTION_ENABLED', 'false'],
+      ['CAMPAIGN_PUBLISH_ENABLED', 'true'],
+      ['CAMPAIGN_PUBLIC_LANDING_ENABLED', 'true'],
+    ])('fails closed for %s=%s', async (key, value) => {
+      process.env[key] = value;
+      expect(await run()).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+    it('does not fall back to the existing application sender key', () => {
+      delete process.env.CAMPAIGN_PROOF_RESEND_KEY;
+      process.env.RESEND_API_KEY = 'unrelated';
+      expect(proofConfig()).toBeNull();
+    });
+    it('requires an explicit production proof opt-in', () => {
+      delete process.env.CAMPAIGN_PROOF_PRODUCTION_ENABLED;
+      expect(proofConfig()).toBeNull();
+    });
+  });
   it.each([
     'VERCEL_ENV',
     'VERCEL_PROJECT_ID',
