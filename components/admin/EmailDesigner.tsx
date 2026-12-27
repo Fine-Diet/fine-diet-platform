@@ -10,6 +10,10 @@ import {
   type EmailDesign,
   type EmailModule,
   type EmailAsset,
+  type EmailTheme,
+  type EmailSurface,
+  type HexColor,
+  hexColor,
 } from '@/lib/campaigns/emailDesign';
 import { renderEmailDesign } from '@/lib/campaigns/renderEmailDesign';
 import type { CampaignEmailDraft } from '@/lib/campaigns/campaignLandingTypes';
@@ -37,6 +41,44 @@ function Select<T extends string | number>({
         ))}
       </select>
     </label>
+  );
+}
+function ColorSelect<T extends EmailSurface>({
+  label, value, options, set, initial = '#F3F3EA',
+}: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  set: (value: T) => void;
+  initial?: HexColor;
+}) {
+  const custom = value.startsWith('#');
+  const valid = !custom || hexColor.safeParse(value).success;
+  return (
+    <div className="min-w-0 space-y-1">
+      <label className="block">
+        {label}
+        <select className={control} value={custom ? 'custom' : value} onChange={e => {
+          const next = e.target.value;
+          if (next === 'custom') set(initial as T);
+          else if (options.includes(next as T)) set(next as T);
+        }}>
+          {options.map(option => <option key={option} value={option}>{option}</option>)}
+          <option value="custom">Custom hex</option>
+        </select>
+      </label>
+      {custom && (
+        <div className="flex items-center gap-2">
+          <input type="color" aria-label={label + ' color picker'}
+            className="h-9 w-9 shrink-0 cursor-pointer rounded border border-gray-300"
+            value={valid ? value : '#F3F3EA'} onChange={e => set(e.target.value.toUpperCase() as T)} />
+          <input type="text" aria-label={label + ' hex'} className={control}
+            value={value} maxLength={7} placeholder="#F3F3EA" aria-invalid={!valid}
+            onChange={e => set((e.target.value.startsWith('#') ? e.target.value : '#' + e.target.value) as T)} />
+        </div>
+      )}
+      {!valid && <p className="text-red-700" role="alert">Enter 6 hex digits.</p>}
+    </div>
   );
 }
 function AssetButton({
@@ -152,13 +194,13 @@ export function EmailDesigner({
         links.
       </p>
       <p className="text-gray-600">
-        Include your logo in the first image. The theme controls the footer and canvas. Modules inherit
+        Include your logo in the first image. Custom hex colors set the background; live text adjusts for contrast. Modules inherit
         the canvas unless overridden. Artwork retains its exported colors.
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Select label="Theme" value={d.theme} options={tones} set={(theme) => change({ theme })} />
+        <ColorSelect<EmailTheme> label="Theme" value={d.theme} options={tones} set={(theme) => change({ theme })} />
         {(['outer', 'canvas', 'defaultSurface'] as const).map((k, i) => (
-          <Select
+          <ColorSelect<EmailSurface>
             key={k}
             label={['Outer', 'Canvas', 'Modules'][i]}
             value={d[k]}
@@ -166,7 +208,7 @@ export function EmailDesigner({
             set={(v) => change({ [k]: v })}
           />
         ))}
-        <Select
+        <ColorSelect<EmailSurface>
           label="Footer"
           value={d.footer.surface}
           options={surfaces}
@@ -295,7 +337,7 @@ export function EmailDesigner({
               </label>
             )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Select
+              <ColorSelect<EmailSurface>
                 label="Surface"
                 value={m.surface}
                 options={surfaces}
@@ -380,7 +422,7 @@ export function EmailDesigner({
           </details>
         </>
       ) : (
-        <p>Complete each module to preview this draft.</p>
+        <p>Complete the design fields to preview this draft.</p>
       )}
     </section>
   );
