@@ -53,8 +53,8 @@ const assert = require('node:assert/strict');
       const r = route.request();
       if (r.url() === 'http://localhost/')
         return route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body></body>' });
-      if (r.url() === 'http://localhost/api/admin/campaign-landings/qa/email-proof?key=E1')
-        return route.fulfill({ json: { success: true, recipient: 'owner@example.com', history: [] } });
+      if (/^http:\/\/localhost\/api\/admin\/campaign-landings\/qa\/email-proof\?key=E[12]$/.test(r.url()))
+        return route.fulfill({ json: { success: true, recipient: 'owner@example.com', canChangeRecipient: true, history: [] } });
       if (
         r.url() === 'http://localhost/api/admin/campaign-landings/qa/email-proof' &&
         r.method() === 'POST'
@@ -141,7 +141,13 @@ const assert = require('node:assert/strict');
     await p.getByLabel('Live text').fill('Sample only');
     await p.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('dark');
     await p.getByRole('combobox', { name: 'Footer', exact: true }).selectOption('light');
+    await p.getByRole('combobox', { name: 'Outer', exact: true }).selectOption('custom');
+    await p.getByLabel('Outer hex', { exact: true }).fill('#ABCDEF');
+    await p.getByRole('combobox', { name: 'Canvas', exact: true }).selectOption('custom');
+    await p.getByLabel('Canvas hex', { exact: true }).fill('#FEDCBA');
     await p.locator('article').last().getByText('Up').click();
+    await p.frameLocator('iframe').locator('table[bgcolor="#ABCDEF"]').waitFor();
+    await p.frameLocator('iframe').locator('table.canvas[bgcolor="#FEDCBA"]').waitFor();
     const frame = p.frameLocator('iframe');
     for (const inset of [0, 24]) {
       await p.locator('article').last().getByLabel('Inset').selectOption(String(inset));
@@ -171,6 +177,17 @@ const assert = require('node:assert/strict');
       .locator('pre')
       .getByText(/Take a moment/)
       .waitFor();
+    // Switching messages must never append proof panels or leave the previous message controls active.
+    await p.getByText('E2', { exact: true }).click();
+    await click('Create image design');
+    await click('+ spacer');
+    await p.getByText('Test email · E2', { exact: true }).waitFor();
+    for (const key of ['E1', 'E2', 'E1', 'E2', 'E1']) {
+      await p.getByText(key, { exact: true }).click();
+      await p.getByText('Test email · ' + key, { exact: true }).waitFor();
+      assert.equal(await p.locator('details[aria-label="Inbox preview"]').count(), 1);
+    }
+    await p.getByText('Test email · E1', { exact: true }).click();
     assert.equal(await p.getByRole('button', { name: 'Send Test Email' }).isDisabled(), true);
     await click('Save drafts');
     await p.getByText(/Email drafts saved/).waitFor();
@@ -181,7 +198,7 @@ const assert = require('node:assert/strict');
     p.once('dialog', (dialog) => dialog.accept());
     await click('Send Test Email');
     await p.getByText(/Test accepted/).waitFor();
-    assert.deepEqual(testRequest, { key: 'E1', expectedUpdatedAt: 'v2', confirm: true });
+    assert.deepEqual(testRequest, { key: 'E1', expectedUpdatedAt: 'v2', confirm: true, recipient: 'owner@example.com' });
     assert.deepEqual(unexpected, []);
     console.log('Editor OK');
   } finally {
