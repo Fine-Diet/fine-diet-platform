@@ -12,7 +12,16 @@ const spacing = z.union([
   z.literal(32),
   z.literal(48),
 ]);
-const surface = z.enum(surfaces);
+// Six-digit RGB only; never accept CSS expressions, URLs, alpha, or arbitrary markup.
+export type HexColor = `#${string}`;
+export const hexColor = z.custom<HexColor>(
+  (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value),
+  'Enter a six-digit hex color, e.g. #F3F3EA',
+);
+const themeColor = z.union([z.enum(tones), hexColor]);
+const surface = z.union([z.enum(surfaces), hexColor]);
+export type EmailTheme = z.infer<typeof themeColor>;
+export type EmailSurface = z.infer<typeof surface>;
 const copy = z.string().trim().min(1, 'Enter meaningful copy').max(4000);
 // Store a bucket-relative key only. Never let a draft select a host or include query tokens.
 export const assetPath = z
@@ -77,7 +86,7 @@ export const designSchema = z
   .object({
     version: z.literal(1),
     mode: z.literal('full-image'),
-    theme: z.enum(tones),
+    theme: themeColor,
     outer: surface,
     canvas: surface,
     defaultSurface: surface,
