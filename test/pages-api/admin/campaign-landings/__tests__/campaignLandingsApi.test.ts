@@ -333,7 +333,7 @@ describe('campaign landings API gates', () => {
     const landingRoutes = readdirSync(resolve(apiRoot, '[landingSlug]'));
     const sendRouteNames = ['send.ts', 'send.tsx', 'send.js', 'send.jsx'];
 
-    expect(landingRoutes.sort()).toEqual(['composition.ts', 'emails.ts', 'index.ts', 'publish.ts']);
+    expect(landingRoutes.sort()).toEqual(['composition.ts', 'email-proof.ts', 'emails.ts', 'index.ts', 'publish.ts']);
     expect(landingRoutes.filter((name) => sendRouteNames.includes(name))).toEqual([]);
     for (const name of sendRouteNames) {
       expect(existsSync(resolve(apiRoot, '[landingSlug]', name))).toBe(false);

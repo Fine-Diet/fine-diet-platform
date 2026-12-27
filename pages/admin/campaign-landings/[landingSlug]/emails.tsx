@@ -1,6 +1,7 @@
 import type { GetServerSideProps } from 'next';
 import { EmailDesigner } from '@/components/admin/EmailDesigner';
 import { designSchema, newDesign } from '@/lib/campaigns/emailDesign';
+import { EmailProofPanel } from '@/components/admin/EmailProofPanel';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -20,6 +21,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   const [updatedAt, setUpdatedAt] = useState(initialUpdatedAt);
   const [selectedKey, setSelectedKey] = useState(initial.emails[0]?.key ?? 'T0');
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const selected = useMemo(
@@ -28,6 +30,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
   );
 
   function updateSelected(patch: Partial<CampaignEmailDraft>) {
+    setDirty(true);
     setSequence((prev) => ({
       ...prev,
       emails: prev.emails.map((email) => (email.key === selected.key ? { ...email, ...patch } : email)),
@@ -57,6 +60,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         return;
       }
       setUpdatedAt(json.updatedAt);
+      setDirty(false);
       setSaved(true);
     } catch {
       setError('Could not confirm save. Check your connection and retry.');
@@ -82,14 +86,14 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         <div className="mb-6 flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Campaign email drafts</h1>
-            <p className="mt-1 text-sm text-gray-600">Nine no-send drafts. Activation stays disabled. This page never sends mail.</p>
+            <p className="mt-1 text-sm text-gray-600">Nine drafts. Campaign delivery is disabled. Inbox tests are separate.</p>
           </div>
           <button type="button" onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 disabled:opacity-40">
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
         {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
-        {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Sending remains disabled.</div>}
+        {saved && <div className="mb-5 rounded-md bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-700">Email drafts saved. Campaign delivery remains disabled.</div>}
 
         <div className="grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
           <ul className="bg-white rounded-lg shadow-sm border border-gray-200 divide-y divide-gray-100 overflow-hidden">
@@ -135,6 +139,10 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
               </label>
             </div>
 
+            {selected.design && selected.design.modules.length > 0 && (
+              <EmailProofPanel key={selected.key} slug={landing.landingSlug}
+                messageKey={selected.key} version={updatedAt} dirty={dirty} />
+            )}
             {selected.design ? (
               <EmailDesigner landingSlug={landing.landingSlug} key={selected.key} email={selected} design={selected.design}
                 onChange={design => updateSelected({ design })} />

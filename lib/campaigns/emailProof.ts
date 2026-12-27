@@ -1,0 +1,73 @@
+import { createHash } from 'crypto';
+import type { CampaignEmailDraft } from './campaignLandingTypes';
+import { renderEmailDesign } from './renderEmailDesign';
+
+// No fallback to RESEND_API_KEY or the campaign sender. Pin the one approved
+// recipient independently of deployment settings, without publishing it in Git.
+export function proofConfig() {
+  const recipient = process.env.CAMPAIGN_PROOF_RECIPIENT;
+  const token = process.env.CAMPAIGN_PROOF_RESEND_KEY;
+  if (
+    process.env.VERCEL_ENV !== 'preview' ||
+    process.env.VERCEL_PROJECT_ID !== 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'https://kifelefcrypszqmelokc.supabase.co' ||
+    process.env.CAMPAIGN_PUBLISH_ENABLED !== 'false' ||
+    process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED !== 'false' ||
+    !token ||
+    !recipient ||
+    createHash('sha256').update(recipient).digest('hex') !==
+      '002d715bd2875a8c9c7bd299efe4b4438625eefcc003a14a70da77b1d6263f91'
+  )
+    return null;
+  return { recipient, token };
+}
+
+export function proofContent(email: CampaignEmailDraft) {
+  if (
+    !email.design?.modules.length ||
+    email.category === 'transactional' ||
+    !/^[EAC][123]$/.test(email.key) ||
+    !email.subject.trim() ||
+    /[\r\n]/.test(email.subject)
+  )
+    return null;
+  const { html, text } = renderEmailDesign(email);
+  return {
+    from: 'Fine Diet Preview <onboarding@resend.dev>',
+    subject: '[TEST] ' + email.subject.trim(),
+    html,
+    text,
+  };
+}
+
+export async function deliverProof(id: string, content: NonNullable<ReturnType<typeof proofContent>>) {
+  const config = proofConfig();
+  if (!config) throw new Error('Proof delivery disabled');
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        Authorization: 'Bearer ' + config.token,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'campaign-proof/' + id,
+      },
+      body: JSON.stringify({
+        from: content.from,
+        to: [config.recipient],
+        subject: content.subject,
+        html: content.html,
+        text: content.text,
+      }),
+    });
+    if (!response.ok)
+      return { status: response.status >= 500 ? 'unknown' : 'rejected', provider_id: null };
+    const receipt = await response.json();
+    if (typeof receipt.id === 'string' && receipt.id)
+      return { status: 'accepted', provider_id: receipt.id };
+  } catch {
+    /* A timeout can follow acceptance. Never retry automatically. */
+  }
+  return { status: 'unknown', provider_id: null };
+}

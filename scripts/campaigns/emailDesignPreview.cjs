@@ -46,13 +46,22 @@ const assert = require('node:assert/strict');
       url = 'https://synthetic.supabase.co/storage/v1/object/public/assets/' + path;
     const uploadedPath = 'campaigns/qa/e1/101-logo.png';
     const uploadedUrl = url.replace(path, uploadedPath);
-    let uploadRequest;
+    let uploadRequest, testRequest;
     let saved,
       unexpected = [];
     await p.route('**/*', (route) => {
       const r = route.request();
       if (r.url() === 'http://localhost/')
         return route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body></body>' });
+      if (r.url() === 'http://localhost/api/admin/campaign-landings/qa/email-proof?key=E1')
+        return route.fulfill({ json: { success: true, recipient: 'owner@example.com', history: [] } });
+      if (
+        r.url() === 'http://localhost/api/admin/campaign-landings/qa/email-proof' &&
+        r.method() === 'POST'
+      ) {
+        testRequest = r.postDataJSON();
+        return route.fulfill({ json: { success: true } });
+      }
       if (r.url() === 'http://localhost/api/admin/assets/upload' && r.method() === 'POST') {
         uploadRequest = r.postDataJSON();
         return route.fulfill({
@@ -162,12 +171,17 @@ const assert = require('node:assert/strict');
       .locator('pre')
       .getByText(/Take a moment/)
       .waitFor();
+    assert.equal(await p.getByRole('button', { name: 'Send Test Email' }).isDisabled(), true);
     await click('Save drafts');
     await p.getByText(/Email drafts saved/).waitFor();
     assert.equal(saved.sequence.emails.length, 9);
     assert.equal(saved.expectedUpdatedAt, 'v1');
     assert.equal(saved.sequence.emails[1].design.modules[1].asset.width, 1200);
     assert.equal(saved.sequence.emails[1].design.modules[1].asset.path, uploadedPath);
+    p.once('dialog', (dialog) => dialog.accept());
+    await click('Send Test Email');
+    await p.getByText(/Test accepted/).waitFor();
+    assert.deepEqual(testRequest, { key: 'E1', expectedUpdatedAt: 'v2', confirm: true });
     assert.deepEqual(unexpected, []);
     console.log('Editor OK');
   } finally {
