@@ -1,12 +1,24 @@
 import { theme } from '@/styles/theme';
 import type { CampaignEmailDraft } from './campaignLandingTypes';
-import { assetUrl, designSchema, type EmailAsset, type EmailDesign } from './emailDesign';
+import { assetUrl, designSchema, type EmailAsset, type EmailTheme, type EmailSurface } from './emailDesign';
 
 const { brand, neutral, accent } = theme.colors;
 const colors = {
   light: { bg: brand[50], outer: neutral[50], ink: brand[400], muted: neutral[600], link: accent[900] },
   dark: { bg: brand[400], outer: neutral[900], ink: brand[50], muted: neutral[50], link: accent[100] },
 };
+type Palette = { bg: string; outer: string; ink: string; muted: string; link: string };
+function colorPalette(value: EmailTheme): Palette {
+  if (value === 'light' || value === 'dark') return colors[value];
+  // Validated RGB only. Pick the higher-contrast black/white foreground.
+  const channels = [1, 3, 5].map(i => {
+    const v = parseInt(value.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  const ink = luminance > 0.179 ? '#000000' : '#FFFFFF';
+  return { bg: value, outer: value, ink, muted: ink, link: ink };
+}
 const escapeHtml = (s: string) =>
   s
     .replaceAll('&', '&amp;')
@@ -19,9 +31,9 @@ const table = 'role="presentation" cellpadding="0" cellspacing="0" border="0" wi
 // Preview-only output. Destinations are metadata, never navigable HTML.
 export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
   const d = designSchema.parse(email.design);
-  const palette = (s: EmailDesign['outer'], fallback = d.theme) => colors[s === 'theme' ? fallback : s];
+  const palette = (s: EmailSurface, fallback: EmailTheme = d.theme) => colorPalette(s === 'theme' ? fallback : s);
   const canvas = palette(d.canvas);
-  const outer = d.outer === 'theme' ? colors[d.theme].outer : palette(d.outer).bg;
+  const outer = d.outer === 'theme' ? colorPalette(d.theme).outer : palette(d.outer).bg;
   const bodyTone =
     d.defaultSurface === 'theme' ? (d.canvas === 'theme' ? d.theme : d.canvas) : d.defaultSurface;
   const destinations: string[] = [];
