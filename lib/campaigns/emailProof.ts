@@ -11,12 +11,22 @@ export const proofRecipientSchema = z.string().trim().max(254).email().refine(
 export function proofConfig() {
   const recipient = process.env.CAMPAIGN_PROOF_RECIPIENT;
   const token = process.env.CAMPAIGN_PROOF_RESEND_KEY;
+  const staging =
+    process.env.VERCEL_ENV === 'preview' &&
+    process.env.VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' &&
+    process.env.NEXT_PUBLIC_SUPABASE_URL === 'https://kifelefcrypszqmelokc.supabase.co' &&
+    process.env.CAMPAIGN_PUBLISH_ENABLED === 'false' &&
+    process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED === 'false';
+  const held = (value: string | undefined) => value === undefined || value === 'false';
+  const production =
+    process.env.VERCEL_ENV === 'production' &&
+    process.env.VERCEL_PROJECT_ID === 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I' &&
+    process.env.NEXT_PUBLIC_SUPABASE_URL === 'https://tssvlflebugqhtogqdfs.supabase.co' &&
+    process.env.CAMPAIGN_PROOF_PRODUCTION_ENABLED === 'true' &&
+    held(process.env.CAMPAIGN_PUBLISH_ENABLED) &&
+    held(process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED);
   if (
-    process.env.VERCEL_ENV !== 'preview' ||
-    process.env.VERCEL_PROJECT_ID !== 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'https://kifelefcrypszqmelokc.supabase.co' ||
-    process.env.CAMPAIGN_PUBLISH_ENABLED !== 'false' ||
-    process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED !== 'false' ||
+    !(staging || production) ||
     !token ||
     !recipient ||
     createHash('sha256').update(recipient).digest('hex') !==
