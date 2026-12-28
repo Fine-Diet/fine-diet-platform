@@ -81,6 +81,18 @@ it('renders escaped, fluid, inert content and complete alternatives', () => {
   expect(off.html).toContain(image.transcript);
   expect(off.text).toBe(result.text);
 });
+it('removes client canvas gutters without overriding authored text or image spacing', () => {
+  const { html } = renderEmailDesign(email);
+  expect(html).toContain('<meta name="x-apple-disable-message-reformatting">');
+  expect(html).toContain('html,body{margin:0!important;padding:0!important;width:100%!important}');
+  expect(html).toContain('class="canvas"');
+  expect(html).toContain('width:100%;max-width:600px;table-layout:fixed;margin:0 auto;padding:0');
+  expect(html).toContain('max-width:100%!important');
+  expect(html).toContain('padding:0px 0px 0px;font-size:0;line-height:0');
+  expect(html).toContain('padding:0px 24px 0px;font-size:0;line-height:0');
+  expect(html).toContain('padding:32px 24px 32px;font-size:14px');
+});
+
 it('inverts shared footer independently and keeps decorative images silent', () => {
   const dark = newDesign();
   dark.footer.surface = 'dark';
