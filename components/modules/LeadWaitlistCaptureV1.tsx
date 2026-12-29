@@ -244,7 +244,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
           )}
 
           <form onSubmit={handleSubmit} className="mt-2 space-y-3" noValidate>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 max-[359px]:[&>input]:col-span-2">
               <BandedField
                 label={content.firstNameLabel ?? 'First Name'}
                 autoComplete="given-name"

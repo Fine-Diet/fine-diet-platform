@@ -160,7 +160,7 @@ export default function PricingCard({
       {/* PriceDisplayZone */}
       {compact ? (
         !children && (
-          <div className="mt-3 rounded-2xl border border-neutral-900/30 px-3 py-2.5">
+          <div className="mt-3 rounded-lg border border-neutral-900/30 px-3 py-2.5">
             <Rate card={card} />
           </div>
         )
