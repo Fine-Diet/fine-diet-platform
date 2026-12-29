@@ -809,7 +809,7 @@ export default function StartView({
         <StartRuntimeModuleZone zone="beforePricing" modules={runtimeModules.beforePricing} />
 
         {isVisible('pricing') && (
-          <section id="plans" className="relative z-10 -mt-8 scroll-mt-20 rounded-t-[2rem] bg-neutral-0 px-5 py-12 text-neutral-900 md:px-10 md:py-16 lg:py-20">
+          <section id="plans" className="relative z-10 -mt-8 scroll-mt-20 rounded-t-[2rem] bg-neutral-0 px-6 py-12 text-neutral-900 sm:px-10 sm:py-16 lg:py-20">
             <div id="pricing" className="mx-auto max-w-3xl scroll-mt-20">
               <h2 className="text-center text-3xl font-semibold leading-tight antialiased md:text-left md:text-5xl">
                 {config?.pricing?.heading ?? (

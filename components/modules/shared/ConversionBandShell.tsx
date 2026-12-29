@@ -71,8 +71,8 @@ export function ConversionBandShell({
       className={`w-full scroll-mt-20 border-b-8 border-neutral-900 text-neutral-900 ${bgClass}`}
     >
       {showRail && <ConversionRail text={String(railText).trim()} />}
-      <div className="px-4 py-8 sm:px-[5.5%] sm:py-12">
-        <div className={`mx-auto w-full rounded-2xl bg-neutral-900/[0.07] px-4 py-6 sm:px-12 sm:py-9 ${contentMaxWidth}`}>
+      <div className="px-6 py-12 sm:px-10 sm:py-16 md:px-[5.5%] md:py-12">
+        <div className={`mx-auto w-full rounded-2xl bg-neutral-900/[0.07] border border-transparent px-8 py-6 max-md:max-w-none max-md:[&>div]:max-w-none md:border-0 md:px-12 md:py-9 ${contentMaxWidth}`}>
           {children}
         </div>
       </div>

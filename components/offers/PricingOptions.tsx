@@ -31,7 +31,7 @@ export function PricingOptions({ cards, gridClass }: { cards: DisplayCard[]; gri
   const rates = plans.find(group => group.includes(selected))!;
 
   return (
-    <div className="rounded-2xl border border-neutral-900/30 px-3.5 pb-5 pt-4 text-neutral-900 [overflow-wrap:anywhere] md:rounded-none md:border-0 md:p-0">
+    <div className="rounded-2xl border border-neutral-900/30 px-8 py-6 text-neutral-900 [overflow-wrap:anywhere] md:rounded-none md:border-0 md:p-0">
       <div className="md:hidden">
         {selected.zones.eyebrow?.trim() && (
           <p className="mb-1.5 px-1 text-sm font-light text-neutral-500">{selected.zones.eyebrow}</p>
