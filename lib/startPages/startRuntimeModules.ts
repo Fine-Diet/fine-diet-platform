@@ -392,7 +392,6 @@ export function createLeadWaitlistCaptureStarterContent(
   variant: 'simple' | 'priority' | 'concierge',
 ): Record<string, unknown> {
   const base = {
-    eyebrow: 'Waitlist',
     title: 'Join the app waitlist',
     description:
       'Join the Fine Diet waitlist for launch updates, early access invitations, and first notice when the app opens to new users.',
@@ -419,7 +418,7 @@ export function createLeadWaitlistCaptureStarterContent(
     startPageSlug: null,
     redirectPath: null,
     layout: 'banded',
-    backgroundTone: 'blue',
+    backgroundTone: 'cream',
     railEnabled: true,
     railText: 'JOIN THE WAITLIST',
     anchorId: 'waitlist',
@@ -471,7 +470,6 @@ export function createAccessCodeGateStarterContent(
   variant: 'simple' | 'private_offer' | 'cohort',
 ): Record<string, unknown> {
   const base = {
-    eyebrow: 'Private access',
     title: 'Enter Your Access Code',
     description: 'Enter the code you received to unlock access.',
     codeLabel: 'Access code',
@@ -496,7 +494,7 @@ export function createAccessCodeGateStarterContent(
     offerKey: null,
     codeKey: null,
     layout: 'banded',
-    backgroundTone: 'blue',
+    backgroundTone: 'cream',
     railEnabled: true,
     railText: 'ENTER ACCESS CODE',
     anchorId: 'access-code',

@@ -961,7 +961,7 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       group: 'Banded layout',
       placeholder: 'First Name',
-      hint: 'Used only in the banded layout, where Name is split into First / Last line inputs. The backend still receives one combined `name`.',
+      hint: 'Used only in the banded layout, where Name is split into First / Last fields. The backend still receives one combined `name`.',
     },
     {
       key: 'lastNameLabel',
@@ -1071,7 +1071,7 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       group: 'Banded layout',
       options: ['standard', 'banded'],
-      hint: 'banded = full-width pale band with a top rail and centered content (prototype style). standard (default) = legacy single-column style.',
+      hint: 'Banded centers the form in a rounded panel with an optional rail. Standard uses the original single column.',
     },
     {
       key: 'backgroundTone',
@@ -1080,7 +1080,7 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       group: 'Banded layout',
       options: ['cream', 'blue', 'default'],
-      hint: 'blue = pale denim band (prototype). cream / default = legacy brand-50 cream.',
+      hint: 'Cream is the default. Blue uses pale denim.',
     },
     {
       key: 'railEnabled',
@@ -1230,7 +1230,7 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       group: 'Banded layout',
       options: ['standard', 'banded'],
-      hint: 'banded = full-width pale band with a top rail and centered content (prototype style). standard (default) = legacy single-column style.',
+      hint: 'Banded centers the form in a rounded panel with an optional rail. Standard uses the original single column.',
     },
     {
       key: 'backgroundTone',
@@ -1239,7 +1239,7 @@ export const MODULE_FIELD_DESCRIPTORS: ModuleFieldDescriptorMap = {
       optional: true,
       group: 'Banded layout',
       options: ['cream', 'blue', 'default'],
-      hint: 'blue = pale denim band (prototype). cream / default = legacy brand-50 cream.',
+      hint: 'Cream is the default. Blue uses pale denim.',
     },
     {
       key: 'railEnabled',

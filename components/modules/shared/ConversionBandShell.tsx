@@ -51,7 +51,7 @@ function sanitizeAnchorId(raw: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-const DEFAULT_CONTENT_MAX_WIDTH = 'max-w-2xl';
+const DEFAULT_CONTENT_MAX_WIDTH = 'max-w-6xl';
 
 export function ConversionBandShell({
   anchorId,
@@ -68,10 +68,14 @@ export function ConversionBandShell({
   return (
     <section
       id={id}
-      className={`w-full border-t border-t-brand-900/10 border-b-8 border-b-brand-900 ${bgClass}`}
+      className={`w-full scroll-mt-20 border-b-8 border-neutral-900 text-neutral-900 ${bgClass}`}
     >
       {showRail && <ConversionRail text={String(railText).trim()} />}
-      <div className={`mx-auto w-full ${contentMaxWidth} px-6 py-16 sm:py-20`}>{children}</div>
+      <div className="px-4 py-8 sm:px-[5.5%] sm:py-12">
+        <div className={`mx-auto w-full rounded-2xl bg-neutral-900/[0.07] px-4 py-6 sm:px-12 sm:py-9 ${contentMaxWidth}`}>
+          {children}
+        </div>
+      </div>
     </section>
   );
 }
@@ -92,13 +96,11 @@ export function ConversionBandShell({
  * rolls in as the first rolls out with no visible seam.
  */
 function ConversionRail({ text }: { text: string }) {
-  const separator = '\u00A0\u00A0\u00A0\u00B7\u00A0\u00A0\u00A0';
-  const displayText = `${text}${separator}`;
   const repeatsPerTrack = 8;
 
   // Steady ~45px/s scroll. Estimate width from char count so short and long
   // labels move at a similar perceptual speed.
-  const approxTrackPx = displayText.length * 9 * repeatsPerTrack;
+  const approxTrackPx = (text.length * 8 + 80) * repeatsPerTrack;
   const duration = Math.max(18, Math.round(approxTrackPx / 45));
 
   const track = (
@@ -106,16 +108,16 @@ function ConversionRail({ text }: { text: string }) {
       {Array.from({ length: repeatsPerTrack }).map((_, i) => (
         <span
           key={i}
-          className="inline-block px-4 text-xs font-light uppercase tracking-[0.18em] text-brand-900 antialiased sm:text-sm"
+          className="inline-block px-10 text-sm font-light uppercase antialiased"
         >
-          {displayText}
+          {text}
         </span>
       ))}
     </div>
   );
 
   return (
-    <div aria-hidden="true" className="w-full overflow-hidden border-b border-brand-900 py-3">
+    <div aria-hidden="true" className="w-full overflow-hidden border-b border-neutral-900/40 py-4">
       <style>{`
 @keyframes fdConversionRailScroll { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .fd-conversion-rail-track { animation: none !important; } }

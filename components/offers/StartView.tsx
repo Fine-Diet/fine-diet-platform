@@ -12,19 +12,14 @@
  *   visibility, copy, card content, and the hero variant WITHOUT a full
  *   CMS/composition rebuild. Anything omitted falls back to the defaults in
  *   this file, so /start and /start/[offerSlug] render unchanged today.
- *
- * Pricing:
- *   Pricing stays functional (current plan options + checkout links) but its
- *   card layout/design is intentionally NOT finalized here. See follow-up:
- *   "Finalize pricing/payment card module layout, variants, and offer-card
- *   behavior."
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Head from 'next/head';
 import Image from 'next/image';
-import PricingCard from './PricingCard';
+import { PricingOptions } from './PricingOptions';
+import type { DisplayCard } from './PricingCard';
 import { useOffers } from '@/lib/access/useOffers';
 import { APP_ROUTES } from '@/lib/routes/appRoutes';
 import type { OfferMarketingDTO } from '@/lib/access/offerCatalogService';
@@ -56,11 +51,6 @@ export interface StartPlanOption {
 /**
  * Pricing-card layout strategy. `auto` derives the grid from the number of
  * cards; the explicit values let marketing pin a layout per offer/page.
- *
- * NOTE: Pricing-card layout/design is intentionally NOT finalized in this
- * template foundation. This helper is the safe extension point for the
- * follow-up: "Finalize pricing/payment card module layout, variants, and
- * offer-card behavior."
  */
 export type PricingLayout =
   | 'auto'
@@ -348,14 +338,6 @@ const FAQ_ITEMS: StartFaqItem[] = [
 
 const AUTO_INTERVAL = 6000;
 const RESUME_DELAY = 8000;
-
-function planHref(offerKey: string): string {
-  const params = new URLSearchParams({
-    placement: 'start-plan',
-    source: 'start',
-  });
-  return `/buy/${offerKey}?${params.toString()}`;
-}
 
 function getPricingGridClass(
   cardCount: number,
@@ -666,7 +648,6 @@ export default function StartView({
   const trialIntro = config?.trial?.intro ?? DEFAULT_TRIAL_INTRO;
   const trialSteps = config?.trial?.steps ?? PROCESS_STEPS;
 
-  const pricingHeading = config?.pricing?.heading ?? DEFAULT_PRICING_HEADING;
   const pricingIntro = config?.pricing?.intro ?? DEFAULT_PRICING_INTRO;
 
   const faqTitle = config?.faq?.title ?? DEFAULT_FAQ_TITLE;
@@ -675,8 +656,6 @@ export default function StartView({
   const finalCtaHeading = config?.finalCta?.heading ?? DEFAULT_FINAL_CTA_HEADING;
   const finalCtaNote = config?.finalCta?.note ?? DEFAULT_FINAL_CTA_NOTE;
 
-  const pricingCards = pricingModule?.cards ?? [];
-  const hasPricingModule = pricingCards.length > 0;
   const visiblePlanOptions = planOptions.length > 0
     ? planOptions
     : [
@@ -691,10 +670,25 @@ export default function StartView({
           badge: null,
         },
       ];
-  const pricingCardCount = hasPricingModule
-    ? pricingCards.length
-    : visiblePlanOptions.length;
-  const pricingGridClass = getPricingGridClass(pricingCardCount, pricingLayout);
+  // Offer-only fallback links intentionally omit the price_option query.
+  const pricingCards: DisplayCard[] = pricingModule?.cards.length
+    ? pricingModule.cards
+    : visiblePlanOptions.map(plan => ({
+        offerKey: plan.offerKey,
+        priceOptionKey: '',
+        zones: {
+          title: plan.title,
+          badge: plan.badge,
+          description: plan.subtitle,
+          primaryPrice: plan.priceLabel,
+          primarySuffix: plan.priceSuffix,
+          billingDisclosure: '',
+          finePrint: plan.trialNote,
+          ctaLabel: plan.ctaLabel,
+        },
+        behavior: { isFeatured: Boolean(plan.badge) },
+      }));
+  const pricingGridClass = getPricingGridClass(pricingCards.length, pricingLayout);
 
   return (
     <>
@@ -815,18 +809,23 @@ export default function StartView({
         <StartRuntimeModuleZone zone="beforePricing" modules={runtimeModules.beforePricing} />
 
         {isVisible('pricing') && (
-          <section id="plans" className="relative z-10 -mt-8 overflow-hidden rounded-t-[2rem] bg-neutral-0 px-6 py-16 text-neutral-950 sm:px-10 lg:py-20">
-            <div className="mx-auto max-w-3xl">
-              <div>
-                <h2 className="text-3xl font-semibold leading-tight antialiased sm:text-5xl">
-                  {pricingHeading}
-                </h2>
-                <p className="mt-4 text-sm leading-5 text-neutral-600 antialiased sm:text-base">
+          <section id="plans" className="relative z-10 -mt-8 scroll-mt-20 rounded-t-[2rem] bg-neutral-0 px-5 py-12 text-neutral-900 md:px-10 md:py-16 lg:py-20">
+            <div id="pricing" className="mx-auto max-w-3xl scroll-mt-20">
+              <h2 className="text-center text-3xl font-semibold leading-tight antialiased md:text-left md:text-5xl">
+                {config?.pricing?.heading ?? (
+                  <>
+                    <span className="md:hidden">Choose a subscription</span>
+                    <span className="hidden md:inline">{DEFAULT_PRICING_HEADING}</span>
+                  </>
+                )}
+              </h2>
+              {pricingIntro && (
+                <p className={`mt-4 text-base leading-5 text-neutral-600 antialiased ${config?.pricing?.intro ? '' : 'hidden md:block'}`}>
                   {pricingIntro}
                 </p>
-              </div>
+              )}
 
-              <div className="mt-8">
+              <div className="mt-4 md:mt-8">
                 {hasAppAccess ? (
                   <div className="rounded-[2rem] border border-neutral-200 bg-white p-8 shadow-sm">
                     <h3 className="text-2xl font-semibold text-neutral-950 antialiased">You already have access.</h3>
@@ -837,64 +836,8 @@ export default function StartView({
                       <PrimaryCta hasAppAccess />
                     </div>
                   </div>
-                ) : hasPricingModule ? (
-                  <div className={`grid gap-6 ${pricingGridClass}`}>
-                    {pricingCards.map((card) => (
-                      <PricingCard
-                        key={card.priceOptionKey}
-                        card={card}
-                        variant="light"
-                        placement="start-plan"
-                        source="start"
-                      />
-                    ))}
-                  </div>
                 ) : (
-                  <div className={`grid gap-6 ${pricingGridClass}`}>
-                    {visiblePlanOptions.map((plan) => (
-                      <Link
-                        key={plan.offerKey}
-                        href={planHref(plan.offerKey)} {...ctaAttributes(planHref(plan.offerKey))}
-                        className="group flex min-h-[360px] flex-col rounded-[1.5rem] border border-neutral-300 bg-white p-7 text-neutral-950 shadow-sm transition hover:border-denim-300/70 focus:outline-none focus:ring-2 focus:ring-denim-400"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            {plan.badge && (
-                              <p className="mb-3 inline-flex rounded-full bg-denim-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-denim-600 antialiased">
-                                {plan.badge}
-                              </p>
-                            )}
-                            <h3 className="text-2xl font-semibold text-neutral-950 antialiased">
-                              {plan.title}
-                            </h3>
-                          </div>
-                        </div>
-
-                        <div className="mt-5 flex items-baseline gap-1">
-                          <span className="text-4xl font-semibold tracking-[-0.04em] text-neutral-950 antialiased">
-                            {plan.priceLabel}
-                          </span>
-                          {plan.priceSuffix && (
-                            <span className="text-sm text-neutral-500 antialiased">
-                              {plan.priceSuffix}
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="mt-5 text-sm leading-5 text-neutral-600 antialiased">
-                          {plan.subtitle}
-                        </p>
-                        {plan.trialNote && (
-                          <p className="mt-4 text-xs leading-5 text-neutral-500 antialiased">
-                            {plan.trialNote}
-                          </p>
-                        )}
-                        <span className="mt-auto inline-flex w-full items-center justify-center rounded-full bg-denim-500 px-5 py-3 text-sm font-semibold text-neutral-900 transition group-hover:bg-denim-400 antialiased">
-                          {plan.ctaLabel}
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
+                  <PricingOptions cards={pricingCards} gridClass={pricingGridClass} />
                 )}
               </div>
             </div>
