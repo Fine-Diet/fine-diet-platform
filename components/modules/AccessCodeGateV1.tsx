@@ -15,7 +15,7 @@
  * CTA (e.g. `#pricing`, `/create-account?returnTo=...`). It never calls
  * checkout, never mutates entitlements, and never grants access.
  *
- * Layout: `content.layout` opts into the prototype `banded` presentation
+ * Layout: `content.layout` opts into the `banded` presentation
  * (full-width pale band, top repeating rail, centered content, wide dark pill
  * CTA). Omitted / `'standard'` preserves the legacy single-column style so
  * existing compositions render unchanged. Banded is purely presentational —
@@ -25,10 +25,7 @@
 import { useState } from 'react';
 import type { AccessCodeGateV1Content } from '@/lib/modules/types';
 import { storeAccessCodeClaimToken } from '@/lib/access/claimAccessCodeOffer';
-import {
-  ConversionBandShell,
-  type ConversionBackgroundTone,
-} from '@/components/modules/shared/ConversionBandShell';
+import { ConversionBandShell } from '@/components/modules/shared/ConversionBandShell';
 
 interface Props {
   content: AccessCodeGateV1Content;
@@ -202,12 +199,13 @@ export function AccessCodeGateV1({ content }: Props) {
     if (isBanded) {
       return (
         <ConversionBandShell
+          contentMaxWidth="max-w-2xl"
           anchorId={content.anchorId}
-          backgroundTone={(content.backgroundTone ?? 'blue') as ConversionBackgroundTone}
+          backgroundTone={content.backgroundTone}
           railText={content.railText ?? DEFAULT_RAIL_TEXT}
           railEnabled={content.railEnabled ?? true}
         >
-          <div className="mx-auto max-w-2xl text-center">
+          <div className="mx-auto max-w-2xl text-center" role="status">
             <h2 className="text-3xl font-semibold leading-tight text-brand-900 antialiased sm:text-4xl">
               {content.successTitle ?? 'Access unlocked.'}
             </h2>
@@ -219,7 +217,7 @@ export function AccessCodeGateV1({ content }: Props) {
             {showCta && (
               <a
                 href={successHref}
-                className="mt-8 inline-block w-full max-w-xl rounded-full bg-brand-900 px-8 py-4 text-base font-semibold text-white transition-colors hover:bg-brand-800 sm:w-auto"
+                className="mt-5 inline-block w-full max-w-xl rounded-full bg-neutral-900 px-8 py-3 text-base font-semibold text-white transition-colors hover:bg-brand-800 sm:w-auto"
               >
                 {successLabel}
               </a>
@@ -258,53 +256,56 @@ export function AccessCodeGateV1({ content }: Props) {
   if (isBanded) {
     return (
       <ConversionBandShell
+        contentMaxWidth="max-w-2xl"
         anchorId={content.anchorId}
-        backgroundTone={(content.backgroundTone ?? 'blue') as ConversionBackgroundTone}
+        backgroundTone={content.backgroundTone}
         railText={content.railText ?? DEFAULT_RAIL_TEXT}
         railEnabled={content.railEnabled ?? true}
       >
-        <div className="mx-auto max-w-2xl text-center">
+        <div className="mx-auto max-w-xl text-center">
           {content.eyebrow && (
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-900/45">
+            <p className="mb-1 text-sm text-neutral-600">
               {content.eyebrow}
             </p>
           )}
-          <h2 className="mt-2 text-3xl font-semibold leading-tight text-brand-900 antialiased sm:text-4xl">
+          <h2 className="text-3xl font-semibold leading-tight antialiased">
             {content.title}
           </h2>
           {content.description && (
-            <p className="mt-4 text-base font-light leading-6 text-brand-900/80">
+            <p className="mt-2 text-base font-light leading-5">
               {content.description}
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="mx-auto mt-8 max-w-xl space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="mt-4 space-y-3" noValidate>
             <input
               type="text"
+              required
               value={code}
               onChange={(e) => setCode(e.target.value)}
               autoCapitalize="characters"
               autoCorrect="off"
               spellCheck={false}
               aria-label={content.codeLabel ?? 'Access code'}
-              placeholder={content.codePlaceholder ?? 'Enter code'}
-              className="w-full rounded-full border border-brand-900/15 bg-white px-6 py-4 text-center text-xl text-brand-900 placeholder:text-brand-900/40 focus:outline-none focus:ring-2 focus:ring-brand-900/30"
+              placeholder={content.codePlaceholder ?? 'Enter Access Code'}
+              className="w-full rounded-[1.25rem] bg-white px-4 py-5 text-center text-[1rem] font-light placeholder:text-neutral-700 focus:outline-none focus:ring-2 focus:ring-neutral-900"
             />
 
             {content.collectEmail && (
               <input
                 type="email"
+                required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
                 aria-label={content.emailLabel ?? 'Email'}
                 placeholder={content.emailPlaceholder ?? 'you@example.com'}
-                className="w-full rounded-full border border-brand-900/15 bg-white px-6 py-4 text-center text-xl text-brand-900 placeholder:text-brand-900/40 focus:outline-none focus:ring-2 focus:ring-brand-900/30"
+                className="w-full rounded-[1.25rem] bg-white px-4 py-5 text-center text-[1rem] font-light placeholder:text-neutral-700 focus:outline-none focus:ring-2 focus:ring-neutral-900"
               />
             )}
 
             {state === 'error' && serverMessage && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
                 {serverMessage}
               </div>
             )}
@@ -312,13 +313,13 @@ export function AccessCodeGateV1({ content }: Props) {
             <button
               type="submit"
               disabled={state === 'submitting'}
-              className="w-full rounded-full bg-brand-900 px-8 py-4 text-base font-semibold text-white transition-colors hover:bg-brand-800 disabled:opacity-50"
+              className="w-full rounded-full bg-neutral-900 px-6 py-3 text-base font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {state === 'submitting' ? submittingLabel : content.ctaLabel}
             </button>
 
             {content.helpText && (
-              <p className="pt-1 text-sm font-light leading-5 text-brand-900/55">
+              <p className="text-sm font-light leading-5 text-neutral-600">
                 {content.helpText}
               </p>
             )}

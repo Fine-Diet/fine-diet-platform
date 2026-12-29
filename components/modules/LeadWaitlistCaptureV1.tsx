@@ -11,10 +11,10 @@
  * The browser never triggers outbox processing — SMS stays mock-only unless
  * the backend environment is explicitly activated.
  *
- * Layout: `content.layout` opts into the prototype `banded` presentation
- * (full-width pale band, top repeating rail, centered content, underline line
- * inputs in two columns, wide dark pill CTA). In the banded layout the single
- * `name` field is presented as two line inputs (First / Last) and submitted to
+ * Layout: `content.layout` opts into the `banded` presentation
+ * (full-width pale band, top repeating rail, a centered form with white
+ * fields, wide dark pill CTA). In the banded layout the single
+ * `name` field is presented as two inputs (First / Last) and submitted to
  * the backend as one combined `name` string — the payload contract is
  * unchanged. Omitted / `'standard'` preserves the legacy single-column style.
  */
@@ -23,10 +23,7 @@ import { useState } from 'react';
 import { TurnstileField } from '@/components/security/TurnstileField';
 import { useTurnstileToken } from '@/components/security/useTurnstileToken';
 import type { LeadWaitlistCaptureV1Content } from '@/lib/modules/types';
-import {
-  ConversionBandShell,
-  type ConversionBackgroundTone,
-} from '@/components/modules/shared/ConversionBandShell';
+import { ConversionBandShell } from '@/components/modules/shared/ConversionBandShell';
 
 interface Props {
   content: LeadWaitlistCaptureV1Content;
@@ -188,7 +185,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
 
   if (state === 'success') {
     const successBody = (
-      <div className={isBanded ? 'mx-auto max-w-2xl text-center' : 'mx-auto max-w-xl text-center'}>
+      <div role="status" className={isBanded ? 'mx-auto max-w-2xl text-center' : 'mx-auto max-w-xl text-center'}>
         <h2 className="text-3xl font-semibold leading-tight text-brand-900 antialiased sm:text-4xl">
           {content.successTitle ?? "You're on the list."}
         </h2>
@@ -209,7 +206,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
       return (
         <ConversionBandShell
           anchorId={content.anchorId}
-          backgroundTone={(content.backgroundTone ?? 'blue') as ConversionBackgroundTone}
+          backgroundTone={content.backgroundTone}
           railText={content.railText ?? DEFAULT_RAIL_TEXT}
           railEnabled={content.railEnabled ?? true}
         >
@@ -227,40 +224,40 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
     return (
       <ConversionBandShell
         anchorId={content.anchorId}
-        backgroundTone={(content.backgroundTone ?? 'blue') as ConversionBackgroundTone}
+        backgroundTone={content.backgroundTone}
         railText={content.railText ?? DEFAULT_RAIL_TEXT}
         railEnabled={content.railEnabled ?? true}
       >
-        <div className="mx-auto max-w-2xl text-center">
+        <div className="mx-auto max-w-xl text-left">
           {content.eyebrow && (
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-900/45">
+            <p className="mb-1 text-sm text-neutral-600">
               {content.eyebrow}
             </p>
           )}
-          <h2 className="mt-2 text-3xl font-semibold leading-tight text-brand-900 antialiased sm:text-4xl">
+          <h2 className="text-3xl font-semibold leading-tight antialiased">
             {content.title}
           </h2>
           {content.description && (
-            <p className="mt-4 text-base font-light leading-6 text-brand-900/80">
+            <p className="mt-2 text-base font-light leading-5">
               {content.description}
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-6" noValidate>
-            <div className="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2">
-              <UnderlineField
+          <form onSubmit={handleSubmit} className="mt-2 space-y-3" noValidate>
+            <div className="grid grid-cols-2 gap-1.5">
+              <BandedField
                 label={content.firstNameLabel ?? 'First Name'}
                 autoComplete="given-name"
                 value={firstName}
                 onChange={setFirstName}
               />
-              <UnderlineField
+              <BandedField
                 label={content.lastNameLabel ?? 'Last Name'}
                 autoComplete="family-name"
                 value={lastName}
                 onChange={setLastName}
               />
-              <UnderlineField
+              <BandedField
                 label={content.emailLabel ?? 'Email'}
                 required
                 type="email"
@@ -268,7 +265,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
                 value={email}
                 onChange={setEmail}
               />
-              <UnderlineField
+              <BandedField
                 label={content.phoneLabel ?? 'Phone'}
                 required={phoneRequired()}
                 type="tel"
@@ -284,9 +281,10 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
                   {content.preferredChannelLabel ?? 'Preferred contact method'}
                 </label>
                 <select
+                  aria-label={content.preferredChannelLabel ?? 'Preferred contact method'}
                   value={preferredChannel}
                   onChange={(e) => setPreferredChannel(e.target.value as PreferredChannel)}
-                  className="mt-2 w-full border-b border-brand-900/20 bg-transparent py-2 text-xl text-brand-900 focus:outline-none focus:border-brand-900/50"
+                  className="mt-1 w-full rounded-lg bg-white px-3 py-2.5 text-[1rem] focus:ring-2 focus:ring-neutral-900"
                 >
                   {PREFERRED_CHANNEL_OPTIONS.map((opt) => (
                     <option key={opt} value={opt}>
@@ -303,9 +301,10 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
                   {content.goalLabel ?? 'What are you interested in?'}
                 </label>
                 <select
+                  aria-label={content.goalLabel ?? 'What are you interested in?'}
                   value={goal}
                   onChange={(e) => setGoal(e.target.value as GoalOption | '')}
-                  className="mt-2 w-full border-b border-brand-900/20 bg-transparent py-2 text-xl text-brand-900 focus:outline-none focus:border-brand-900/50"
+                  className="mt-1 w-full rounded-lg bg-white px-3 py-2.5 text-[1rem] focus:ring-2 focus:ring-neutral-900"
                 >
                   <option value="">Select one…</option>
                   {GOAL_OPTIONS.map((opt) => (
@@ -317,18 +316,18 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
               </div>
             )}
 
-            <label className="flex items-start gap-3 pt-1 text-left text-sm font-light leading-5 text-brand-900/80">
+            <label className="flex cursor-pointer items-start gap-3 text-sm font-light leading-5">
               <input
                 type="checkbox"
                 checked={smsOptIn}
                 onChange={(e) => setSmsOptIn(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded-full border-brand-900/30 text-brand-900 focus:ring-brand-900/30"
+                className="mt-0.5 h-4 w-4 shrink-0 appearance-none rounded-full border border-neutral-900/40 bg-white checked:bg-neutral-900 checked:shadow-[inset_0_0_0_3px_white] focus-visible:outline-offset-2 forced-colors:appearance-auto"
               />
               <span>{content.smsConsentLabel ?? defaultSmsConsentLabel}</span>
             </label>
 
             {state === 'error' && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
                 {errors.length > 0 ? errors[0] : errorFallback}
               </div>
             )}
@@ -337,7 +336,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
             <button
               type="submit"
               disabled={state === 'submitting' || !turnstileToken}
-              className="w-full rounded-full bg-brand-900 px-8 py-4 text-base font-semibold text-white transition-colors hover:bg-brand-800 disabled:opacity-50"
+              className="w-full rounded-full bg-neutral-900 px-6 py-3 text-base font-semibold text-white transition-colors hover:bg-brand-700 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {state === 'submitting' ? submittingLabel : content.ctaLabel}
             </button>
@@ -463,15 +462,7 @@ export function LeadWaitlistCaptureV1({ content }: Props) {
   );
 }
 
-/**
- * Banded underline line-input. Transparent, bottom-border-only, base text
- * size. Per the prototype, there is NO visible label/header above the input —
- * the field label is shown as left-aligned placeholder text sitting directly
- * on the underline (e.g. "First Name", "Email *"). A screen-reader label is
- * still provided via aria-label, and `required` is reflected in the placeholder
- * ("Email *") and the HTML required attribute.
- */
-function UnderlineField({
+function BandedField({
   label,
   required,
   type = 'text',
@@ -496,7 +487,7 @@ function UnderlineField({
       aria-label={label}
       placeholder={placeholder}
       required={required}
-      className="w-full border-b border-brand-900/25 bg-transparent py-2 text-xl text-brand-900 placeholder:text-brand-900/55 placeholder:font-light focus:border-brand-900/60 focus:outline-none"
+      className={`min-w-0 w-full rounded-lg bg-white px-3 py-2.5 text-[1rem] font-light leading-5 placeholder:text-neutral-700 focus:outline-none focus:ring-2 focus:ring-neutral-900 ${type === 'text' ? '' : 'col-span-2'}`}
     />
   );
 }
