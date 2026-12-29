@@ -75,7 +75,7 @@ export function PricingOptions({ cards, gridClass }: { cards: DisplayCard[]; gri
                     disabled={rate.behavior.isDisabled}
                     onChange={() => setSelection(keyOf(rate))}
                   />
-                  <span className="w-full cursor-pointer rounded-2xl border border-neutral-900/30 px-3 py-2.5 peer-checked:border-neutral-900 peer-checked:bg-white peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-900 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
+                  <span className="w-full cursor-pointer rounded-lg border border-neutral-900/30 px-3 py-2.5 peer-checked:border-neutral-900 peer-checked:bg-white peer-focus-visible:ring-2 peer-focus-visible:ring-neutral-900 peer-disabled:cursor-not-allowed peer-disabled:opacity-60">
                     <Rate card={rate} />
                   </span>
                 </label>
