@@ -16,6 +16,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "codex/start-rate-radius-review": false,
       "feat/campaign-email-design-v1": false,
       "feat/baseline-partner-demo-readonly-v1": false,
       "feat/baseline-day-interaction-backend-r1": false,

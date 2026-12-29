@@ -15,6 +15,10 @@ import type { PricingModuleDTO } from '@/lib/access/pricingCardDTO';
 import type { StartTemplateConfig } from '@/components/offers/StartView';
 import { resolveStartIndexPresentation } from '@/lib/startPages/resolveStartPage';
 import { getSeoForRoute } from '@/lib/seo/getSeo';
+import {
+  createLeadWaitlistCaptureStarterContent,
+  createAccessCodeGateStarterContent,
+} from '@/lib/startPages/startRuntimeModules';
 import type { SeoMeta } from '@/lib/seo/getSeo';
 
 // Durable pricing module: the marketed package + the price options shown on /start.
@@ -60,7 +64,7 @@ export default function StartPage({ primaryOffer, practitionerOffers, pricingMod
   );
 }
 
-export const getServerSideProps: GetServerSideProps<StartPageProps> = async ({ res }) => {
+export const getServerSideProps: GetServerSideProps<StartPageProps> = async ({ res, query }) => {
   // This route's content flips with Start Page publish/unpublish/archive, so it
   // must never be served stale from a shared/browser cache. Without this, a
   // previously published campaign render could persist after unpublish.
@@ -97,13 +101,33 @@ export const getServerSideProps: GetServerSideProps<StartPageProps> = async ({ r
     pageOverride: startPage?.seo ?? null,
   });
 
+  // Preview-only composition for layout review. No edits to saved Start pages.
+  const review = process.env.VERCEL_ENV === 'preview' && query.review === 'modules';
+  const config: StartTemplateConfig | null = review ? {
+    pricing: { heading: 'Choose a subscription', intro: '' },
+    runtimeModules: {
+      afterPricing: [
+        {
+          id: 'review-waitlist',
+          type: 'lead.waitlist-capture.v1',
+          content: createLeadWaitlistCaptureStarterContent('simple'),
+        },
+        {
+          id: 'review-access-code',
+          type: 'access.code-gate.v1',
+          content: createAccessCodeGateStarterContent('simple'),
+        },
+      ],
+    },
+  } : startPage?.config ?? null;
+
   return {
     props: {
       primaryOffer: toMarketingDTO(defaultOffer),
       practitionerOffers: getPractitionerOffers().map(toMarketingDTO),
       pricingModule,
       planOptions,
-      config: startPage?.config ?? null,
+      config,
       seo: seoResult.seo,
     },
   };
