@@ -20,13 +20,14 @@ const blockSchema = z.object({
   mobile:z.enum(['stack','paired']), height:spacing,
 }).strict();
 export const hybridSchema = z.object({
-  version:z.literal(2),subject:short,preheader:z.string().max(1000),canvas:themeColor,outer:themeColor,
-  header:z.object({...layout,...action,kind:z.enum(headers),title:short,body:copy,photo:asset.optional(),logo:asset.optional(),brand:short}).strict(),
+  finish:z.enum(['original','editorial']).optional(),version:z.literal(2),subject:short,preheader:z.string().max(1000),canvas:themeColor,outer:themeColor,
+  header:z.object({...layout,...action,kind:z.enum(headers),position:z.enum(['top','middle','bottom']).optional(),headlineArt:asset.optional(),title:short,body:copy,photo:asset.optional(),logo:asset.optional(),brand:short}).strict(),
   footer:z.object({kind:z.enum(footers),surface,statement:short,contact:z.boolean(),links:z.array(z.object(action).strict()).max(8)}).strict(),
   modules:z.array(blockSchema).max(64)
 }).strict().superRefine((d,ctx)=>{
   const ids=new Set<string>();
   const issue=(path:(string|number)[],message:string)=>ctx.addIssue({code:'custom',path,message});
+  if(d.header.headlineArt&&(!d.header.title.trim()||d.header.title.includes('{{first_name}}')))issue(['header','title'],'Use a fixed headline as the image alternative. Remove the artwork for personalization.');
   if(/[\r\n]/.test(d.subject))issue(['subject'],'Subject must be one line.');
   d.modules.forEach((b,i)=>{
     if(ids.has(b.id))issue(['modules',i],'Duplicate block ID.');
@@ -45,7 +46,7 @@ export function block(type:Block['type'], id:string=crypto.randomUUID()):Block {
 }
 export function fromSource(s:SourceCopy,service=false):Hybrid {
   const legacy=service?undefined:s.design;
-  const d:Hybrid={version:2,subject:s.subject,preheader:s.preheader,canvas:'#FCFBF5',outer:'#ECEDE9',
+  const d:Hybrid={finish:'editorial',version:2,subject:s.subject,preheader:s.preheader,canvas:'#FCFBF5',outer:'#ECEDE9',
     header:{kind:'minimal',brand:'FINE DIET',title:'',body:'',label:'',href:'',align:'left',surface:'theme',inset:24,top:32,bottom:8},
     footer:{kind:service?'minimal':'support',statement:'Nutrition that fits into real life.',contact:true,surface:'theme',links:[]},modules:[]};
   if(legacy?.modules.length){
@@ -78,12 +79,12 @@ export function fromSource(s:SourceCopy,service=false):Hybrid {
   return d;
 }
 export function serviceAllowed(d:Hybrid){
-  return ['minimal','welcome','none'].includes(d.header.kind)&&!d.header.photo&&!d.header.href&&!d.header.label&&
+  return ['minimal','welcome','none'].includes(d.header.kind)&&!d.header.photo&&!d.header.headlineArt&&!d.header.href&&!d.header.label&&
     d.footer.kind==='minimal'&&!d.footer.links.length&&d.modules.every(m=>
       ['text','letter','cta','spacer','divider','disclosure'].includes(m.type)&&!m.href&&!m.picture&&!m.second);
 }
 export function designAssets(d:Hybrid){
-  const files=[d.header.logo,d.header.photo,...d.modules.flatMap(m=>[m.picture?.asset,m.second?.asset])];
+  const files=[d.header.headlineArt,d.header.logo,d.header.photo,...d.modules.flatMap(m=>[m.picture?.asset,m.second?.asset])];
   return Array.from(new Set(files.flatMap(a=>a?[a.path]:[])));
 }
 export function proofReady(d:Hybrid){

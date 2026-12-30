@@ -66,3 +66,56 @@ it('rejects arbitrary CSS, duplicate IDs and unsafe destinations',()=>{
   d.modules[1].href='javascript:alert(1)';
   expect(hybridSchema.safeParse(d).success).toBe(false);
 });
+
+import { layouts, layoutFor } from '../hybridLayouts';
+import { renderHybridOriginal } from '../renderHybridOriginal';
+import { designAssets } from '../hybrid';
+
+it.each([...layouts])('renders %s with live and fallback type without modifying the source',key=>{
+  const initial=fromSource(source);
+  const before=JSON.stringify(initial);
+  const d=layoutFor(key,initial);
+  expect(JSON.stringify(initial)).toEqual(before);
+  expect(d.subject).toEqual(source.subject);
+  expect(d.preheader).toEqual(source.preheader);
+  expect(hybridSchema.safeParse(d).success).toBe(true);
+  const html=renderHybrid(d).html;
+  expect(html).toContain('Avenir Next');
+  expect(html).toContain('max-width:350px');
+  expect(html).not.toContain('href=');
+  expect(html).not.toContain('undefined');
+  expect(html.match(/<table /g)?.length).toBe(html.match(/<\/table>/g)?.length);
+  expect(renderHybrid(d,false,'',{arial:true}).html).not.toContain('Avenir Next');
+  expect(renderHybrid(d,true).html).not.toContain('<img');
+  if(key==='Results notice')expect(serviceAllowed(d)).toBe(true);
+});
+it('preserves saved unstyled revisions exactly',()=>{
+  const d=fromSource(source);
+  delete d.finish;
+  expect(renderHybrid(d)).toEqual(renderHybridOriginal(d));
+});
+it('limits image placeholders to layout preview',()=>{
+  const d=layoutFor('Journal introduction',fromSource(source));
+  expect(renderHybrid(d,false,'',{guides:true}).html).toContain('Card image');
+  expect(renderHybrid(d).html).not.toContain('Card image');
+  expect(renderHybrid(d).text).not.toContain('Card image');
+});
+it('keeps headline images accessible, rejects personalized art and checks stored assets',()=>{
+  const d=layoutFor('Journal introduction',fromSource(source));
+  d.header.headlineArt=asset;
+  expect(designAssets(d)).toContain(asset.path);
+  expect(renderHybrid(d).html).toContain('alt="Your body is talking"');
+  expect(renderHybrid(d,true).html).toContain('Your body is talking');
+  expect(renderHybrid(d).text).toContain('Your body is talking');
+  d.header.title='Hi {{first_name}}';
+  expect(hybridSchema.safeParse(d).success).toBe(false);
+});
+it('renders the responsive paired gallery and details with live labels',()=>{
+  const d=layoutFor('Product spotlight',fromSource(source));
+  const m=d.modules.find(b=>b.type==='gallery')!;
+  m.picture=m.second={asset,alt:'Lunch',transcript:'Lunch',decorative:false};
+  expect(renderHybrid(d).html.match(/alt="Lunch"/g)).toHaveLength(2);
+  expect(renderHybrid(d).html).toContain('<strong>What I ate</strong>');
+  m.mobile='stack';
+  expect(renderHybrid(d).html).toContain('class="stack" width="49%"');
+});

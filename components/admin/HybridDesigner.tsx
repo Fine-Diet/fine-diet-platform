@@ -3,6 +3,7 @@ import { AssetButton, ColorSelect } from './EmailDesigner';
 import { EmailProofPanel } from './EmailProofPanel';
 import { spaces, surfaces, tones, type EmailAsset, type EmailSurface, type EmailTheme } from '@/lib/campaigns/emailDesign';
 import { block, blockTypes, headers, footers, hybridSchema, isService, proofReady, type Block, type Hybrid } from '@/lib/campaigns/hybrid';
+import { layouts, layoutFor, type Layout } from '@/lib/campaigns/hybridLayouts';
 import { renderHybrid } from '@/lib/campaigns/renderHybrid';
 
 const field='block mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900';
@@ -41,6 +42,11 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const [width,setWidth]=useState(390);
   const [view,setView]=useState('Images');
   const [name,sample]=useState('');
+  const [preset,setPreset]=useState<Layout>(isService(scope)?'Results notice':'Journal introduction');
+  const [undo,setUndo]=useState<{design:Hybrid;dirty:boolean}|null>(null);
+  const [arial,setArial]=useState(false);
+  const [guides,setGuides]=useState(false);
+  const editorial=d.finish==='editorial';
   const [selected,open]=useState('');
   const [kind,setKind]=useState<Block['type']>('text');
   const [reuse,selectReuse]=useState('');
@@ -52,7 +58,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const folder='campaigns/v2/'+scope.toLowerCase().replaceAll(':','/');
   const h=d.header,f=d.footer,blocks=d.modules;
   const parsed=hybridSchema.safeParse(d);
-  const preview=parsed.success?renderHybrid(parsed.data,view==='Images off',name):null;
+  const preview=parsed.success?renderHybrid(parsed.data,view==='Images off',name,{arial:arial&&view==='Images',guides}):null;
   const types:readonly Block['type'][]=service?blockTypes.filter(t=>['text','letter','cta','spacer','divider','disclosure'].includes(t)):blockTypes;
   useEffect(()=>{
     if(!dirty)return;
@@ -78,17 +84,17 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       const result=await res.json();
       if(!res.ok)throw new Error(result.error||'Unable to complete request');
       if(mode==='save'){
-        saved(result.revision);choose(result.revision);setStamp(result.savedAt);flag(false);
+        setUndo(null);saved(result.revision);choose(result.revision);setStamp(result.savedAt);flag(false);
       }else if(mode==='reuse'){
         const other=hybridSchema.parse(result.design);
-        if(part==='Copy header')change({header:other.header});
+        if(part==='Copy header')change({header:other.header,finish:other.finish==='editorial'?'editorial':d.finish});
         else if(part==='Copy footer')foot(other.footer);
         else if(part==='Copy colors')change({canvas:other.canvas,outer:other.outer});
         else {
           if(blocks.length+other.modules.length>64)throw new Error('Too many blocks to append.');
           change({modules:[...blocks,...other.modules.map(b=>({...b,id:crypto.randomUUID()}))]});
         }
-      }else{setDesign(result.design);flag(true);open('')}
+      }else{setUndo(null);setGuides(false);setDesign(result.design);flag(true);open('')}
     }catch(e){fail(e instanceof Error?e.message:'Check your connection.')}
     finally{lock(false)}
   }
@@ -114,6 +120,24 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     {!service&&<EmailProofPanel slug={scope} endpoint={api+'/proof'+query} messageKey="V2" enabled={!!stamp} version={stamp} dirty={dirty||busy||!proofReady(d)}/>}
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(340px,5fr)_minmax(0,7fr)]">
     <fieldset disabled={busy} className="min-w-0 space-y-3">
+      <div className={card}>
+        <h2 className="font-semibold">Design layouts</h2>
+        {pick<Layout>('Starting layout',preset,service?['Results notice']:layouts,setPreset)}
+        {preset==='Results notice'&&<p className="text-xs">Sample layout only. Real results notifications stay separate.</p>}
+        <p className="text-xs leading-5 text-gray-600">Replaces the working layout with editable sample copy. Keeps your subject, preview text and logo. Assign your own images and links before testing.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={btn} onClick={()=>{
+            if((dirty||undo)&&!confirm('Replace the working layout? You can undo the most recent layout change until you save.'))return;
+            setUndo({design:d,dirty});setDesign(layoutFor(preset,d));flag(true);fail('');open('');setGuides(true);
+          }}>Try layout</button>
+          {undo&&<button type="button" className={btn} onClick={()=>{
+            if(!confirm('Return to the content from before the layout change? Edits since that change will be discarded.'))return;
+            setDesign(undo.design);flag(undo.dirty);setUndo(null);setGuides(false);open('');fail('');
+          }}>Undo layout</button>}
+        </div>
+        {!editorial&&<button type="button" className={btn} onClick={()=>change({finish:'editorial'})}>Apply new styling to existing copy</button>}
+        {editorial&&<p className="text-xs leading-5 text-gray-600">Live type uses locally available Eina 03, Avenir Next or a system fallback. Use an image for an exact fixed headline.</p>}
+      </div>
       <details className={card}><summary className={summary}>Revision history & reuse</summary>
         <p>Load a prior version, then save as a new revision. The original uses the current saved campaign copy.</p>
         <select aria-label="Revision" value={rev} className={field} onChange={e=>choose(Number(e.target.value))}>
@@ -138,8 +162,12 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
           {input('Wordmark / logo alt',h.brand,brand=>head({brand}))}
           {art('Logo',h.logo,logo=>head({logo}))}
           {['hero','banner'].includes(h.kind)&&<>{art('Background photo',h.photo,photo=>head({photo}))}
-            <p>Use a photo with enough contrast. Images off shows the fallback color.</p></>}
-          {input('Headline',h.title,title=>head({title}))}{input('Introduction',h.body,body=>head({body}),3)}
+            {editorial&&pick<'top'|'middle'|'bottom'>('Content position',h.position||'middle',['top','middle','bottom'],position=>head({position}))}
+            <p>Choose a photo with a quiet area behind the type. The center crop changes with screen width. Check the fallback color with images off.</p></>}
+          {input(h.headlineArt?'Headline text equivalent':'Headline',h.title,title=>head({title}),2)}
+          {editorial&&!service&&<details><summary className="cursor-pointer">Exact headline artwork</summary>
+            <p className="my-2 text-xs">Use a transparent PNG with fixed lettering. Aim for 1,104 px wide with the default inset. Keep personalized headlines live. The headline field supplies the text alternative.</p>
+            {art('Headline image',h.headlineArt,headlineArt=>head({headlineArt}))}</details>}{input('Introduction',h.body,body=>head({body}),3)}
           {!service&&<div className={grid}>{input('Button label',h.label,label=>head({label}))}{input('Destination',h.href,href=>head({href}))}</div>}
           {layout(h,head)}
         </>}
@@ -209,6 +237,11 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {pick<string>('Preview',view,['Images','Images off','Plain text'],setView)}
         <div className="min-w-0 flex-1">{input('Sample first name · preview only',name,sample)}</div>
       </div>
+      {editorial&&view==='Images'&&<div className="flex flex-wrap gap-4 text-xs">
+        <label><input type="checkbox" checked={arial} onChange={e=>setArial(e.target.checked)}/> Force Arial fallback</label>
+        <label><input type="checkbox" checked={guides} onChange={e=>setGuides(e.target.checked)}/> Show empty image slots</label>
+        <span>Preview only</span>
+      </div>}
       {preview?<><div className="overflow-auto rounded-lg border bg-gray-100">
         {view==='Plain text'?<pre className="max-h-[65vh] whitespace-pre-wrap break-words p-5">{preview.text}</pre>:
         <iframe className="mx-auto block h-[64vh] border-0" width={width} title="V2 email preview" referrerPolicy="no-referrer" sandbox="" srcDoc={preview.html}/>}</div>
