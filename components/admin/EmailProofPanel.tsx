@@ -4,16 +4,17 @@ type ProofHistory = { recipient: string; canChangeRecipient: boolean; history: {
 type Scoped<T> = { scope: string; value: T };
 
 export function EmailProofPanel({
-  slug, messageKey, enabled, version, dirty,
+  slug, messageKey, enabled, version, dirty, endpoint,
 }: {
   slug: string;
+  endpoint?: string;
   messageKey: string;
   enabled: boolean;
   version: string | null;
   dirty: boolean;
 }) {
-  const url = '/api/admin/campaign-landings/' + slug + '/email-proof';
-  const scope = url + '?key=' + messageKey;
+  const url = endpoint || '/api/admin/campaign-landings/' + slug + '/email-proof';
+  const scope = url + (url.includes('?') ? '&key=' : '?key=') + messageKey;
   const [loaded, setLoaded] = useState<Scoped<ProofHistory> | null>(null);
   const [selection, setSelection] = useState<Scoped<string> | null>(null);
   const [notice, setNotice] = useState<Scoped<string> | null>(null);

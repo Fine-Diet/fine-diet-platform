@@ -8,7 +8,7 @@ const colors = {
   dark: { bg: brand[400], outer: neutral[900], ink: brand[50], muted: neutral[50], link: accent[100] },
 };
 type Palette = { bg: string; outer: string; ink: string; muted: string; link: string };
-function colorPalette(value: EmailTheme): Palette {
+export function colorPalette(value: EmailTheme): Palette {
   if (value === 'light' || value === 'dark') return colors[value];
   // Validated RGB only. Pick the higher-contrast black/white foreground.
   const channels = [1, 3, 5].map(i => {
@@ -19,7 +19,7 @@ function colorPalette(value: EmailTheme): Palette {
   const ink = luminance > 0.179 ? '#000000' : '#FFFFFF';
   return { bg: value, outer: value, ink, muted: ink, link: ink };
 }
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

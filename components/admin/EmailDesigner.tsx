@@ -43,7 +43,7 @@ function Select<T extends string | number>({
     </label>
   );
 }
-function ColorSelect<T extends EmailSurface>({
+export function ColorSelect<T extends EmailSurface>({
   label, value, options, set, initial = '#F3F3EA',
 }: {
   label: string;
@@ -81,7 +81,7 @@ function ColorSelect<T extends EmailSurface>({
     </div>
   );
 }
-function AssetButton({
+export function AssetButton({
   asset,
   set,
   folder,

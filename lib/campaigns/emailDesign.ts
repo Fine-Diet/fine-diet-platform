@@ -4,7 +4,7 @@ export const tones = ['light', 'dark'] as const;
 export const surfaces = ['theme', ...tones] as const;
 export const spaces = [0, 8, 16, 24, 32, 48] as const;
 export const kinds = ['image', 'cta', 'announcement', 'disclosure', 'spacer'] as const;
-const spacing = z.union([
+export const spacing = z.union([
   z.literal(0),
   z.literal(8),
   z.literal(16),
@@ -18,8 +18,8 @@ export const hexColor = z.custom<HexColor>(
   (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value),
   'Enter a six-digit hex color, e.g. #F3F3EA',
 );
-const themeColor = z.union([z.enum(tones), hexColor]);
-const surface = z.union([z.enum(surfaces), hexColor]);
+export const themeColor = z.union([z.enum(tones), hexColor]);
+export const surface = z.union([z.enum(surfaces), hexColor]);
 export type EmailTheme = z.infer<typeof themeColor>;
 export type EmailSurface = z.infer<typeof surface>;
 const copy = z.string().trim().min(1, 'Enter meaningful copy').max(4000);
@@ -39,9 +39,9 @@ export function assetUrl(path: string) {
   return base.replace(/\/$/, '') + '/storage/v1/object/public/assets/' + path;
 }
 const dimension = z.number().int().min(2).max(30000);
-const asset = z.object({ path: assetPath, width: dimension, height: dimension }).strict();
+export const asset = z.object({ path: assetPath, width: dimension, height: dimension }).strict();
 export type EmailAsset = z.infer<typeof asset>;
-const link = z
+export const link = z
   .string()
   .max(500)
   .regex(

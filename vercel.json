@@ -1,5 +1,5 @@
 {
-  "buildCommand": "next build",
+  "buildCommand": "node scripts/campaigns/checkHybrid.cjs && next build",
   "crons": [
     {
       "path": "/api/cron/reconcile-entitlements",
@@ -16,6 +16,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "feat/campaign-email-designer-v2": false,
       "feat/campaign-email-design-v1": false,
       "feat/baseline-partner-demo-readonly-v1": false,
       "feat/baseline-day-interaction-backend-r1": false,

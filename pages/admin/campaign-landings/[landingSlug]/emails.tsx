@@ -92,6 +92,14 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
+        {process.env.NEXT_PUBLIC_VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' && (
+          <div className="my-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">
+            {dirty || saving ? <span>Save changes before opening email designer V2.</span> :
+              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" target="_blank" rel="noopener noreferrer"
+                href={'/admin/email-designer?scope=' + encodeURIComponent('sequence:' + landing.landingSlug + ':' + selected.key)}>{'Open ' + selected.key + ' in email designer V2'}</a>}
+            <span>Starts from saved content. V2 has separate drafts and previews.</span>
+          </div>
+        )}
         <EmailProofPanel slug={landing.landingSlug} messageKey={selected.key}
           enabled={!!selected.design?.modules.length} version={updatedAt} dirty={dirty || saving} />
         {error && <div className="mb-5 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}

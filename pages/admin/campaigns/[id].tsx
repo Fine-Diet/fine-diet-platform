@@ -648,6 +648,7 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
     (patch: Partial<EmailCampaign> & { content_json?: CampaignContentJson }) => {
       if (isSent) return;
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      if (process.env.NEXT_PUBLIC_VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt') setSaving(true);
       saveTimer.current = setTimeout(async () => {
         setSaving(true);
         setSaveError(null);
@@ -822,6 +823,14 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
             </div>
           )}
 
+        {process.env.NEXT_PUBLIC_VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' && campaign.status === 'draft' && (
+          <div className="my-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">
+            {saving || saveError ? <span>Save changes before opening email designer V2.</span> :
+              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" target="_blank" rel="noopener noreferrer"
+                href={'/admin/email-designer?scope=' + encodeURIComponent('single:' + campaign.id)}>{'Open email designer V2'}</a>}
+            <span>Starts from saved content. V2 has separate drafts and previews.</span>
+          </div>
+        )}
           {/* Tabs */}
           <div className="border-b border-gray-200 mb-6">
             <nav className="flex -mb-px gap-6">
