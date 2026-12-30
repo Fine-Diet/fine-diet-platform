@@ -1,0 +1,365 @@
+{
+  "version": "2",
+  "assessmentType": "eating-typology",
+  "avatars": [
+    "rhythm-keeper",
+    "improviser",
+    "catch-up-eater",
+    "favorites-eater",
+    "intentional-eater",
+    "mixed-tendencies",
+    "no-clear-pattern"
+  ],
+  "sections": [
+    {
+      "id": "et-patterns",
+      "title": "Your eating tendencies",
+      "questionIds": [
+        "et-q1",
+        "et-q2",
+        "et-q3",
+        "et-q4",
+        "et-q5",
+        "et-q6",
+        "et-q7",
+        "et-q8",
+        "et-q9",
+        "et-q10"
+      ]
+    },
+    {
+      "id": "et-next",
+      "title": "Your goals and next step",
+      "questionIds": [
+        "et-q11",
+        "et-q12"
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "et-q1",
+      "text": "I ate my main meals at roughly the same times.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q1-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q1-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q1-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q1-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q2",
+      "text": "I decided what to eat when it was time to eat, rather than in advance.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q2-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q2-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q2-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q2-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q3",
+      "text": "I put off eating longer than I intended because I was occupied with other things.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q3-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q3-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q3-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q3-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q4",
+      "text": "I returned to foods or meals that were familiar favorites.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q4-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q4-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q4-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q4-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q5",
+      "text": "I planned at least one food choice ahead of time with a personal nutrition goal in mind.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q5-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q5-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q5-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q5-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q6",
+      "text": "I followed a familiar sequence of meals or snacks during the day.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q6-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q6-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q6-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q6-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q7",
+      "text": "I adapted what I ate to the food options or circumstances available at the time.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q7-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q7-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q7-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q7-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q8",
+      "text": "I ate later than I had intended because I had missed an earlier opportunity to eat.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q8-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q8-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q8-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q8-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q9",
+      "text": "I looked forward to a particular favorite food, snack or eating ritual.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q9-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q9-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q9-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q9-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q10",
+      "text": "I made a food choice deliberately because it suited a personal goal or priority.",
+      "helperText": "Think about the past seven days. Choose the number of days this was true.",
+      "options": [
+        {
+          "id": "et-q10-opt-0",
+          "label": "0 days",
+          "value": 0
+        },
+        {
+          "id": "et-q10-opt-1",
+          "label": "1–2 days",
+          "value": 1
+        },
+        {
+          "id": "et-q10-opt-2",
+          "label": "3–4 days",
+          "value": 2
+        },
+        {
+          "id": "et-q10-opt-3",
+          "label": "5–7 days",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q11",
+      "text": "What would you most like to learn or work on right now?",
+      "helperText": "Choose the topic that most interests you.",
+      "options": [
+        {
+          "id": "et-q11-opt-0",
+          "label": "Build a meal routine that fits my life",
+          "value": 0
+        },
+        {
+          "id": "et-q11-opt-1",
+          "label": "Make food choices more easily when plans change",
+          "value": 1
+        },
+        {
+          "id": "et-q11-opt-2",
+          "label": "Explore how my eating relates to how I feel or perform",
+          "value": 2
+        },
+        {
+          "id": "et-q11-opt-3",
+          "label": "Discover ideas and learn more about my habits",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "et-q12",
+      "text": "What kind of support, if any, would you prefer right now?",
+      "helperText": "Your preference shapes the next-step invitation, not your eating type.",
+      "options": [
+        {
+          "id": "et-q12-opt-0",
+          "label": "A self-guided tool to notice patterns and explore changes",
+          "value": 0
+        },
+        {
+          "id": "et-q12-opt-1",
+          "label": "Individualized guidance from a nutrition professional",
+          "value": 1
+        },
+        {
+          "id": "et-q12-opt-2",
+          "label": "Free resources and ideas I can explore at my own pace",
+          "value": 2
+        },
+        {
+          "id": "et-q12-opt-3",
+          "label": "Just show my results; I do not need to choose support right now",
+          "value": 3
+        }
+      ]
+    }
+  ]
+}

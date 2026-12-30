@@ -48,6 +48,7 @@ import type {
 } from './types';
 import { gutCheckScoringAdapter } from './gutCheckAdapter';
 import { baselineReadinessScoringAdapter } from './baselineReadinessAdapter';
+import { eatingTypologyScoringAdapter } from './eatingTypologyAdapter';
 
 // ---------------------------------------------------------------------------
 // Adapter registry (keyed by assessmentType)
@@ -66,6 +67,7 @@ const ADAPTER_REGISTRY: Readonly<Record<string, AssessmentScoringAdapter>> =
   Object.freeze({
     'gut-check': gutCheckScoringAdapter,
     'baseline-readiness': baselineReadinessScoringAdapter,
+    'eating-typology': eatingTypologyScoringAdapter,
   });
 
 /**

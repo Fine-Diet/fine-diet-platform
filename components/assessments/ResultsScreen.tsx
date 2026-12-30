@@ -36,7 +36,12 @@ import { ResultsIntro } from './ResultsIntro';
 import { ResultsMechanism } from './ResultsMechanism';
 import { ResultsMethod } from './ResultsMethod';
 import { EmailCaptureInline } from './EmailCaptureInline';
-import { ResultsProgressBar } from './ResultsProgressBar';
+import {
+  ResultsFlowShell,
+  ResultsFlowPageOne,
+  ResultsFlowPageTwoIntro,
+  ResultsFlowPageThree,
+} from './ResultsFlowLayout';
 import { Button } from '@/components/ui/Button';
 import { trackResultsScrolled, trackMethodVslClicked } from '@/lib/assessmentAnalytics';
 import {
@@ -259,107 +264,19 @@ export function ResultsScreen() {
     hasDownloadedPdf,
   });
 
-  // Render 3-page flow (flow-first, legacy fallback)
+  // All assessment types use the same established three-page presentation.
+  // Preview data and action guards stay in their own runtime layers.
   if (renderMultiPage) {
     return (
-      <div className="min-h-screen bg-brand-900">
-        <div className="max-w-2xl mx-auto px-4 py-12">
-          {/* Progress Tracker */}
-          <div className="mb-8 px-4">
-            <ResultsProgressBar
-              currentPage={screenIndex + 1}
-              totalPages={3}
-            />
-          </div>
-
-          {/* Page 1: Pattern Read */}
-          {screenIndex === 0 && (
-            <div>
-              <div className="mb-8 px-4">
-                <h1 className="text-4xl md:text-4xl font-semibold text-white mb-6 antialiased">
-                  {page1.headline}
-                </h1>
-
-                {/* Lead Description (Body) */}
-                {page1.body && page1.body.length > 0 && (
-                  <div className="space-y-4 mb-8">
-                    {page1.body.map((paragraph, idx) => (
-                      <p key={idx} className="text-lg text-white antialiased leading-snug">
-                        {paragraph}
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                {/* Snapshot Section */}
-                {page1.snapshotTitle && (
-                  <div className="mt-8 mb-6">
-                    <h3 className="text-2xl font-semibold text-neutral-50 mb-3 antialiased">
-                      {page1.snapshotTitle}
-                    </h3>
-                    {page1.snapshotBullets && page1.snapshotBullets.length > 0 && (
-                      <ul className="ml-10 space-y-1 mb-4">
-                        {page1.snapshotBullets.map((bullet, idx) => (
-                          <li key={idx} className="text-lg text-white flex items-start antialiased">
-                            <div className="w-4 h-4 rounded-full border-2 border-white bg-white flex items-center justify-center flex-shrink-0 mr-3 mt-1">
-                              <div className="w-2 h-2 rounded-full bg-brand-900"></div>
-                            </div>
-                            <span className="leading-relaxed">{bullet}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-
-                {/* Meaning Section */}
-                {page1.meaningTitle && (
-                  <div className=" pt-6 border-neutral-700">
-                    <h3 className="text-2xl font-semibold text-neutral-50 mb-3 antialiased">
-                      {page1.meaningTitle}
-                    </h3>
-                    {page1.meaningBody && (
-                      <p className="text-lg text-white antialiased leading-snug">
-                        {page1.meaningBody}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-              <div className="flex justify-center mt-8 px-4">
-                <button
-                  onClick={handleNext}
-                  className="w-full px-6 py-3 text-base font-semibold text-center text-white bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-
+      <ResultsFlowShell currentPage={screenIndex + 1}>
+        {screenIndex === 0 && (
+          <ResultsFlowPageOne page1={page1} onNext={handleNext} />
+        )}
           {/* Page 2: First Steps + Utilities */}
           {screenIndex === 1 && (
             <div className="pb-8">
               <div className="mb-8 px-4">
-                <h1 className="text-4xl md:text-4xl font-semibold text-white mb-6 antialiased">
-                  {page2.headline}
-                </h1>
-
-                {/* Step Bullets */}
-                {page2.stepBullets && page2.stepBullets.length > 0 && (
-                  <div className="mb-8">
-                    <ul className="ml-10 space-y-1">
-                      {page2.stepBullets.map((bullet, index) => (
-                        <li key={index} className="text-lg text-white flex items-start antialiased">
-                          <div className="w-4 h-4 rounded-full border-2 border-white bg-white flex items-center justify-center flex-shrink-0 mr-3 mt-1">
-                            <div className="w-2 h-2 rounded-full bg-brand-900"></div>
-                          </div>
-                          <span className="leading-relaxed">{bullet}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                <ResultsFlowPageTwoIntro page2={page2} />
 
                 {/* Level-Specific Video */}
                 {videoUrl && (
@@ -500,7 +417,7 @@ export function ResultsScreen() {
                       transition-colors duration-200
                       ${
                         canProceedFromPage2Result
-                          ? 'bg-denim-900 text-white hover:opacity-90'
+                          ? 'bg-denim-900 text-neutral-900 hover:opacity-90'
                           : 'bg-transparent text-brand-700 border-[3px] border-brand-700 cursor-not-allowed'
                       }
                     `}
@@ -518,165 +435,24 @@ export function ResultsScreen() {
               </div>
             </div>
           )}
-
-          {/* Page 3: Narrative Close + Method CTA */}
-          {screenIndex === 2 && (
-            <div>
-              <div className="mb-6 px-4">
-                {/* Problem Section */}
-                <h1 className="text-4xl md:text-4xl font-semibold text-white mb-3 antialiased">
-                  {page3.problemHeadline}
-                </h1>
-
-                {page3.problemBody && page3.problemBody.length > 0 && (
-                  <div className="space-y-4 mb-8">
-                    {page3.problemBody.map((paragraph, idx) => (
-                      <p key={idx} className="text-lg text-white antialiased leading-snug">
-                        {paragraph}
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                {/* "What most people try" Section */}
-                {page3.tryTitle && (
-                  <div className="mt-8 mb-0 border-t border-neutral-700">
-                    <h3 className="text-2xl font-semibold text-white mb-1 mt-6 antialiased">
-                      {page3.tryTitle}
-                    </h3>
-                    {page3.tryBullets && page3.tryBullets.length > 0 && (
-                      <ul className="space-y-0 ml-10 mb-1">
-                        {page3.tryBullets.map((bullet, idx) => (
-                          <li key={idx} className="text-lg text-white flex items-start antialiased">
-                            <span className="text-xl mr-2">•</span>
-                            <span className="leading-relaxed">{bullet}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {page3.tryCloser && (
-                      <p className="text-sm ml-10 font-light text-white antialiased leading-relaxed mt-0">
-                        {page3.tryCloser}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Missing Mechanism Section */}
-                {page3.mechanismTitle && (
-                  <div className="mt-8 pt-6 border-t border-neutral-700">
-                    <h3 className="text-2xl font-semibold text-white mb-2 antialiased">
-                      {page3.mechanismTitle}
-                    </h3>
-                    {page3.mechanismBodyTop && (
-                      <p className="text-lg ml-10 text-white antialiased leading-relaxed mb-3">
-                        {page3.mechanismBodyTop}
-                      </p>
-                    )}
-
-                    {/* Missing Mechanism Pills */}
-                    {page3.mechanismPills && page3.mechanismPills.length > 0 && (
-                      <div className="flex ml-10 flex-col gap-3 mb-4">
-                        {page3.mechanismPills.map((pill, idx) => (
-                          <div
-                            key={idx}
-                            className="w-full px-5 py-1 border border-white/20 rounded-full text-white/60 text-base font-medium antialiased"
-                          >
-                            {pill}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {page3.mechanismBodyBottom && (
-                      <p className="ml-10 font-light text-lg text-white antialiased leading-relaxed">
-                        {page3.mechanismBodyBottom}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {/* Method Section */}
-                {page3.methodTitle && (
-                  <div className="mt-8 mb-0 pt-6 border-t border-neutral-700">
-                    <h3 className="text-2xl font-semibold text-white mb-3 antialiased">
-                      {page3.methodTitle}
-                    </h3>
-                    {page3.methodBody && page3.methodBody.length > 0 && (
-                      <div className="space-y-0 mb-3 ml-10">
-                        {page3.methodBody.map((paragraph, idx) => (
-                          <p key={idx} className="text-lg text-white antialiased leading-relaxed">
-                            {paragraph}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* "In the video, you'll learn" Section */}
-                    {page3.methodLearnTitle && (
-                      <div className="mt-0 mb-0 ml-10">
-                        <h4 className="text-lg font-semibold text-white mb-2 antialiased">
-                          {page3.methodLearnTitle}
-                        </h4>
-                        {page3.methodLearnBullets && page3.methodLearnBullets.length > 0 && (
-                          <ul className="space-y-2 ml-10 mb-6">
-                            {page3.methodLearnBullets.map((bullet, idx) => (
-                              <li key={idx} className="text-lg text-white flex items-start antialiased">
-                                <span className="text-xl mr-2">•</span>
-                                <span className="leading-relaxed">{bullet}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Method CTA Buttons */}
-                    <div className="mt-8 mb-6 space-y-4">
-
-                      <Button
-                        size="lg"
-                        className="w-full px-6 py-8 text-base font-semibold text-center text-white bg-denim-900 rounded-lg transition-colors duration-200 hover:opacity-90"
-                        onClick={() => {
-                          const methodUrl = page3.methodCtaUrl || '/method';
-                          trackMethodVslClicked(
-                            submissionData.assessment_type as any,
-                            submissionData.assessment_version,
-                            sessionId,
-                            submissionData.primary_avatar,
-                            methodUrl
-                          );
-                          window.location.href = methodUrl;
-                        }}
-                      >
-                        {page3.methodCtaLabel}
-                      </Button>
-
-                      <div className="mt-4">
-                        {emailOutputEnabled ? (
-                          <p className="text-white text-sm font-normal antialiased text-center mb-3">
-                            Prefer to watch later?{' '}
-                            <MethodLinkEmail submissionData={submissionData} />
-                          </p>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-            </div>
-          )}
-
-          {/* Legal Disclaimer */}
-          <div className="mt-9 pt-2 border-t border-neutral-700">
-            <p className="text-sm text-neutral-400 text-center antialiased">
-              This assessment is for educational purposes only and is not a medical diagnosis. It
-              does not replace personalized medical advice.
-            </p>
-          </div>
-        </div>
-      </div>
+        {screenIndex === 2 && (
+          <ResultsFlowPageThree
+            page3={page3}
+            onMethodCtaClick={() => {
+              const methodUrl = page3.methodCtaUrl || '/method';
+              trackMethodVslClicked(
+                submissionData.assessment_type as any,
+                submissionData.assessment_version,
+                sessionId,
+                submissionData.primary_avatar,
+                methodUrl
+              );
+              window.location.href = methodUrl;
+            }}
+            methodEmailLink={emailOutputEnabled ? <MethodLinkEmail submissionData={submissionData} /> : undefined}
+          />
+        )}
+      </ResultsFlowShell>
     );
   }
 

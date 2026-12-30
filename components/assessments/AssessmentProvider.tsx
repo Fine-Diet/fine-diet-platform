@@ -257,6 +257,8 @@ interface AssessmentProviderProps {
  */
 export function AssessmentProvider({ config, isPreview, children }: AssessmentProviderProps) {
   const sessionId = isPreview ? getOrCreatePreviewSessionId() : getOrCreateSessionId();
+  // No analytics or session writes for V1 Eating Typology founder tests.
+  const isolatedTypologyPreview = !!isPreview && config.assessmentType === 'eating-typology';
   const submissionIdRef = useRef<string | null>(null);
   const isSubmittingRef = useRef<boolean>(false);
   const hasAttemptedSubmissionRef = useRef<boolean>(false);
@@ -304,6 +306,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
     dispatch({ type: 'SET_STATUS', payload: { status: 'in_progress' } });
 
     // Track session started
+    if (isolatedTypologyPreview) return;
     trackAssessmentStarted(config.assessmentType, config.assessmentVersion, sessionId, isPreview);
     if (!isPreview) linkAssessmentSession(sessionId);
 
@@ -386,7 +389,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
 
           dispatch({ type: 'CALCULATE_SCORES', payload: { config, scoringResult: outcome.scoringResult } });
           // Track completion after scores are calculated
-          trackAssessmentCompleted(
+          if (!isolatedTypologyPreview) trackAssessmentCompleted(
             config.assessmentType,
             config.assessmentVersion,
             sessionId,
@@ -413,7 +416,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
           }
         });
     }
-  }, [state.status, state.answers.length, config.questions.length, config, sessionId, state.primaryAvatar, state.scoringError, isPreview]);
+  }, [state.status, state.answers.length, config.questions.length, config, sessionId, state.primaryAvatar, state.scoringError, isPreview, isolatedTypologyPreview]);
 
   // Track submission payload in state for reactive context updates
   const [submissionPayloadState, setSubmissionPayloadState] = useState<{
@@ -505,8 +508,8 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
 
     const nextIndex = state.currentQuestionIndex + 1;
     
-    // Update session progress (non-blocking)
-    fetch('/api/assessments/session', {
+    // Update session progress (non-blocking); founder review stays in-memory.
+    if (!isolatedTypologyPreview) fetch('/api/assessments/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -527,7 +530,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
     } else {
       dispatch({ type: 'NEXT_QUESTION', payload: { totalQuestions: config.questions.length } });
     }
-  }, [state.currentQuestionIndex, state.answers, config.questions, config.assessmentType, config.assessmentVersion, sessionId]);
+  }, [state.currentQuestionIndex, state.answers, config.questions, config.assessmentType, config.assessmentVersion, sessionId, isPreview, isolatedTypologyPreview]);
 
   const goToPreviousQuestion = useCallback(() => {
     dispatch({ type: 'PREVIOUS_QUESTION' });
@@ -675,6 +678,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
   }, [state.status, state.primaryAvatar, state.answers.length, state.scoreMap, config.questions.length, submitAssessment, isPreview, state.scoringError]);
 
   const abandonAssessment = useCallback(() => {
+    if (isolatedTypologyPreview) return;
     trackAssessmentAbandoned(
       config.assessmentType,
       config.assessmentVersion,
@@ -698,7 +702,7 @@ export function AssessmentProvider({ config, isPreview, children }: AssessmentPr
     }).catch((error) => {
       console.error('Error updating session to abandoned:', error);
     });
-  }, [config, sessionId, state.currentQuestionIndex, isPreview]);
+  }, [config, sessionId, state.currentQuestionIndex, isPreview, isolatedTypologyPreview]);
 
   // Track abandonment on unmount
   useEffect(() => {
