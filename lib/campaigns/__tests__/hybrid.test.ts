@@ -119,3 +119,34 @@ it('renders the responsive paired gallery and details with live labels',()=>{
   m.mobile='stack';
   expect(renderHybrid(d).html).toContain('class="stack" width="49%"');
 });
+
+import { proofReady } from '../hybrid';
+it('keeps a live first name above a fixed headline without repeating the greeting',()=>{
+  const d=layoutFor('Member welcome',fromSource(source));
+  d.header.body=d.header.title;
+  d.header.headlineArt=asset;
+  d.header.headlineAlt='';
+  expect(hybridSchema.safeParse(d).success).toBe(true);
+  expect(renderHybrid(d,false,'Jordan').html.match(/Hi Jordan/g)).toHaveLength(1);
+  expect(proofReady(d)).toBe(false);
+  d.header.headlineAlt='Fine Diet guide';
+  expect(proofReady(d)).toBe(true);
+  expect(renderHybrid(d,false,'Jordan').html).toContain('alt="Fine Diet guide"');
+  expect(renderHybrid(d,true,'Jordan').html).toContain('Fine Diet guide');
+});
+it('renders fixed header and footer at full width while keeping contact and navigation live',()=>{
+  const d=layoutFor('Product spotlight',fromSource(source));
+  d.header.kind='none';
+  d.header.artwork={asset,alt:'Top banner'};
+  d.footer.artwork={asset:{...asset,path:'qa/bottom.png'},alt:'Bottom banner'};
+  const out=renderHybrid(d);
+  expect(out.html).toContain('width="600" alt="Top banner"');
+  expect(out.html).toContain('width="600" alt="Bottom banner"');
+  expect(out.html).toContain('Contact Fine Diet');
+  expect(out.html).toContain('Programs');
+  expect(out.html).not.toContain(d.footer.statement);
+  expect(renderHybrid(d,true).html).not.toContain('<img');
+  expect(out.text).toContain('Bottom banner');
+  expect(designAssets(d)).toEqual([asset.path,'qa/bottom.png']);
+  expect(serviceAllowed(d)).toBe(false);
+});

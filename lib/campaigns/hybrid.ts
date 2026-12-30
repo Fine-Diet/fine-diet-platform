@@ -11,6 +11,7 @@ const copy = z.string().max(12000);
 const socialLink=z.string().max(300).regex(/^https:\/\/(?:www\.)?(?:instagram|facebook|linkedin|tiktok|youtube|x)\.com\/[A-Za-z0-9_@.\/-]+$/, 'Use a public social profile');
 const action = {label: short, href: z.union([link,z.literal('')])};
 const picture = z.object({asset, alt: short, transcript: z.string().max(6000), decorative:z.boolean()}).strict();
+const artwork=z.object({asset,alt:short}).strict();
 const layout = {surface, align:z.enum(['left','center','right']), inset:spacing, top:spacing, bottom:spacing};
 const blockSchema = z.object({
   ...layout, label:short, href:z.union([link,socialLink,z.literal('')]), id:z.string().regex(/^[\w-]{1,96}$/), type:z.enum(blockTypes),
@@ -21,13 +22,16 @@ const blockSchema = z.object({
 }).strict();
 export const hybridSchema = z.object({
   finish:z.enum(['original','editorial']).optional(),version:z.literal(2),subject:short,preheader:z.string().max(1000),canvas:themeColor,outer:themeColor,
-  header:z.object({...layout,...action,kind:z.enum(headers),position:z.enum(['top','middle','bottom']).optional(),headlineArt:asset.optional(),title:short,body:copy,photo:asset.optional(),logo:asset.optional(),brand:short}).strict(),
-  footer:z.object({kind:z.enum(footers),surface,statement:short,contact:z.boolean(),links:z.array(z.object(action).strict()).max(8)}).strict(),
+  header:z.object({...layout,...action,kind:z.enum(headers),artwork:artwork.optional(),headlineAlt:short.optional(),position:z.enum(['top','middle','bottom']).optional(),headlineArt:asset.optional(),title:short,body:copy,photo:asset.optional(),logo:asset.optional(),brand:short}).strict(),
+  footer:z.object({kind:z.enum(footers),artwork:artwork.optional(),surface,statement:short,contact:z.boolean(),links:z.array(z.object(action).strict()).max(8)}).strict(),
   modules:z.array(blockSchema).max(64)
 }).strict().superRefine((d,ctx)=>{
   const ids=new Set<string>();
   const issue=(path:(string|number)[],message:string)=>ctx.addIssue({code:'custom',path,message});
-  if(d.header.headlineArt&&(!d.header.title.trim()||d.header.title.includes('{{first_name}}')))issue(['header','title'],'Use a fixed headline as the image alternative. Remove the artwork for personalization.');
+  if(d.header.headlineArt&&d.header.headlineAlt===undefined&&(!d.header.title.trim()||d.header.title.includes('{{first_name}}')))issue(['header','title'],'Describe the artwork separately.');
+  for(const alt of [d.header.headlineAlt,d.header.artwork?.alt,d.footer.artwork?.alt]){
+    if(alt?.includes('{{first_name}}'))issue(['artwork'],'Use a fixed image description. Keep names in the live greeting.');
+  }
   if(/[\r\n]/.test(d.subject))issue(['subject'],'Subject must be one line.');
   d.modules.forEach((b,i)=>{
     if(ids.has(b.id))issue(['modules',i],'Duplicate block ID.');
@@ -79,14 +83,16 @@ export function fromSource(s:SourceCopy,service=false):Hybrid {
   return d;
 }
 export function serviceAllowed(d:Hybrid){
-  return ['minimal','welcome','none'].includes(d.header.kind)&&!d.header.photo&&!d.header.headlineArt&&!d.header.href&&!d.header.label&&
+  return ['minimal','welcome','none'].includes(d.header.kind)&&!d.header.artwork&&!d.footer.artwork&&!d.header.photo&&!d.header.headlineArt&&!d.header.href&&!d.header.label&&
     d.footer.kind==='minimal'&&!d.footer.links.length&&d.modules.every(m=>
       ['text','letter','cta','spacer','divider','disclosure'].includes(m.type)&&!m.href&&!m.picture&&!m.second);
 }
 export function designAssets(d:Hybrid){
-  const files=[d.header.headlineArt,d.header.logo,d.header.photo,...d.modules.flatMap(m=>[m.picture?.asset,m.second?.asset])];
+  const files=[d.header.artwork?.asset,d.footer.artwork?.asset,d.header.headlineArt,d.header.logo,d.header.photo,...d.modules.flatMap(m=>[m.picture?.asset,m.second?.asset])];
   return Array.from(new Set(files.flatMap(a=>a?[a.path]:[])));
 }
 export function proofReady(d:Hybrid){
+  if(d.header.artwork&&!d.header.artwork.alt.trim()||d.footer.artwork&&!d.footer.artwork.alt.trim()||
+     d.header.kind!=='none'&&d.header.headlineArt&&d.header.headlineAlt!==undefined&&!d.header.headlineAlt.trim())return false;
   return !!d.subject.trim()&&d.modules.some(m=>!m.hidden&&!!(m.title.trim()||m.body.trim()||m.picture||m.label.trim()));
 }

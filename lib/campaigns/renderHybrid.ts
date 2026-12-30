@@ -66,18 +66,29 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     return `<div style="padding-top:${gap}px"><span class="${link?'inline':'pill'}" style="display:inline-block;box-sizing:border-box;max-width:100%;padding:${link?'0':'13px 34px'};font-family:${family};font-size:${link?16:18}px;line-height:22px;color:${ink};background-color:${fill};border-radius:40px;text-align:center;${style==='outline'?'border:1px solid currentColor;':link?'font-weight:600;text-decoration:underline;':''}">${live(label)}</span></div>`;
   };
   const h=d.header;
-  if(h.kind!=='none'){
-    const photo=h.photo&&!off&&['hero','banner'].includes(h.kind)?assetUrl(h.photo.path):'';
+  const fixed=(art:NonNullable<Hybrid['header']['artwork']>,surface:EmailSurface)=>{
+    record(art.alt);
+    row({surface,align:'center',inset:0,top:0,bottom:0},off?esc(art.alt):image(art.asset,art.alt,600),off?'':'font-size:0;line-height:0;');
+  };
+  if(h.artwork)fixed(h.artwork,h.surface);
+  if(h.kind!=='none'&&(!h.artwork||h.title||h.body||h.label||h.headlineArt)){
+    const photo=!h.artwork&&h.photo&&!off&&['hero','banner'].includes(h.kind)?assetUrl(h.photo.path):'';
     const p=palette(h.surface);
-    record(h.brand,h.title,h.body);
-    const mark=h.logo&&!off?nest(`<td align="${h.align}">${image(h.logo,h.brand,102)}</td>`):
+    const alt=h.headlineAlt??h.title;
+    const greeting=!!h.headlineArt&&h.title.includes('{{first_name}}');
+    const showTitle=!h.headlineArt||greeting;
+    const intro=greeting&&h.body.trim()===h.title.trim()?'':h.body;
+    record(h.artwork?'':h.brand,showTitle?h.title:'',h.headlineArt?alt:'',intro);
+    const mark=h.artwork?'':h.logo&&!off?nest(`<td align="${h.align}">${image(h.logo,h.brand,102)}</td>`):
       `<strong style="font-size:17px;line-height:20px;letter-spacing:-.55px">${esc(h.brand)}</strong>`;
-    const title=h.headlineArt&&!off?'<div style="padding-top:25px">'+nest(`<td align="${h.align}">${image(h.headlineArt,personalize(h.title),600-2*h.inset)}</td>`)+'</div>':
-      h.title?`<h1 class="display" style="margin:26px 0 0;font-family:${family};font-weight:400;font-size:46px;line-height:48px;letter-spacing:-1.6px">${live(h.title)}</h1>`:'';
-    const height={hero:462,banner:210,welcome:218,minimal:0}[h.kind];
+    const display=(s:string)=>s?`<h1 class="display" style="margin:${mark?26:0}px 0 0;font-family:${family};font-weight:400;font-size:46px;line-height:48px;letter-spacing:-1.6px">${live(s)}</h1>`:'';
+    const title=(showTitle?display(h.title):'')+(h.headlineArt?
+      (off?(greeting?'<div>'+esc(alt)+'</div>':display(alt)):
+      '<div style="padding-top:25px">'+nest(`<td align="${h.align}">${image(h.headlineArt,alt,600-2*h.inset)}</td>`)+'</div>'):'');
+    const height=h.artwork?0:{hero:462,banner:210,welcome:218,minimal:0}[h.kind];
     const pos=h.position||(h.kind==='welcome'?'top':'middle');
     const background=photo?`background-image:url('${esc(photo)}');background-position:center;background-size:cover;background-repeat:no-repeat;`:'';
-    row(h,mark+title+(h.body?`<div class="intro" style="padding-top:15px;font-size:18px;line-height:24px">${live(h.body)}</div>`:'')+
+    row(h,mark+title+(intro?`<div class="intro" style="padding-top:15px;font-size:18px;line-height:24px">${live(intro)}</div>`:'')+
       action(h.label,h.href,p,h.kind==='hero'?'pale':'solid'),(height?`height:${height}px;vertical-align:${pos};`:'')+background,h.kind);
   }
   for(const m of d.modules){
@@ -131,7 +142,8 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
   const identity='<strong style="font-size:16px;letter-spacing:-.55px">FINE DIET</strong>';
   const contact=f.contact?(support?'Have a question? Visit our Help Center':'Contact Fine Diet'):'';
   const legal='Privacy · Terms · Internal preview only';
-  record(statement?f.statement:'Fine Diet');
+  if(f.artwork)fixed(f.artwork,f.surface);
+  else record(statement?f.statement:'Fine Diet');
   const links=f.links.filter(l=>l.label).map(l=>{
     if(l.href)destinations.push(l.label+' — '+l.href);
     record(l.label);
@@ -144,10 +156,11 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     `<div style="${rule}margin-top:20px;padding-top:12px">`+nest(`<td valign="top">${links}</td><td valign="top" align="right" style="font-size:14px">${contact}</td>`)+'</div>';
   if(statement)end=`<div class="statement" style="font-size:30px;line-height:34px;letter-spacing:-.65px;padding-bottom:24px">${live(f.statement)}</div>${links}`;
   if(support)end=`<div style="${rule}padding-top:26px">${links||identity}</div>`;
-  if(!split&&contact)end+=`<div style="padding-top:16px;font-size:${support?17:14}px">${contact}</div>`;
+  if(f.artwork)end=links;
+  if((!split||f.artwork)&&contact)end+=`<div style="padding-top:16px;font-size:${support?17:14}px">${contact}</div>`;
   record(contact,legal);
   row({surface:f.surface,align:support?'center':'left',top:32,bottom:32,inset:24},
-    end+`<div style="${support?'':rule}margin-top:20px;padding-top:15px;font-size:13px;line-height:19px">${legal}</div>`,statement?'border-radius:20px 20px 0 0;':'');
+    end+`<div style="${support?'':rule}margin-top:20px;padding-top:15px;font-size:13px;line-height:19px">${legal}</div>`,statement&&!f.artwork?'border-radius:20px 20px 0 0;':'');
   const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="x-apple-disable-message-reformatting"><meta name="referrer" content="no-referrer"><style>${styleSheet}</style><!--[if mso]><style>td,div,h1,h2,span{font-family:Arial,sans-serif!important}</style><![endif]--></head><body style="margin:0;padding:0;background:${outer}"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(personalize(d.preheader))}</div><table ${table} bgcolor="${outer}"><tr><td align="center" style="padding:0"><!--[if mso]><table width="600"><tr><td><![endif]--><table ${table} bgcolor="${palette('theme').bg}" style="width:100%;max-width:600px;table-layout:fixed;margin:0 auto">${rows}</table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>`;
   return {html,text:text.join('\n\n').replace(/\*\*([^*\n]+)\*\*/g,'$1'),destinations};
 }

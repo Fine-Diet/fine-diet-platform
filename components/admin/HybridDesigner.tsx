@@ -20,7 +20,7 @@ function input(label:string,value:string,set:(s:string)=>void,rows=0){
 function pick<T extends number|string>(label:string,v:T,items:readonly T[],set:(n:T)=>void){
   return <label className="block min-w-0">{label}
     <select className={field} value={v} onChange={e=>set(items[e.target.selectedIndex])}>
-      {items.map(i=><option key={i} value={i}>{i}</option>)}
+      {items.map(i=><option key={i} value={i}>{i==='gallery'?'Gallery · two images':i}</option>)}
     </select></label>;
 }
 function layout(m:Hybrid['header']|Block,patch:(p:Partial<Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>>)=>void){
@@ -88,7 +88,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       }else if(mode==='reuse'){
         const other=hybridSchema.parse(result.design);
         if(part==='Copy header')change({header:other.header,finish:other.finish==='editorial'?'editorial':d.finish});
-        else if(part==='Copy footer')foot(other.footer);
+        else if(part==='Copy footer')change({footer:other.footer,finish:other.finish==='editorial'?'editorial':d.finish});
         else if(part==='Copy colors')change({canvas:other.canvas,outer:other.outer});
         else {
           if(blocks.length+other.modules.length>64)throw new Error('Too many blocks to append.');
@@ -108,6 +108,15 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     return <div className="space-y-1"><p>{title}</p><AssetButton folder={folder} asset={a} set={set}/>
       {a&&<button type="button" className="text-sm underline" onClick={()=>set()}>Clear image</button>}</div>;
   }
+  function fixedArt(section:'header'|'footer'){
+    const current=d[section].artwork;
+    const set=(artwork:Hybrid['header']['artwork'])=>section==='header'?head({artwork}):foot({artwork});
+    return <div className="space-y-2 rounded-lg bg-gray-50 p-3">
+      {art('Fixed '+section+' image',current?.asset,asset=>set(asset?{asset,alt:current?.alt||''}:undefined))}
+      <p className="text-xs">Full width · 1,200 px recommended. {section==='header'?'Replaces the logo and background. Choose none for artwork alone.':'Replaces the brand or statement. Links and contact stay live.'}</p>
+      {current&&input('Image description · required for test',current.alt,alt=>set({...current,alt}))}
+    </div>;
+  }
   return <div className="mx-auto max-w-[1420px] px-4 pb-16 pt-28 text-sm text-gray-900">
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-gray-600">{initial.name}</p><h1 className="text-2xl font-semibold">Email designer V2</h1></div>
@@ -117,6 +126,8 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     </div>
     <p className="mb-4 rounded-lg bg-[#f3f3ea] px-4 py-3">Staging only. Your original stays intact. {service?'Results layout only. No test sends or changes to result notifications.':'Campaign delivery is disabled. Destinations are held for review.'}</p>
     {error&&<p role="alert" className="mb-3 text-red-800">{error}</p>}
+    {editorial&&!service&&(h.artwork&&!h.artwork.alt.trim()||f.artwork&&!f.artwork.alt.trim()||h.kind!=='none'&&h.headlineArt&&h.headlineAlt!==undefined&&!h.headlineAlt.trim())&&
+      <p className="mb-3 text-amber-800">Add the missing image description before sending a test. Preview and draft saves are available.</p>}
     {!service&&<EmailProofPanel slug={scope} endpoint={api+'/proof'+query} messageKey="V2" enabled={!!stamp} version={stamp} dirty={dirty||busy||!proofReady(d)}/>}
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(340px,5fr)_minmax(0,7fr)]">
     <fieldset disabled={busy} className="min-w-0 space-y-3">
@@ -158,16 +169,20 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {pick<Hybrid['header']['kind']>('Style',h.kind,service?headers.filter(k=>k!=='hero'&&k!=='banner'):headers,kind=>head({kind,
           surface:kind==='hero'||kind==='banner'?'dark':kind==='welcome'?'#D8D5CC':'theme',
           align:kind==='minimal'?'left':'center',top:kind==='banner'?48:32,bottom:kind==='minimal'?8:48}))}
+        {editorial&&!service&&fixedArt('header')}
         {h.kind!=='none'&&<>
+          {!h.artwork&&<>
           {input('Wordmark / logo alt',h.brand,brand=>head({brand}))}
           {art('Logo',h.logo,logo=>head({logo}))}
           {['hero','banner'].includes(h.kind)&&<>{art('Background photo',h.photo,photo=>head({photo}))}
             {editorial&&pick<'top'|'middle'|'bottom'>('Content position',h.position||'middle',['top','middle','bottom'],position=>head({position}))}
             <p>Choose a photo with a quiet area behind the type. The center crop changes with screen width. Check the fallback color with images off.</p></>}
-          {input(h.headlineArt?'Headline text equivalent':'Headline',h.title,title=>head({title}),2)}
+          </>}
+          {input(h.headlineArt?'Headline · names stay live, fixed text becomes the image alternative':'Headline',h.title,title=>head({title,headlineAlt:h.headlineArt?(title.includes('{{first_name}}')?(h.title.includes('{{first_name}}')?h.headlineAlt||'':''):title):undefined}),2)}
           {editorial&&!service&&<details><summary className="cursor-pointer">Exact headline artwork</summary>
-            <p className="my-2 text-xs">Use a transparent PNG with fixed lettering. Aim for 1,104 px wide with the default inset. Keep personalized headlines live. The headline field supplies the text alternative.</p>
-            {art('Headline image',h.headlineArt,headlineArt=>head({headlineArt}))}</details>}{input('Introduction',h.body,body=>head({body}),3)}
+            <p className="my-2 text-xs">Use a transparent PNG with fixed lettering. Aim for 1,104 px wide with the default inset. Personalized greetings stay above the image. For artwork alone use a fixed headline.</p>
+            {art('Headline image',h.headlineArt,headlineArt=>head({headlineArt,headlineAlt:headlineArt?(h.title.includes('{{first_name}}')?h.headlineAlt||'':h.title):undefined}))}
+            {h.headlineArt&&h.title.includes('{{first_name}}')&&input('Headline image description · required for test',h.headlineAlt||'',headlineAlt=>head({headlineAlt}))}</details>}{input('Introduction',h.body,body=>head({body}),3)}
           {!service&&<div className={grid}>{input('Button label',h.label,label=>head({label}))}{input('Destination',h.href,href=>head({href}))}</div>}
           {layout(h,head)}
         </>}
@@ -197,7 +212,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
               <button className={btn} onClick={()=>patch({hidden:!m.hidden})}>{m.hidden?'Show':'Hide'}</button>
               <button className={btn} onClick={()=>{if(confirm('Remove this block?'))change({modules:blocks.filter(x=>x.id!==m.id)})}}>Remove</button>
             </div>
-            {media&&picture('picture')}{m.type==='gallery'&&picture('second')}
+            {m.type==='gallery'&&<p>Choose two images with matching proportions. Paired keeps them side by side on phones.</p>}{media&&picture('picture')}{m.type==='gallery'&&picture('second')}
             {words&&<>{input('Eyebrow',m.eyebrow,eyebrow=>patch({eyebrow}))}
               {input('Heading',m.title,title=>patch({title}))}
               {input(m.type==='details'?'Details · use **labels** and blank lines':'Body',m.body,body=>patch({body}),m.type==='letter'?8:4)}</>}
@@ -223,7 +238,8 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       <details className={card}><summary className={summary}>Footer · {f.kind}</summary>
         {!service&&pick<Hybrid['footer']['kind']>('Style',f.kind,footers,kind=>foot({kind,surface:kind==='statement'?'dark':'theme'}))}
         <ColorSelect<EmailSurface> label="Footer background" value={f.surface} options={surfaces} set={surface=>foot({surface})}/>
-        {f.kind==='statement'&&input('Statement',f.statement,statement=>foot({statement}),3)}
+        {editorial&&!service&&fixedArt('footer')}
+        {!f.artwork&&f.kind==='statement'&&input('Statement',f.statement,statement=>foot({statement}),3)}
         <label className="block"><input type="checkbox" checked={f.contact} onChange={e=>foot({contact:e.target.checked})}/> Contact</label>
         {!service&&<>{f.links.map((l,i)=><div key={i} className="space-y-2 border-t pt-2">
           {(['label','href'] as const).map(k=><div key={k}>{input(k==='label'?'Navigation label':'Fine Diet destination',l[k],v=>foot({links:f.links.map((x,j)=>i===j?{...x,[k]:v}:x)}))}</div>)}
