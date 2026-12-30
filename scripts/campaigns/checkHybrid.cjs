@@ -9,6 +9,7 @@ if (process.env.VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt') {
   require('child_process').execFileSync(process.execPath, [
     'node_modules/jest/bin/jest.js','--runInBand','--runTestsByPath',
     'lib/campaigns/__tests__/hybrid.test.ts',
+    'lib/campaigns/__tests__/hybridStaging.test.ts',
     'lib/campaigns/__tests__/hybridApi.test.ts',
     'lib/campaigns/__tests__/emailDesign.test.ts'
   ],{stdio:'inherit'});

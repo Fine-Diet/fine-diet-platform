@@ -25,8 +25,8 @@ function pick<T extends number|string>(label:string,v:T,items:readonly T[],set:(
 function layout(m:Hybrid['header']|Block,patch:(p:Partial<Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>>)=>void){
   return <div className={grid}>
     <ColorSelect<EmailSurface> label="Background" value={m.surface} options={surfaces} set={surface=>patch({surface})}/>
-    {pick('Align',m.align,['left','center','right'] as const,align=>patch({align}))}
-    {(['top','bottom','inset'] as const).map(k=><div key={k} className="capitalize">{pick(k,m[k],spaces,v=>patch({[k]:v}))}</div>)}
+    {pick<Block['align']>('Align',m.align,['left','center','right'] as const,align=>patch({align}))}
+    {(['top','bottom','inset'] as const).map(k=><div key={k} className="capitalize">{pick<Block['inset']>(k,m[k],spaces,v=>patch({[k]:v}))}</div>)}
   </div>;
 }
 type Version={design:Hybrid;revision:number;savedAt:string|null;name:string};
@@ -44,15 +44,16 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const [selected,open]=useState('');
   const [kind,setKind]=useState<Block['type']>('text');
   const [reuse,selectReuse]=useState('');
+  const [part,selectPart]=useState('Append body blocks');
   const [library,list]=useState<{scope:string;revision:number;title:string}[]>([]);
   const service=isService(scope);
   const query='?scope='+encodeURIComponent(scope);
   const api='/api/admin/email-designs';
-  const folder='campaigns/v2/'+scope.replaceAll(':','/');
+  const folder='campaigns/v2/'+scope.toLowerCase().replaceAll(':','/');
   const h=d.header,f=d.footer,blocks=d.modules;
   const parsed=hybridSchema.safeParse(d);
   const preview=parsed.success?renderHybrid(parsed.data,view==='Images off',name):null;
-  const types=service?blockTypes.filter(t=>['text','letter','cta','spacer','divider','disclosure'].includes(t)):blockTypes;
+  const types:readonly Block['type'][]=service?blockTypes.filter(t=>['text','letter','cta','spacer','divider','disclosure'].includes(t)):blockTypes;
   useEffect(()=>{
     if(!dirty)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};
@@ -67,6 +68,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const foot=(patch:Partial<typeof f>)=>change({footer:{...f,...patch}});
   async function request(mode:'save'|'restore'|'reuse'){
     if(busy)return;
+    if(mode==='reuse'&&part!=='Append body blocks'&&!confirm('Replace this part of your working design? Your saved revisions will stay intact.'))return;
     if(mode==='restore'&&dirty&&!confirm('Discard your unsaved changes and load this revision?'))return;
     lock(true);fail('');
     try{
@@ -79,8 +81,13 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         saved(result.revision);choose(result.revision);setStamp(result.savedAt);flag(false);
       }else if(mode==='reuse'){
         const other=hybridSchema.parse(result.design);
-        if(blocks.length+other.modules.length>64)throw new Error('Too many blocks to append.');
-        change({modules:[...blocks,...other.modules.map(b=>({...b,id:crypto.randomUUID()}))]});
+        if(part==='Copy header')change({header:other.header});
+        else if(part==='Copy footer')foot(other.footer);
+        else if(part==='Copy colors')change({canvas:other.canvas,outer:other.outer});
+        else {
+          if(blocks.length+other.modules.length>64)throw new Error('Too many blocks to append.');
+          change({modules:[...blocks,...other.modules.map(b=>({...b,id:crypto.randomUUID()}))]});
+        }
       }else{setDesign(result.design);flag(true);open('')}
     }catch(e){fail(e instanceof Error?e.message:'Check your connection.')}
     finally{lock(false)}
@@ -114,16 +121,17 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         </select>
         <button className={btn} onClick={()=>request('restore')}>Load into editor</button>
         {!!library.length&&<><select aria-label="Reuse body blocks from" className={field} value={reuse} onChange={e=>selectReuse(e.target.value)}>
-          <option value="">Copy blocks from a saved V2 draft</option>
+          <option value="">Choose a saved V2 draft</option>
           {library.map(row=><option key={row.scope} value={row.scope}>{row.title} • {row.scope}</option>)}</select>
-          <button className={btn} disabled={!reuse} onClick={()=>request('reuse')}>Append body blocks</button></>}
+          {pick<string>('Reuse',part,['Append body blocks','Copy header','Copy footer','Copy colors'],selectPart)}
+          <button className={btn} disabled={!reuse} onClick={()=>request('reuse')}>{part}</button></>}
       </details>
       <div className={card}>{input('Subject',d.subject,subject=>change({subject}))}{input('Preview text',d.preheader,preheader=>change({preheader}))}
         <div className={grid}>{(['canvas','outer'] as const).map(k=><ColorSelect<EmailTheme> key={k} label={k==='canvas'?'Canvas':'Outer'} value={d[k]} options={tones} set={v=>change({[k]:v})}/>)}</div>
         <p className="text-xs text-gray-600">In body copy, use **bold** for emphasis and {'{{first_name}}'} for a greeting. Missing names display as “there”.</p>
       </div>
       <details className={card}><summary className={summary}>Header · {h.kind}</summary>
-        {pick('Style',h.kind,service?headers.filter(k=>k!=='hero'&&k!=='banner'):headers,kind=>head({kind,
+        {pick<Hybrid['header']['kind']>('Style',h.kind,service?headers.filter(k=>k!=='hero'&&k!=='banner'):headers,kind=>head({kind,
           surface:kind==='hero'||kind==='banner'?'dark':kind==='welcome'?'#D8D5CC':'theme',
           align:kind==='minimal'?'left':'center',top:kind==='banner'?48:32,bottom:kind==='minimal'?8:48}))}
         {h.kind!=='none'&&<>
@@ -165,27 +173,27 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
             {words&&<>{input('Eyebrow',m.eyebrow,eyebrow=>patch({eyebrow}))}
               {input('Heading',m.title,title=>patch({title}))}
               {input(m.type==='details'?'Details · use **labels** and blank lines':'Body',m.body,body=>patch({body}),m.type==='letter'?8:4)}</>}
-            {m.type==='spacer'&&pick('Height',m.height,spaces,height=>patch({height}))}
+            {m.type==='spacer'&&pick<Block['height']>('Height',m.height,spaces,height=>patch({height}))}
             {!['divider','spacer'].includes(m.type)&&<>
               {m.type!=='image'&&input('Action label',m.label,label=>patch({label}))}
               {!service&&input(m.type==='social'?'Social profile URL':'Destination · https://myfinediet.com/…',m.href,href=>patch({href}))}
-              {m.label&&pick('Button',m.button,['solid','outline','pale','link'] as const,button=>patch({button}))}
+              {m.label&&pick<Block['button']>('Button',m.button,['solid','outline','pale','link'] as const,button=>patch({button}))}
             </>}
             <div className={grid}>
-              {words&&pick('Type scale',m.size,['small','regular','large'] as const,size=>patch({size}))}
-              {words&&pick('Frame',m.style,['open','card'] as const,style=>patch({style}))}
-              {m.type==='media'&&pick('Image side',m.side,['left','right'] as const,side=>patch({side}))}
-              {['gallery','media'].includes(m.type)&&pick('Mobile',m.mobile,['stack','paired'] as const,mobile=>patch({mobile}))}
-              {(media||m.style==='card')&&pick('Corners',m.radius,['square','soft','round'] as const,radius=>patch({radius}))}
+              {words&&pick<Block['size']>('Type scale',m.size,['small','regular','large'] as const,size=>patch({size}))}
+              {words&&pick<Block['style']>('Frame',m.style,['open','card'] as const,style=>patch({style}))}
+              {m.type==='media'&&pick<Block['side']>('Image side',m.side,['left','right'] as const,side=>patch({side}))}
+              {['gallery','media'].includes(m.type)&&pick<Block['mobile']>('Mobile',m.mobile,['stack','paired'] as const,mobile=>patch({mobile}))}
+              {(media||m.style==='card')&&pick<Block['radius']>('Corners',m.radius,['square','soft','round'] as const,radius=>patch({radius}))}
             </div>
             {layout(m,patch)}
           </>}
         </article>
       })}
-      <div className="flex items-end gap-2"><div className="flex-1">{pick('New block',kind,types,setKind)}</div>
+      <div className="flex items-end gap-2"><div className="flex-1">{pick<Block['type']>('New block',kind,types,setKind)}</div>
         <button className={btn} disabled={blocks.length>=64} onClick={()=>insert(block(kind))}>+ Add block</button></div>
       <details className={card}><summary className={summary}>Footer · {f.kind}</summary>
-        {!service&&pick('Style',f.kind,footers,kind=>foot({kind,surface:kind==='statement'?'dark':'theme'}))}
+        {!service&&pick<Hybrid['footer']['kind']>('Style',f.kind,footers,kind=>foot({kind,surface:kind==='statement'?'dark':'theme'}))}
         <ColorSelect<EmailSurface> label="Footer background" value={f.surface} options={surfaces} set={surface=>foot({surface})}/>
         {f.kind==='statement'&&input('Statement',f.statement,statement=>foot({statement}),3)}
         <label className="block"><input type="checkbox" checked={f.contact} onChange={e=>foot({contact:e.target.checked})}/> Contact</label>
@@ -197,8 +205,8 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     </fieldset>
     <aside className="min-w-0 space-y-3 lg:sticky lg:top-24">
       <div className="flex flex-wrap items-end gap-3">
-        {pick('Width',width,[320,375,390,600,800],setWidth)}
-        {pick('Preview',view,['Images','Images off','Plain text'],setView)}
+        {pick<number>('Width',width,[320,375,390,600,800],setWidth)}
+        {pick<string>('Preview',view,['Images','Images off','Plain text'],setView)}
         <div className="min-w-0 flex-1">{input('Sample first name · preview only',name,sample)}</div>
       </div>
       {preview?<><div className="overflow-auto rounded-lg border bg-gray-100">
