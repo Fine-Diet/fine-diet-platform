@@ -19,6 +19,10 @@ interface AssetsPageProps {
 }
 
 export default function AssetsPage({ user }: AssetsPageProps) {
+  const [trash,setTrash]=useState(false);
+  const [working,setWorking]=useState(false);
+  const [notice,setNotice]=useState('');
+  const requestId=useRef(0);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -35,28 +39,30 @@ export default function AssetsPage({ user }: AssetsPageProps) {
 
   // Fetch assets
   const fetchAssets = async (search: string = '') => {
+    const request=++requestId.current;
     try {
       setLoading(true);
       setError(null);
-      const query = search ? `?search=${encodeURIComponent(search)}` : '';
+      const query='?'+new URLSearchParams({search,...(trash?{trash:'1'}:{})}).toString();
       const response = await fetch(`/api/admin/assets${query}`);
       const data = await response.json();
 
+      if(request!==requestId.current)return;
       if (data.success && data.assets) {
         setAssets(data.assets);
       } else {
         setError(data.error || 'Failed to load assets');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load assets');
+      if(request===requestId.current)setError(err instanceof Error ? err.message : 'Failed to load assets');
     } finally {
-      setLoading(false);
+      if(request===requestId.current)setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchAssets(searchTerm);
-  }, [searchTerm]);
+  }, [searchTerm,trash]);
 
   // Handle file upload
   const handleFileUpload = async (file: File) => {
@@ -202,28 +208,45 @@ export default function AssetsPage({ user }: AssetsPageProps) {
     }
   };
 
-  // Delete asset
-  const handleDeleteAsset = async () => {
-    if (!selectedAsset || user.role !== 'admin') return;
-    if (!confirm(`Are you sure you want to delete "${selectedAsset.filename}"?`)) return;
-
-    try {
-      const response = await fetch(`/api/admin/assets/${selectedAsset.id}`, {
-        method: 'DELETE',
-      });
-
-      const data = await response.json();
-
-      if (data.success) {
-        handleClosePreview();
-        await fetchAssets(searchTerm);
-      } else {
-        setError(data.error || 'Failed to delete asset');
+  async function changeAsset(action:'trash'|'restore'|'purge'){
+    if(!selectedAsset||user.role!=='admin'||working)return;
+    if(action==='trash'&&!confirm('Move this image to Trash for 30 days? Existing uses keep working.'))return;
+    if(action==='purge'&&!confirm('Permanently delete this image? This cannot be undone. Previously delivered emails or external links could break.'))return;
+    setWorking(true);setNotice('');setError(null);
+    try{
+      const r=await fetch('/api/admin/assets/'+selectedAsset.id,action==='trash'?{method:'DELETE'}:{
+        method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,confirm:true})});
+      const data=await r.json();
+      if(!r.ok||!data.success)throw new Error(data.error||'Unable to update image');
+      handleClosePreview();
+      await fetchAssets(searchTerm);
+      setNotice(action==='trash'?'Image moved to Trash.':action==='restore'?'Image restored.':'Image permanently deleted.');
+    }catch(err){setError(err instanceof Error?err.message:'Unable to update image')}
+    finally{setWorking(false)}
+  }
+  async function emptyTrash(){
+    if(working||user.role!=='admin')return;
+    setWorking(true);setNotice('');setError(null);
+    try{
+      const r=await fetch('/api/admin/assets?trash=1',{cache:'no-store'});
+      const result=await r.json();
+      if(!r.ok||!result.success)throw new Error('Unable to load Trash');
+      const all=result.assets as MediaAsset[];
+      if(!all.length){setNotice('Trash is empty.');return}
+      if(!confirm('Permanently delete '+all.length+' image(s) from all Trash folders? Saved content references are protected. External links and old inbox images may break. This cannot be undone.'))return;
+      let deleted=0,retained=0;
+      for(const asset of all){
+        try{
+          const response=await fetch('/api/admin/assets/'+asset.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'purge',confirm:true})});
+          if(response.ok&&(await response.json()).success)deleted++;else retained++;
+        }catch{retained++}
+        setNotice('Deleted '+deleted+' · retained '+retained+' · '+(all.length-deleted-retained)+' remaining');
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete asset');
-    }
-  };
+      await fetchAssets(searchTerm);
+      setNotice(deleted+' permanently deleted. '+retained+' retained because they are in use or deletion could not be confirmed.');
+    }catch(err){setError(err instanceof Error?err.message:'Could not empty Trash')}
+    finally{setWorking(false)}
+  }
 
   // Format file size
   const formatFileSize = (bytes: number) => {
@@ -257,6 +280,14 @@ export default function AssetsPage({ user }: AssetsPageProps) {
             </div>
           </div>
 
+          {user.role==='admin'&&<div className="mb-6 flex flex-wrap items-center gap-3">
+            {['Library','Trash'].map((label,i)=><button key={label} disabled={working||uploading} aria-pressed={trash===!!i}
+              className={'rounded-lg border px-4 py-2 '+(trash===!!i?'bg-gray-900 text-white':'bg-white text-gray-700')}
+              onClick={()=>{if(trash===!!i)return;requestId.current++;setAssets([]);setFolderFilter('');setSearchTerm('');setNotice('');setSelectedAsset(null);setTrash(!!i)}}>{label}</button>)}
+            {trash&&<button disabled={working||loading} onClick={emptyTrash} className="ml-auto rounded-lg border border-red-200 bg-white px-4 py-2 text-red-700 disabled:opacity-50">{working?'Working…':'Empty Trash'}</button>}
+          </div>}
+          {trash&&<p className="mb-5 text-sm text-gray-700">Images stay in Trash for 30 days. Restore them anytime before permanent deletion begins. Images referenced by saved content or revision history are retained. Existing URLs remain public until deleted.</p>}
+          {notice&&<p role="status" className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-900">{notice}</p>}
           {/* Error Message */}
           {error && (
             <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg">
@@ -266,10 +297,10 @@ export default function AssetsPage({ user }: AssetsPageProps) {
 
           <div className="mb-4 max-w-lg">
             <AssetFolderFilter assets={assets} value={folderFilter} onChange={setFolderFilter} />
-            <p className="mt-1 text-sm break-all">Upload to {folderFilter || 'misc'} · public URLs</p>
+            {!trash&&<p className="mt-1 text-sm break-all">Upload to {folderFilter || 'misc'} · public URLs</p>}
           </div>
           {/* Upload Area */}
-          <div
+          {!trash&&<div
             className={`mb-6 border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
               dragActive
                 ? 'border-blue-500 bg-blue-50'
@@ -312,7 +343,7 @@ export default function AssetsPage({ user }: AssetsPageProps) {
                 <p className="text-sm text-red-800">{uploadError}</p>
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Search */}
           <div className="mb-6">
@@ -332,7 +363,7 @@ export default function AssetsPage({ user }: AssetsPageProps) {
             </div>
           ) : visibleAssets.length === 0 ? (
             <div className="text-center py-12 bg-white rounded-lg border border-gray-200">
-              <p className="text-gray-600">No assets found. Upload an image to get started.</p>
+              <p className="text-gray-600">{trash?'No matching images in Trash.':'No assets found. Upload an image to get started.'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -347,6 +378,7 @@ export default function AssetsPage({ user }: AssetsPageProps) {
                     alt={asset.alt_text || asset.filename}
                     className="w-full h-full object-cover"
                   />
+                  {trash&&asset.trashed_at&&<span className="absolute bottom-1 left-1 rounded bg-white/90 px-1.5 py-1 text-xs">{asset.purge_started_at?'Deletion pending':Math.max(0,Math.ceil((Date.parse(asset.trashed_at)+30*86400000-Date.now())/86400000))+' days left'}</span>}
                   <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 transition-opacity flex items-center justify-center">
                     <p className="text-white text-xs opacity-0 group-hover:opacity-100 px-2 text-center truncate w-full">
                       {asset.filename}
@@ -446,7 +478,7 @@ export default function AssetsPage({ user }: AssetsPageProps) {
                         />
                         <button
                           onClick={handleSaveAltText}
-                          disabled={savingAltText}
+                          disabled={savingAltText||working||!!selectedAsset.trashed_at}
                           className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 text-sm"
                         >
                           {savingAltText ? 'Saving...' : 'Save'}
@@ -454,15 +486,15 @@ export default function AssetsPage({ user }: AssetsPageProps) {
                       </div>
                     </div>
 
-                    {/* Delete Button (Admin Only) */}
+                    {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+                    {selectedAsset.trashed_at&&<p className="text-sm">Eligible for deletion on {new Date(Date.parse(selectedAsset.trashed_at)+30*86400000).toLocaleDateString()}. {selectedAsset.purge_started_at?'Permanent deletion started. Restore is unavailable.':''}</p>}
+                    {/* Trash controls */}
                     {user.role === 'admin' && (
                       <div className="pt-4 border-t border-gray-200">
-                        <button
-                          onClick={handleDeleteAsset}
-                          className="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 text-sm"
-                        >
-                          Delete Asset
-                        </button>
+                        {selectedAsset.trashed_at?<div className="flex flex-wrap gap-3">
+                          <button disabled={working||!!selectedAsset.purge_started_at} onClick={()=>changeAsset('restore')} className="rounded-md bg-gray-900 px-4 py-2 text-sm text-white disabled:opacity-50">Restore</button>
+                          <button disabled={working} onClick={()=>changeAsset('purge')} className="rounded-md border border-red-200 px-4 py-2 text-sm text-red-700 disabled:opacity-50">Delete permanently</button>
+                        </div>:<button disabled={working} onClick={()=>changeAsset('trash')} className="rounded-md border border-red-200 px-4 py-2 text-sm text-red-700 disabled:opacity-50">Move to Trash</button>}
                       </div>
                     )}
                   </div>
@@ -503,3 +535,4 @@ export const getServerSideProps: GetServerSideProps<AssetsPageProps> = async (co
     },
   };
 };
+

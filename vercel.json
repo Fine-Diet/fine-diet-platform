@@ -12,6 +12,10 @@
     {
       "path": "/api/communications/process-email-outbox",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/purge-media-trash",
+      "schedule": "20 4 * * *"
     }
   ],
   "git": {

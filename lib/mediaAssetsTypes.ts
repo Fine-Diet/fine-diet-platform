@@ -6,6 +6,8 @@
 
 export interface MediaAsset {
   id: string;
+  trashed_at?: string | null;
+  purge_started_at?: string | null;
   created_at: string;
   created_by: string | null;
   bucket: string;
@@ -43,3 +45,4 @@ export interface MediaAssetUploadResult {
   success: boolean;
   error?: string;
 }
+

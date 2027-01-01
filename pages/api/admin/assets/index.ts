@@ -27,8 +27,10 @@ export default async function handler(
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
+  res.setHeader('Cache-Control','private, no-store');
   try {
-    const { search } = req.query;
+    const { search, trash } = req.query;
+    if(trash==='1'&&user.role!=='admin')return res.status(403).json({success:false,error:'Admin access required'});
     const searchTerm = typeof search === 'string' ? search.trim() : '';
 
     const { supabaseAdmin } = await import('@/lib/supabaseServerClient');
@@ -36,21 +38,21 @@ export default async function handler(
     let query = supabaseAdmin
       .from('media_assets')
       .select('*')
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false }).order('id',{ascending:true});
+
+    query=trash==='1'?query.not('trashed_at','is',null):query.is('trashed_at',null);
 
     // Apply search filter if provided
     if (searchTerm) {
       query = query.ilike('filename', `%${searchTerm}%`);
     }
 
-    const { data: assets, error } = await query;
-
-    if (error) {
-      console.error('Database error:', error);
-      return res.status(500).json({
-        success: false,
-        error: `Database error: ${error.message}`,
-      });
+    const assets:MediaAsset[]=[];
+    for(let offset=0;;offset+=500){
+      const {data,error}=await query.range(offset,offset+499);
+      if(error)return res.status(503).json({success:false,error:'Unable to load assets'});
+      assets.push(...((data||[]) as MediaAsset[]));
+      if(!data||data.length<500)break;
     }
 
     return res.status(200).json({
@@ -65,3 +67,4 @@ export default async function handler(
     });
   }
 }
+
