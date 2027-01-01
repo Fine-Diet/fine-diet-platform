@@ -12,8 +12,8 @@ const scopes = ['qa-campaign-alpha','qa-campaign-beta'].flatMap(slug=>
   CAMPAIGN_EMAIL_KEYS.map(k=>'sequence:'+slug+':'+k));
 scopes.push('single:bc4d620c-239f-4af5-bee4-3915b14a6ab1');
 check.each(scopes)('renders the shared editor for staging draft %s',async scope=>{
-  const { isDesignStage, sourceFor, readVersion }=await import('../hybridServer');
-  expect(isDesignStage()).toBe(true);
+  const { designerEnabled, sourceFor, readVersion }=await import('../hybridServer');
+  expect(designerEnabled()).toBe(true);
   const source=await sourceFor(scope);
   if(!source)throw new Error('Staging review source missing');
   const saved=await readVersion(scope);

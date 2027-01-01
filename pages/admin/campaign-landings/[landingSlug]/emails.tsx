@@ -92,7 +92,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
-        {process.env.NEXT_PUBLIC_VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' && (
+        {process.env.NEXT_PUBLIC_DESIGNER_ENABLED === 'true' && (
           <div className="my-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">
             {dirty || saving ? <span>Save changes before opening email designer V2.</span> :
               <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" target="_blank" rel="noopener noreferrer"

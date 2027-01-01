@@ -2,13 +2,13 @@ import type { NextApiRequest,NextApiResponse } from 'next';
 import { z } from 'zod';
 import { requireRoleFromApi } from '@/lib/authServer';
 import { hybridSchema,isService,scopePattern,serviceAllowed } from '@/lib/campaigns/hybrid';
-import { isDesignStage,readVersion,sourceFor,versions } from '@/lib/campaigns/hybridServer';
+import { designerEnabled,readVersion,sourceFor,versions } from '@/lib/campaigns/hybridServer';
 
 const save=z.object({expected:z.number().int().min(0),design:hybridSchema}).strict();
 export default async function handler(req:NextApiRequest,res:NextApiResponse){
   res.setHeader('Cache-Control','private, no-store');
   const fail=(status:number,error:string)=>res.status(status).json({error});
-  if(!isDesignStage())return fail(404,'Staging only');
+  if(!designerEnabled())return fail(404,'Designer unavailable');
   const actor=await requireRoleFromApi(req,res,['editor','admin']);
   if(!actor)return;
   const scope=String(req.query.scope||'');
@@ -18,9 +18,14 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
     if(req.method==='GET'){
       if(req.query.library==='1'){
         if(isService(scope))return res.json({library:[]});
-        const {data,error}=await versions().select('scope,revision,title:design->>subject')
-          .order('created_at',{ascending:false}).limit(200);
-        if(error)return fail(503,'Saved designs unavailable');
+        const data:{scope:string;revision:number;title:string}[]=[];
+        for(let start=0;;start+=500){
+          const page=await versions().select('scope,revision,title:design->>subject')
+            .order('scope').order('revision',{ascending:false}).range(start,start+499);
+          if(page.error||!page.data)return fail(503,'Saved designs unavailable');
+          data.push(...page.data as {scope:string;revision:number;title:string}[]);
+          if(page.data.length<500)break;
+        }
         const seen=new Set([scope]);
         const library=(data||[]).filter(row=>{
           if(seen.has(row.scope)||!scopePattern.test(row.scope)||isService(row.scope))return false;
@@ -37,7 +42,7 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
     }
     if(req.method!=='POST')return fail(405,'Method not allowed');
     if(!req.headers.host||req.headers.origin!=='https://'+req.headers.host||
-      req.headers['content-type']?.split(';')[0]!=='application/json')return fail(403,'Use the staging editor');
+      req.headers['content-type']?.split(';')[0]!=='application/json')return fail(403,'Use the campaign editor');
     const input=save.safeParse(req.body);
     if(!input.success)return fail(400,'Invalid email design');
     const {expected,design}=input.data;

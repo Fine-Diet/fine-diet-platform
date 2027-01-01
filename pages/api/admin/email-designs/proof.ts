@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { z } from 'zod';
 import { requireRoleFromApi } from '@/lib/authServer';
-import { isDesignStage,sourceFor,readVersion } from '@/lib/campaigns/hybridServer';
+import { designerEnabled,sourceFor,readVersion } from '@/lib/campaigns/hybridServer';
 import { isService,proofReady,designAssets } from '@/lib/campaigns/hybrid';
 import { renderHybrid } from '@/lib/campaigns/renderHybrid';
 import { deliverProof, proofConfig, proofRecipientSchema } from '@/lib/campaigns/emailProof';
@@ -17,7 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   res.setHeader('Cache-Control', 'private, no-store');
   const fail = (code: number, error: string) => res.status(code).json({ success: false, error });
   const config = proofConfig();
-  if (!isDesignStage() || !config) return fail(404, 'Test delivery unavailable');
+  if (!designerEnabled() || !config) return fail(404, 'Test delivery unavailable');
   const actor = await requireRoleFromApi(req, res, ['admin', 'editor']);
   if (!actor) return;
   const scope=String(req.query.scope||'');
@@ -45,7 +45,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     req.headers.origin !== 'https://' + req.headers.host ||
     req.headers['content-type']?.split(';')[0] !== 'application/json'
   )
-    return fail(403, 'Use the staging editor');
+    return fail(403, 'Use the campaign editor');
   const input = command.safeParse(req.body);
   if (!input.success)
     return fail(400, 'Confirm a saved message and enter one valid email address. Content overrides are prohibited.');

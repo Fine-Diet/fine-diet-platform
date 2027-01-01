@@ -8,6 +8,12 @@ const nextConfig = {
   // Expose this non-secret build identity so browser origin resolution can
   // bind the generated branch URL to the dedicated QA project.
   env: {
+    NEXT_PUBLIC_DESIGNER_ENABLED: String(
+      (process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_ID === 'prj_vYpQqPixU3IFA2ko9uR0HmVJI84I' &&
+       process.env.NEXT_PUBLIC_SUPABASE_URL === 'https://tssvlflebugqhtogqdfs.supabase.co') ||
+      (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' &&
+       process.env.NEXT_PUBLIC_SUPABASE_URL === 'https://kifelefcrypszqmelokc.supabase.co')
+    ),
     NEXT_PUBLIC_VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID || '',
   },
   eslint: {

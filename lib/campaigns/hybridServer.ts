@@ -2,14 +2,18 @@ import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import { getCampaignEmailsDraft, getCampaignLandingDraft } from './campaignLandingApi';
 import { fromSource, hybridSchema, isService, scopePattern, serviceAllowed } from './hybrid';
 
-export function isDesignStage(){
+export function designerEnabled(){
+  if(process.env.VERCEL_ENV==='production'){
+    return process.env.VERCEL_PROJECT_ID==='prj_vYpQqPixU3IFA2ko9uR0HmVJI84I' &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL==='https://tssvlflebugqhtogqdfs.supabase.co';
+  }
   return process.env.VERCEL_ENV==='preview' &&
     process.env.VERCEL_PROJECT_ID==='prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt' &&
     process.env.NEXT_PUBLIC_SUPABASE_URL==='https://kifelefcrypszqmelokc.supabase.co' &&
     process.env.CAMPAIGN_PUBLISH_ENABLED==='false' && process.env.CAMPAIGN_PUBLIC_LANDING_ENABLED==='false';
 }
 export async function sourceFor(scope:string){
-  if(!isDesignStage()||!scopePattern.test(scope))return null;
+  if(!designerEnabled()||!scopePattern.test(scope))return null;
   const [kind,id,key]=scope.split(':');
   if(kind==='single'){
     const {data,error}=await supabaseAdmin.from('email_campaigns')

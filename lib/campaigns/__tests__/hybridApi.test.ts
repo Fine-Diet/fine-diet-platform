@@ -1,17 +1,17 @@
 import handler from '../../../pages/api/admin/email-designs/index';
 import { fromSource } from '../hybrid';
-import { isDesignStage, sourceFor, readVersion, versions } from '../hybridServer';
+import { designerEnabled, sourceFor, readVersion, versions } from '../hybridServer';
 import { requireRoleFromApi } from '@/lib/authServer';
 jest.mock('@/lib/authServer',()=>({requireRoleFromApi:jest.fn()}));
 jest.mock('../hybridServer',()=>({
-  isDesignStage:jest.fn(), sourceFor:jest.fn(), readVersion:jest.fn(), versions:jest.fn()
+  designerEnabled:jest.fn(), sourceFor:jest.fn(), readVersion:jest.fn(), versions:jest.fn()
 }));
 const design=fromSource({subject:'Review',preheader:'',title:'',body:'Hello',label:'',href:''});
 const insert=jest.fn();
 const single=jest.fn();
 beforeEach(()=>{
   jest.resetAllMocks();
-  (isDesignStage as jest.Mock).mockReturnValue(true);
+  (designerEnabled as jest.Mock).mockReturnValue(true);
   (requireRoleFromApi as jest.Mock).mockResolvedValue({id:'editor'});
   (sourceFor as jest.Mock).mockResolvedValue({name:'Original',design});
   (readVersion as jest.Mock).mockResolvedValue(null);
@@ -50,10 +50,10 @@ it('rejects a nonservice layout for T0',async()=>{
   expect((await run('sequence:qa-campaign-alpha:T0')).status).toHaveBeenCalledWith(400);
   expect(insert).not.toHaveBeenCalled();
 });
-it('never reads or writes drafts outside staging or before authorization',async()=>{
-  (isDesignStage as jest.Mock).mockReturnValue(false);
+it('never reads or writes drafts outside allowed environments or before authorization',async()=>{
+  (designerEnabled as jest.Mock).mockReturnValue(false);
   expect((await run(seq)).status).toHaveBeenCalledWith(404);
-  (isDesignStage as jest.Mock).mockReturnValue(true);
+  (designerEnabled as jest.Mock).mockReturnValue(true);
   (requireRoleFromApi as jest.Mock).mockResolvedValue(null);
   await run(seq);
   expect(sourceFor).not.toHaveBeenCalled();

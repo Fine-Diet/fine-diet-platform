@@ -3,7 +3,9 @@ import { AssetButton, ColorSelect } from './EmailDesigner';
 import { EmailProofPanel } from './EmailProofPanel';
 import { spaces, surfaces, tones, type EmailAsset, type EmailSurface, type EmailTheme } from '@/lib/campaigns/emailDesign';
 import { block, blockTypes, headers, footers, hybridSchema, isService, proofReady, type Block, type Hybrid } from '@/lib/campaigns/hybrid';
-import { layouts, layoutFor, type Layout } from '@/lib/campaigns/hybridLayouts';
+import { DesignLibrary } from './DesignLibrary';
+import { templateDesign,type LibraryRow } from '@/lib/campaigns/designLibrary';
+import { layouts } from '@/lib/campaigns/hybridLayouts';
 import { renderHybrid } from '@/lib/campaigns/renderHybrid';
 
 const field='block mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900';
@@ -42,7 +44,19 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const [width,setWidth]=useState(390);
   const [view,setView]=useState('Images');
   const [name,sample]=useState('');
-  const [preset,setPreset]=useState<Layout>(isService(scope)?'Results notice':'Journal introduction');
+  const [preset,setPreset]=useState<string>(isService(scope)?'Results notice':'Journal introduction');
+  const [rows,setRows]=useState<LibraryRow[]>([]);
+  const [ready,setReady]=useState(false);
+  async function refresh(){
+    const r=await fetch('/api/admin/email-designs/library',{cache:'no-store'});
+    const a=await r.json();
+    if(!r.ok||!Array.isArray(a.rows))throw Error('Could not load the shared library.');
+    setRows(a.rows);setReady(true);
+    if(!service){
+      const reply=await fetch(api+query+'&library=1',{cache:'no-store'});
+      if(reply.ok)list((await reply.json()).library||[]);
+    }
+  }
   const [undo,setUndo]=useState<{design:Hybrid;dirty:boolean}|null>(null);
   const [arial,setArial]=useState(false);
   const [guides,setGuides]=useState(false);
@@ -67,7 +81,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     return ()=>window.removeEventListener('beforeunload',warn);
   },[dirty]);
   useEffect(()=>{
-    if(!service)fetch(api+query+'&library=1',{cache:'no-store'}).then(r=>r.json()).then(r=>list(r.library||[])).catch(()=>list([]));
+    refresh().catch(()=>{setReady(false);fail('Library unavailable. Your draft is still editable.')});
   },[query,service,version]);
   function change(p:Partial<Hybrid>){setDesign(prev=>({...prev,...p}));flag(true);fail('')}
   const head=(patch:Partial<typeof h>)=>change({header:{...h,...patch}});
@@ -124,7 +138,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       <button className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white disabled:opacity-50" disabled={busy||!parsed.success||(!dirty&&!!version)}
         onClick={()=>request('save')}>{busy?'Working…':'Save V2 draft'}</button></div>
     </div>
-    <p className="mb-4 rounded-lg bg-[#f3f3ea] px-4 py-3">Staging only. Your original stays intact. {service?'Results layout only. No test sends or changes to result notifications.':'Campaign delivery is disabled. Destinations are held for review.'}</p>
+    <p className="mb-4 rounded-lg bg-[#f3f3ea] px-4 py-3">Your original stays intact. {service?'Results layout only. No test sends or changes to result notifications.':'Campaign delivery is disabled. Destinations are held for review.'}</p>
     {error&&<p role="alert" className="mb-3 text-red-800">{error}</p>}
     {editorial&&!service&&(h.artwork&&!h.artwork.alt.trim()||f.artwork&&!f.artwork.alt.trim()||h.kind!=='none'&&h.headlineArt&&h.headlineAlt!==undefined&&!h.headlineAlt.trim())&&
       <p className="mb-3 text-amber-800">Add the missing image description before sending a test. Preview and draft saves are available.</p>}
@@ -133,13 +147,24 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       <div className={card}>
         <h2 className="font-semibold">Design layouts</h2>
-        {pick<Layout>('Starting layout',preset,service?['Results notice']:layouts,setPreset)}
+        <label className="block">Starting layout<select className={field} value={preset} onChange={e=>setPreset(e.target.value)}>
+          {layouts.filter(k=>!service||k==='Results notice').map(k=><option key={k}>{k}</option>)}
+          {!service&&rows.filter(r=>r.kind==='template').map(r=><option key={r.item} value={r.item}>{r.name} · v{r.revision}</option>)}
+        </select></label>
         {preset==='Results notice'&&<p className="text-xs">Sample layout only. Real results notifications stay separate.</p>}
-        <p className="text-xs leading-5 text-gray-600">Replaces the working layout with editable sample copy. Keeps your subject, preview text and logo. Assign your own images and links before testing.</p>
+        <p className="text-xs leading-5 text-gray-600">Replaces the working layout with the selected design. Keeps your subject, preview text and logo. Assign your own images and links before testing.</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={btn} onClick={()=>{
+          <button disabled={!ready} type="button" className={btn} onClick={async()=>{
             if((dirty||undo)&&!confirm('Replace the working layout? You can undo the most recent layout change until you save.'))return;
-            setUndo({design:d,dirty});setDesign(layoutFor(preset,d));flag(true);fail('');open('');setGuides(true);
+            lock(true);
+            try{
+              const result=await fetch(api+'/library',{cache:'no-store'});
+              if(!result.ok)throw Error('Unable to load template defaults.');
+              const latest=(await result.json()).rows;
+              const next=templateDesign(d,preset,latest,service);
+              setRows(latest);setUndo({design:d,dirty});setDesign(next);flag(true);fail('');open('');setGuides(true);
+            }catch(e){fail(e instanceof Error?e.message:'Could not load template.')}
+            finally{lock(false)}
           }}>Try layout</button>
           {undo&&<button type="button" className={btn} onClick={()=>{
             if(!confirm('Return to the content from before the layout change? Edits since that change will be discarded.'))return;
@@ -149,6 +174,10 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {!editorial&&<button type="button" className={btn} onClick={()=>change({finish:'editorial'})}>Apply new styling to existing copy</button>}
         {editorial&&<p className="text-xs leading-5 text-gray-600">Live type uses locally available Eina 03, Avenir Next or a system fallback. Use an image for an exact fixed headline.</p>}
       </div>
+      {ready?<DesignLibrary service={service} rows={rows} refresh={refresh} design={d} targets={library}
+        selected={selected} lock={lock} valid={parsed.success}
+        load={next=>{setUndo({design:d,dirty});setDesign(next);flag(true);fail('');open('')}}/>:
+        <button className={btn} onClick={()=>refresh().catch(()=>fail('Library unavailable.'))}>Reload shared library</button>}
       <details className={card}><summary className={summary}>Revision history & reuse</summary>
         <p>Load a prior version, then save as a new revision. The original uses the current saved campaign copy.</p>
         <select aria-label="Revision" value={rev} className={field} onChange={e=>choose(Number(e.target.value))}>

@@ -4,7 +4,7 @@ import type { GetServerSideProps } from 'next';
 import { HybridDesigner } from '@/components/admin/HybridDesigner';
 import { isAuthRedirect, requireCampaignEditorFromSSR } from '@/lib/campaigns/campaignAdminAuth';
 import type { Hybrid } from '@/lib/campaigns/hybrid';
-import { isDesignStage, readVersion, sourceFor } from '@/lib/campaigns/hybridServer';
+import { designerEnabled, readVersion, sourceFor } from '@/lib/campaigns/hybridServer';
 
 type Props = { scope:string; initial:{ name:string; design:Hybrid; revision:number; savedAt:string|null } };
 export default function EmailDesignerPage({scope, initial}:Props) {
@@ -21,7 +21,7 @@ export default function EmailDesignerPage({scope, initial}:Props) {
 
 export const getServerSideProps:GetServerSideProps<Props> = async context => {
   context.res.setHeader('Cache-Control','private, no-store');
-  if (!isDesignStage()) return {notFound:true};
+  if (!designerEnabled()) return {notFound:true};
   const auth = await requireCampaignEditorFromSSR(context);
   if (isAuthRedirect(auth)) {
     if (auth.redirect.destination.startsWith('/login?')) {
