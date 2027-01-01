@@ -152,7 +152,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
           {!service&&rows.filter(r=>r.kind==='template').map(r=><option key={r.item} value={r.item}>{r.name} · v{r.revision}</option>)}
         </select></label>
         {preset==='Results notice'&&<p className="text-xs">Sample layout only. Real results notifications stay separate.</p>}
-        <p className="text-xs leading-5 text-gray-600">Replaces the working layout with the selected design. Keeps your subject, preview text and logo. Assign your own images and links before testing.</p>
+        <p className="text-xs leading-5 text-gray-600">Replaces the working layout with the selected design. Keeps your subject and preview text. A saved header can replace your logo. Assign your own images and links before testing.</p>
         <div className="flex flex-wrap gap-2">
           <button disabled={!ready} type="button" className={btn} onClick={async()=>{
             if((dirty||undo)&&!confirm('Replace the working layout? You can undo the most recent layout change until you save.'))return;

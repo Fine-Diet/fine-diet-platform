@@ -43,7 +43,9 @@ export function DesignLibrary({design,service,rows,refresh,load,targets,selected
         }
         if(action==='load'){
           if(kind!=='module'&&!confirm('Replace the working '+kind+'? Your saved draft stays intact until you save.'))return;
-          load(insertPart(design,entry,service));
+          const next=insertPart(design,entry,service);
+          if(kind==='module')setModule(next.modules[next.modules.length-1].id);
+          load(next);
           notify('Loaded into the editor. Edit below, then save a draft or update the library.');return;
         }
         body={action:'save',expected:0,kind,name:(current.name.slice(0,92)+' copy'),payload:entry.payload};
