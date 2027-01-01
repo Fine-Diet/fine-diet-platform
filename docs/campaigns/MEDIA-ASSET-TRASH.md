@@ -1,0 +1,6 @@
+# Media asset Trash
+The admin Media Assets page at /admin/assets provides Library and Trash. The existing delete operation moves an image to Trash for 30 days. Restoring it leaves its original public URL intact. Trash is hidden from the shared image picker. An admin can permanently delete an item or empty Trash early after confirmation.
+ 
+The storage object stays public during retention. Purge claims the metadata row, searches saved content tables (including email revisions), then removes the object through the Storage API and deletes metadata only after confirmed removal. A referenced item stays in Trash, and a failed or uncertain deletion can be retried after 15 minutes. Old delivered emails and URLs outside Fine Diet are not necessarily visible to the reference check. Permanent deletion can break those URLs. 
+
+Deploy the SQL migrations before releasing the updated API. The protected Vercel cron endpoint /api/cron/purge-media-trash processes up to 20 expired items per daily run, prioritizing unchecked items. The staging Preview doesn't execute scheduled Vercel jobs; the expiry and claim logic can be rehearsed with rolled-back test data. Production needs the migration, reviewed content-table scope, CRON_SECRET and the production deployment with cron configured. Do not apply the staging changes to production before release approval.

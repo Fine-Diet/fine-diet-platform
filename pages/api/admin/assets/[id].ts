@@ -7,6 +7,7 @@
 
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { requireRoleFromApi } from '@/lib/authServer';
+import { permanentlyDelete } from '@/lib/assets/trash';
 import type { MediaAsset, MediaAssetUpdate } from '@/lib/mediaAssetsTypes';
 
 interface AssetResponse {
@@ -23,6 +24,7 @@ export default async function handler(
   const user = await requireRoleFromApi(req, res, ['admin', 'editor']);
   if (!user) return;
 
+  res.setHeader('Cache-Control','private, no-store');
   const { id } = req.query;
   const assetId = typeof id === 'string' ? id : null;
 
@@ -63,6 +65,23 @@ export default async function handler(
       });
     }
 
+    if(req.method==='PATCH'&&['restore','purge'].includes(req.body?.action)){
+      if(user.role!=='admin')return res.status(403).json({success:false,error:'Admin access required'});
+      if(req.body.action==='restore'){
+        const {data,error}=await supabaseAdmin.from('media_assets')
+          .update({trashed_at:null,trashed_by:null,purge_checked_at:null})
+          .eq('id',assetId).not('trashed_at','is',null).is('purge_started_at',null).select('*').maybeSingle();
+        if(error||!data)return res.status(409).json({success:false,error:'Cannot restore this item. A permanent deletion may be underway.'});
+        return res.status(200).json({success:true,asset:data as MediaAsset});
+      }
+      if(req.body.confirm!==true)return res.status(400).json({success:false,error:'Confirm permanent deletion'});
+      const result=await permanentlyDelete(assetId,true);
+      if(result==='deleted')return res.status(200).json({success:true});
+      return res.status(result==='failed'?503:409).json({success:false,error:result==='referenced'
+        ?'Image is still referenced by saved content or its history. It will remain in Trash.'
+        :result==='failed'?'Deletion could not be confirmed. The item remains in Trash for retry.'
+        :'Item is unavailable or another deletion is underway.'});
+    }
     // PATCH: Update asset metadata
     if (req.method === 'PATCH') {
       const updates: MediaAssetUpdate = {};
@@ -78,6 +97,7 @@ export default async function handler(
         .from('media_assets')
         .update(updates)
         .eq('id', assetId)
+        .is('trashed_at',null)
         .select()
         .single();
 
@@ -104,46 +124,11 @@ export default async function handler(
         });
       }
 
-      // First get the asset to get the storage path
-      const { data: asset, error: fetchError } = await supabaseAdmin
-        .from('media_assets')
-        .select('path')
-        .eq('id', assetId)
-        .single();
-
-      if (fetchError) {
-        return res.status(404).json({
-          success: false,
-          error: 'Asset not found',
-        });
-      }
-
-      // Delete from storage
-      const { error: storageError } = await supabaseAdmin.storage
-        .from('assets')
-        .remove([asset.path]);
-
-      if (storageError) {
-        console.error('Storage delete error:', storageError);
-        // Continue with DB deletion even if storage deletion fails
-      }
-
-      // Delete from database
-      const { error: deleteError } = await supabaseAdmin
-        .from('media_assets')
-        .delete()
-        .eq('id', assetId);
-
-      if (deleteError) {
-        return res.status(500).json({
-          success: false,
-          error: `Database error: ${deleteError.message}`,
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-      });
+      const {data,error}=await supabaseAdmin.from('media_assets')
+        .update({trashed_at:new Date().toISOString(),trashed_by:user.id})
+        .eq('id',assetId).is('trashed_at',null).select('id').maybeSingle();
+      if(error||!data)return res.status(409).json({success:false,error:'Unable to move image to Trash. Reload to check its status.'});
+      return res.status(200).json({success:true});
     }
 
     return res.status(405).json({
@@ -158,3 +143,4 @@ export default async function handler(
     });
   }
 }
+
