@@ -165,3 +165,25 @@ it('keeps tracked external destinations across all V2 destination fields',()=>{
   expect(renderHybrid(saved).html).not.toContain('href=');
   expect(serviceAllowed(saved)).toBe(false);
 });
+
+it.each(['editorial','original'] as const)('links assigned images and buttons in %s inbox tests only',finish=>{
+  const tracked='https://booking.example.com/start?utm_source=email&utm_campaign=launch';
+  const d=fromSource({...source,href:tracked});
+  d.finish=finish;
+  const pic={asset,alt:'Book a visit',transcript:'Learn more',decorative:false};
+  d.modules=[
+    {...block('image','linked'),picture:pic,href:tracked},
+    {...block('image','unlinked'),picture:{...pic,alt:'Unlinked'}},
+    {...block('gallery','gallery'),picture:pic,second:pic,href:tracked},
+    {...block('cta','button'),label:'Start',href:tracked}
+  ];
+  d.footer.links=[{label:'Book',href:tracked}];
+  const proof=renderHybrid(d,false,'',{proofLinks:true});
+  const escaped='https://booking.example.com/start?utm_source=email&amp;utm_campaign=launch';
+  expect(proof.html).toContain('<a href="'+escaped+'"');
+  expect(proof.html.match(/<a href="[^"]+"[^>]*><img[^>]*><\/a>/g)).toHaveLength(3);
+  expect(proof.html.match(/<a href="/g)).toHaveLength(5);
+  expect(proof.html).toContain('padding:0px 0px 0px');
+  expect(proof.text).toContain(tracked);
+  expect(renderHybrid(d).html).not.toContain('href=');
+});

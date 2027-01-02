@@ -45,7 +45,7 @@ export function proofContent(email: CampaignEmailDraft) {
     /[\r\n]/.test(email.subject)
   )
     return null;
-  const { html, text } = renderEmailDesign(email);
+  const { html, text } = renderEmailDesign(email, false, true);
   return {
     from: 'Fine Diet Preview <preview@email.myfinediet.com>',
     subject: '[TEST] ' + email.subject.trim(),

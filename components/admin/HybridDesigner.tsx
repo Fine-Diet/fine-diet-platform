@@ -138,7 +138,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       <button className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white disabled:opacity-50" disabled={busy||!parsed.success||(!dirty&&!!version)}
         onClick={()=>request('save')}>{busy?'Working…':'Save V2 draft'}</button></div>
     </div>
-    <p className="mb-4 rounded-lg bg-[#f3f3ea] px-4 py-3">Your original stays intact. {service?'Results layout only. No test sends or changes to result notifications.':'Campaign delivery is disabled. Destinations are held for review.'}</p>
+    <p className="mb-4 rounded-lg bg-[#f3f3ea] px-4 py-3">Your original stays intact. {service?'Results layout only. No test sends or changes to result notifications.':'Campaign delivery is disabled. Assigned links will work in inbox tests.'}</p>
     {error&&<p role="alert" className="mb-3 text-red-800">{error}</p>}
     {editorial&&!service&&(h.artwork&&!h.artwork.alt.trim()||f.artwork&&!f.artwork.alt.trim()||h.kind!=='none'&&h.headlineArt&&h.headlineAlt!==undefined&&!h.headlineAlt.trim())&&
       <p className="mb-3 text-amber-800">Add the missing image description before sending a test. Preview and draft saves are available.</p>}
@@ -290,7 +290,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       {preview?<><div className="overflow-auto rounded-lg border bg-gray-100">
         {view==='Plain text'?<pre className="max-h-[65vh] whitespace-pre-wrap break-words p-5">{preview.text}</pre>:
         <iframe className="mx-auto block h-[64vh] border-0" width={width} title="V2 email preview" referrerPolicy="no-referrer" sandbox="" srcDoc={preview.html}/>}</div>
-        <details><summary className="cursor-pointer">Held destinations ({preview.destinations.length})</summary>
+        <details><summary className="cursor-pointer">Destinations ({preview.destinations.length}) · preview only</summary>
           {preview.destinations.map((x,i)=><p className="break-all" key={i}>{x}</p>)}</details></>:
         <div className="rounded-lg bg-red-50 p-4 text-red-800" role="alert">{!parsed.success&&parsed.error.issues.map((x,i)=>
           <p key={i}>{x.path.map(v=>typeof v==='number'?v+1:String(v)).join(' / ')} — {x.message}</p>)}</div>}

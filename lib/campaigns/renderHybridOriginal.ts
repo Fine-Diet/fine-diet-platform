@@ -1,6 +1,6 @@
 import { assetUrl, type EmailAsset, type EmailSurface } from './emailDesign';
 import { hybridSchema, type Block, type Hybrid } from './hybrid';
-import { colorPalette, escapeHtml as esc } from './renderEmailDesign';
+import { colorPalette, escapeHtml as esc, emailAnchor } from './renderEmailDesign';
 
 const table='role="presentation" border="0" cellspacing="0" cellpadding="0" width="100%"';
 const nest=(cells:string)=>`<table ${table} style="table-layout:fixed;color:inherit"><tr>${cells}</tr></table>`;
@@ -9,8 +9,8 @@ const image=(a:EmailAsset,alt:string,width:number,radius=0)=>{
   const url=assetUrl(a.path);
   return url?`<img src="${esc(url)}" width="${width}" alt="${esc(alt)}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;border-radius:${radius}px">`:esc(alt);
 };
-// Inert previews and explicitly requested internal proofs share a single renderer.
-export function renderHybridOriginal(input:Hybrid,off=false,name=''){
+// The preview is inert by default. Explicit inbox tests can render saved links.
+export function renderHybridOriginal(input:Hybrid,off=false,name='',proofLinks=false){
   const d=hybridSchema.parse(input);
   const personalize=(s:string)=>s.replaceAll('{{first_name}}',()=>name.trim()||'there');
   const text:string[]=[],destinations:string[]=[];
@@ -26,9 +26,10 @@ export function renderHybridOriginal(input:Hybrid,off=false,name=''){
     if(!label)return '';
     if(href)destinations.push(label+' — '+href);
     record(label);
+    if(proofLinks&&href)record(href);
     const ink=style==='solid'?p.bg:style==='pale'?'#24241e':p.ink;
     const fill=style==='solid'?p.ink:style==='pale'?'#BCD3E2':'transparent';
-    return `<div style="padding-top:${gap}px"><strong style="display:inline-block;box-sizing:border-box;max-width:100%;padding:${style==='link'?'0':'13px 24px'};font:16px/1.3 Arial,sans-serif;color:${ink};background-color:${fill};border-radius:32px;${style==='outline'?'border:1px solid currentColor;':style==='link'?'text-decoration:underline;':''}">${live(personalize(label))}</strong></div>`;
+    return `<div style="padding-top:${gap}px">${emailAnchor(`<strong style="display:inline-block;box-sizing:border-box;max-width:100%;padding:${style==='link'?'0':'13px 24px'};font:16px/1.3 Arial,sans-serif;color:${ink};background-color:${fill};border-radius:32px;${style==='outline'?'border:1px solid currentColor;':style==='link'?'text-decoration:underline;':''}">${live(personalize(label))}</strong>`,href,proofLinks)}</div>`;
   };
   const h=d.header;
   if(h.kind!=='none'){
@@ -50,7 +51,8 @@ export function renderHybridOriginal(input:Hybrid,off=false,name=''){
     const pic=(a:Block['picture'],w:number)=>{
       if(!a)return '';
       if(!a.decorative)record(a.transcript||a.alt);
-      return off?(a.decorative?'':live(a.transcript||a.alt)):image(a.asset,a.decorative?'':a.alt,w,radius);
+      const alt=proofLinks&&m.href?(a.alt||m.label||'Open link'):(a.decorative?'':a.alt);
+      return off?(a.decorative?'':emailAnchor(live(a.transcript||a.alt),m.href,proofLinks)):emailAnchor(image(a.asset,alt,w,radius),m.href,proofLinks,true);
     };
     const pair=m.type==='gallery'&&m.second&&m.picture;
     const half=Math.floor((width-12)/2);
@@ -59,6 +61,7 @@ export function renderHybridOriginal(input:Hybrid,off=false,name=''){
       pic(m.picture||(m.type==='gallery'?m.second:undefined),m.type==='social'?32:m.type==='media'?Math.floor(width*.4):width);
     if(m.type==='image'||(m.type==='cta'&&m.picture)){
       if(m.href)destinations.push((m.label||m.picture?.alt)+' — '+m.href);
+      if(proofLinks&&m.href&&art)record(m.href);
       if(art)row(m,art,off?'':'font-size:0;line-height:0;');
       continue;
     }
@@ -68,8 +71,12 @@ export function renderHybridOriginal(input:Hybrid,off=false,name=''){
     const head=m.eyebrow?`<div style="font-size:13px;font-weight:bold;padding-bottom:8px">${live(personalize(m.eyebrow))}</div>`:'';
     const title=m.title?`<h2 style="font:normal ${point}px/1.15 Arial,sans-serif;letter-spacing:-.5px;margin:0">${live(personalize(m.title))}</h2>`:'';
     const paragraphs=m.body?m.body.split(/\n\n+/).map((s,i)=>`<div style="font-size:${size}px;padding-top:${i?16:title?10:0}px">${live(personalize(s))}</div>`).join(''):'';
-    if(m.href&&!m.label)destinations.push((m.title||m.body)+' — '+m.href);
-    const copy=head+title+paragraphs+action(m.label,m.href,p,m.button,title||paragraphs?16:0);
+    if(m.href&&!m.label){
+      destinations.push((m.title||m.body||m.picture?.alt||m.second?.alt||'Image')+' — '+m.href);
+      if(proofLinks)record(m.href);
+    }
+    let copy=head+title+paragraphs+action(m.label,m.href,p,m.button,title||paragraphs?16:0);
+    if(m.href&&!m.label&&!art)copy=emailAnchor(copy,m.href,proofLinks);
     if(m.type==='social'&&art)art=nest('<td align="'+m.align+'">'+art+'</td>');
     if(m.type==='media'&&art){
       const left=`<td ${stack} width="40%" valign="middle">${art}</td>`;

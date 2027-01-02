@@ -98,7 +98,7 @@ export function EmailProofPanel({
                 {busy ? 'Sending test…' : 'Send Test Email'}
               </button>
             </div>
-            <p className="text-gray-600">One recipient per test · links disabled</p>
+            <p className="text-gray-600">One recipient per test · assigned HTTPS links are clickable in the inbox</p>
             {!validRecipient && <p role="status">Enter one valid email address.</p>}
             {!details.canChangeRecipient && <p>Only an admin can change the test recipient.</p>}
             {dirty && <p>Save drafts before testing your changes.</p>}

@@ -1,6 +1,6 @@
 import { assetUrl, type EmailAsset, type EmailSurface } from './emailDesign';
 import { hybridSchema, type Block, type Hybrid } from './hybrid';
-import { colorPalette, escapeHtml as esc } from './renderEmailDesign';
+import { colorPalette, escapeHtml as esc, emailAnchor } from './renderEmailDesign';
 import { renderHybridOriginal } from './renderHybridOriginal';
 
 const table='role="presentation" border="0" cellspacing="0" cellpadding="0" width="100%"';
@@ -32,10 +32,11 @@ const image=(a:EmailAsset,alt:string,width:number,radius='0px')=>{
   const url=assetUrl(a.path);
   return url?`<img src="${esc(url)}" width="${width}" alt="${esc(alt)}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;border-radius:${radius};font-size:16px;line-height:22px">`:esc(alt);
 };
-type Preview={arial?:boolean;guides?:boolean};
+type Preview={arial?:boolean;guides?:boolean;proofLinks?:boolean};
 export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
   const d=hybridSchema.parse(input);
-  if(d.finish!=='editorial')return renderHybridOriginal(d,off,name);
+  const proofLinks=preview.proofLinks===true;
+  if(d.finish!=='editorial')return renderHybridOriginal(d,off,name,proofLinks);
   const family=preview.arial?'Arial,sans-serif':fontStack;
   const personalize=(s:string)=>s.replaceAll('{{first_name}}',()=>name.trim()||'there');
   const live=(s:string)=>esc(personalize(s)).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>');
@@ -60,10 +61,11 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     if(!label)return '';
     if(href)destinations.push(label+' — '+href);
     record(label);
+    if(proofLinks&&href)record(href);
     const ink=style==='solid'?p.onButton:style==='pale'?'#22221D':p.ink;
     const fill=style==='solid'?p.button:style==='pale'?'#B7CAD9':'transparent';
     const link=style==='link';
-    return `<div style="padding-top:${gap}px"><span class="${link?'inline':'pill'}" style="display:inline-block;box-sizing:border-box;max-width:100%;padding:${link?'0':'13px 34px'};font-family:${family};font-size:${link?16:18}px;line-height:22px;color:${ink};background-color:${fill};border-radius:40px;text-align:center;${style==='outline'?'border:1px solid currentColor;':link?'font-weight:600;text-decoration:underline;':''}">${live(label)}</span></div>`;
+    return `<div style="padding-top:${gap}px">${emailAnchor(`<span class="${link?'inline':'pill'}" style="display:inline-block;box-sizing:border-box;max-width:100%;padding:${link?'0':'13px 34px'};font-family:${family};font-size:${link?16:18}px;line-height:22px;color:${ink};background-color:${fill};border-radius:40px;text-align:center;${style==='outline'?'border:1px solid currentColor;':link?'font-weight:600;text-decoration:underline;':''}">${live(label)}</span>`,href,proofLinks)}</div>`;
   };
   const h=d.header;
   const fixed=(art:NonNullable<Hybrid['header']['artwork']>,surface:EmailSurface)=>{
@@ -104,7 +106,8 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     const pic=(a:Block['picture'],w:number,slot='')=>{
       if(!a)return guide&&slot?nest(`<td height="${media?132:195}" align="center" bgcolor="#E3E4DC" style="border-radius:${corners};color:#53584E;font:14px/20px Arial,sans-serif">${slot}</td>`):'';
       if(!a.decorative)record(a.transcript||a.alt);
-      return off?(a.decorative?'':live(a.transcript||a.alt)):image(a.asset,a.decorative?'':personalize(a.alt),w,corners);
+      const alt=proofLinks&&m.href?(a.alt||m.label||'Open link'):(a.decorative?'':a.alt);
+      return off?(a.decorative?'':emailAnchor(live(a.transcript||a.alt),m.href,proofLinks)):emailAnchor(image(a.asset,personalize(alt),w,corners),m.href,proofLinks,true);
     };
     const pair=m.type==='gallery'&&((m.second&&m.picture)||(guide&&!m.picture&&!m.second));
     const half=Math.floor((width-12)/2);
@@ -115,6 +118,7 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
       pic(m.picture||(m.type==='gallery'?m.second:undefined),m.type==='social'?32:media?Math.floor(width*ratio/100):width,slot);
     if(m.type==='image'||(m.type==='cta'&&m.picture)){
       if(m.href)destinations.push((m.label||m.picture?.alt||'Image')+' — '+m.href);
+      if(proofLinks&&m.href&&art)record(m.href);
       if(art)row(m,art,off?'':'font-size:0;line-height:0;');
       continue;
     }
@@ -125,9 +129,13 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     const head=m.eyebrow?`<span style="display:inline-block;font-size:13px;line-height:18px;${details?'border:1px solid currentColor;border-radius:20px;padding:0 9px;margin-right:8px;vertical-align:middle':'font-weight:bold;margin-bottom:9px'}">${live(m.eyebrow)}</span>`:'';
     const title=m.title?`<h2 class="${m.size}" style="${details?'display:inline;vertical-align:middle;':''}font-family:${family};font-weight:400;font-size:${point}px;line-height:${point+4}px;letter-spacing:-.65px;margin:0">${live(m.title)}</h2>`:'';
     const paragraphs=m.body?m.body.split(/\n\n+/).map((s,i)=>`<div class="prose" style="font-size:${size}px;line-height:${size+(letter?9:6)}px;padding-top:${i?20:title?media?6:12:0}px">${live(s)}</div>`).join(''):'';
-    if(m.href&&!m.label)destinations.push((m.title||m.body)+' — '+m.href);
+    if(m.href&&!m.label){
+      destinations.push((m.title||m.body||m.picture?.alt||m.second?.alt||'Image')+' — '+m.href);
+      if(proofLinks)record(m.href);
+    }
     const hasMedia=media&&!!art;
-    const copy=(details&&(head||title)?`<div style="padding-bottom:10px;border-bottom:1px solid ${p.line}">${head+title}</div>`:head+title)+paragraphs+action(m.label,m.href,p,m.button,title||paragraphs?22:0);
+    let copy=(details&&(head||title)?`<div style="padding-bottom:10px;border-bottom:1px solid ${p.line}">${head+title}</div>`:head+title)+paragraphs+action(m.label,m.href,p,m.button,title||paragraphs?22:0);
+    if(m.href&&!m.label&&!art)copy=emailAnchor(copy,m.href,proofLinks);
     if(m.type==='social'&&art)art=nest('<td align="'+m.align+'">'+art+'</td>');
     if(media&&art){
       const left=`<td ${stack} width="${ratio}%" valign="middle" style="line-height:${off?'22':'0'}px">${art}</td>`;
@@ -147,8 +155,10 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
   const links=f.links.filter(l=>l.label).map(l=>{
     if(l.href)destinations.push(l.label+' — '+l.href);
     record(l.label);
-    return statement?`<div style="border-top:1px solid ${p.line};padding:11px 0;font-size:18px">${live(l.label)}</div>`:
-      `<span style="display:${split?'block':'inline-block'};padding:3px 6px;font-size:14px">${live(l.label)}</span>`;
+    if(proofLinks&&l.href)record(l.href);
+    const label=emailAnchor(live(l.label),l.href,proofLinks);
+    return statement?`<div style="border-top:1px solid ${p.line};padding:11px 0;font-size:18px">${label}</div>`:
+      `<span style="display:${split?'block':'inline-block'};padding:3px 6px;font-size:14px">${label}</span>`;
   }).join('');
   const rule=`border-top:1px solid ${p.line};`;
   let end=identity+links;
