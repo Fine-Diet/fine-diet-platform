@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AssetButton, ColorSelect } from './EmailDesigner';
 import { EmailProofPanel } from './EmailProofPanel';
-import { spaces, surfaces, tones, type EmailAsset, type EmailSurface, type EmailTheme } from '@/lib/campaigns/emailDesign';
-import { block, blockTypes, headers, footers, hybridSchema, isService, proofReady, type Block, type Hybrid } from '@/lib/campaigns/hybrid';
+import { spaces, surfaces, tones, type EmailAsset, type EmailSurface, type EmailTheme, type HexColor } from '@/lib/campaigns/emailDesign';
+import { block, blockTypes, imageDestination, headers, footers, rowGaps, iconSizes, textSizes, newLegalFooter, legalSizes, hybridSchema, isService, proofReady, type Block, type Hybrid } from '@/lib/campaigns/hybrid';
 import { DesignLibrary } from './DesignLibrary';
 import { templateDesign,type LibraryRow } from '@/lib/campaigns/designLibrary';
 import { layouts } from '@/lib/campaigns/hybridLayouts';
@@ -25,7 +25,7 @@ function pick<T extends number|string>(label:string,v:T,items:readonly T[],set:(
       {items.map(i=><option key={i} value={i}>{i==='gallery'?'Gallery · two images':i}</option>)}
     </select></label>;
 }
-function layout(m:Hybrid['header']|Block,patch:(p:Partial<Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>>)=>void){
+function layout(m:Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>,patch:(p:Partial<Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>>)=>void){
   return <div className={grid}>
     <ColorSelect<EmailSurface> label="Background" value={m.surface} options={surfaces} set={surface=>patch({surface})}/>
     {pick<Block['align']>('Align',m.align,['left','center','right'] as const,align=>patch({align}))}
@@ -62,7 +62,11 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const [guides,setGuides]=useState(false);
   const editorial=d.finish==='editorial';
   const [selected,open]=useState('');
+  const selectedBody=selected,setSelectedBody=open;
   const [kind,setKind]=useState<Block['type']>('text');
+  const selectedKind=kind,setSelectedKind=setKind;
+  const [footerKind,setFooterKind]=useState<Block['type']>('social-icons');
+  const [footerSelected,setFooterSelected]=useState('');
   const [reuse,selectReuse]=useState('');
   const [part,selectPart]=useState('Append body blocks');
   const [library,list]=useState<{scope:string;revision:number;title:string}[]>([]);
@@ -112,12 +116,6 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
     }catch(e){fail(e instanceof Error?e.message:'Check your connection.')}
     finally{lock(false)}
   }
-  function insert(m:Block,i=blocks.length){
-    const next=blocks.slice();next.splice(i,0,m);change({modules:next});open(m.id);
-  }
-  function move(i:number,j:number){
-    const next=blocks.slice();next.splice(j,0,...next.splice(i,1));change({modules:next});
-  }
   function art(title:string,a:EmailAsset|undefined,set:(a?:EmailAsset)=>void){
     return <div className="space-y-1"><p>{title}</p><AssetButton folder={folder} asset={a} set={set}/>
       {a&&<button type="button" className="text-sm underline" onClick={()=>set()}>Clear image</button>}</div>;
@@ -130,6 +128,95 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
       <p className="text-xs">Full width · 1,200 px recommended. {section==='header'?'Replaces the logo and background. Choose none for artwork alone.':'Replaces the brand or statement. Links and contact stay live.'}</p>
       {current&&input('Image description · required for test',current.alt,alt=>set({...current,alt}))}
     </div>;
+  }
+  function moduleEditor(section:'body'|'footer'){
+    const inFooter=section==='footer';
+    const blocks=inFooter?(f.modules||[]):d.modules;
+    const limit=inFooter?32:64;
+    const selected=inFooter?footerSelected:selectedBody;
+    const open=inFooter?setFooterSelected:setSelectedBody;
+    const kind=inFooter?footerKind:selectedKind;
+    const setKind=inFooter?setFooterKind:setSelectedKind;
+    const saveBlocks=(modules:Block[])=>inFooter?foot({modules}):change({modules});
+    const insert=(m:Block,i=blocks.length)=>{const next=blocks.slice();next.splice(i,0,m);saveBlocks(next);open(m.id);};
+    const move=(i:number,j:number)=>{const next=blocks.slice();next.splice(j,0,...next.splice(i,1));saveBlocks(next);};
+    return <>
+      <h2 className="pt-3 font-semibold">{section==='body'?'Body':'Footer modules'} · {blocks.length} / {limit}</h2>
+      {blocks.map((m,i)=>{
+        const patch=(p:Partial<Block>)=>saveBlocks(blocks.map(x=>x.id===m.id?{...x,...p}:x));
+        const media=['media','gallery','image','feature','cta','social'].includes(m.type)&&!service;
+        const rowModule=m.type==='image-row'||m.type==='social-icons';
+        const words=!rowModule&&!['image','spacer','divider','cta'].includes(m.type);
+        const picture=(key:'picture'|'second')=>{
+          const a=m[key];
+          return <div className="space-y-2" key={key}>
+            {art(key==='picture'?'Image':'Second image',a?.asset,asset=>patch({[key]:asset?{alt:'',transcript:'',decorative:false,...a,asset}:undefined}))}
+            {a&&m.type==='gallery'&&input(key==='picture'?'Image 1 destination · HTTPS URL':'Image 2 destination · HTTPS URL',imageDestination(m,key),href=>patch(key==='picture'?{pictureHref:href}:{secondHref:href}))}
+            {a&&<><label><input type="checkbox" checked={a.decorative} onChange={e=>patch({[key]:{...a,decorative:e.target.checked}})}/> Decorative</label>
+              {!a.decorative&&<>{input('Alt text',a.alt,alt=>patch({[key]:{...a,alt}}))}
+              {input('Text equivalent',a.transcript,transcript=>patch({[key]:{...a,transcript}}),2)}</>}</>}
+          </div>;
+        };
+        return <article className={card} key={m.id}>
+          <button className="flex w-full items-center justify-between gap-2 text-left" aria-expanded={selected===m.id} onClick={()=>open(selected===m.id?'':m.id)}>
+            <strong className="shrink-0 capitalize">{i+1}. {m.type}{m.hidden?' (hidden)':''}</strong><span className="truncate text-gray-500">{m.title||m.label||m.body||m.picture?.alt}</span><span>{selected===m.id?'−':'+'}</span></button>
+          {selected===m.id&&<>
+            <div className="flex flex-wrap gap-1">
+              <button className={btn} disabled={!i} onClick={()=>move(i,i-1)}>Up</button>
+              <button className={btn} disabled={i===blocks.length-1} onClick={()=>move(i,i+1)}>Down</button>
+              <button className={btn} disabled={blocks.length>=limit} onClick={()=>insert({...m,id:crypto.randomUUID()},i+1)}>Duplicate</button>
+              <button className={btn} onClick={()=>patch({hidden:!m.hidden})}>{m.hidden?'Show':'Hide'}</button>
+              <button className={btn} onClick={()=>{if(confirm('Remove this block?'))saveBlocks(blocks.filter(x=>x.id!==m.id))}}>Remove</button>
+            </div>
+            {m.type==='gallery'&&<p>Choose two images with matching proportions. Assign each an optional destination. Paired keeps them side by side on phones.</p>}{media&&picture('picture')}{m.type==='gallery'&&picture('second')}
+            {rowModule&&<>
+              <p className="text-xs">{m.type==='social-icons'?'Use square icon artwork. Each icon has its own destination and stays on one row on mobile.':'Use images with matching proportions. Each has its own optional destination.'}</p>
+              {pick<number>('Images',(m.rowItems||[]).length,[2,3,4],n=>{
+                const existing=m.rowItems||[];
+                if(n<existing.length&&existing.slice(n).some(x=>x.picture||x.href)&&!confirm('Remove the last image slots and their links?'))return;
+                patch({rowItems:Array.from({length:n},(_,i)=>existing[i]||{href:''})});
+              })}
+              <div className={grid}>
+                {pick<NonNullable<Block['rowGap']>>('Gap',m.rowGap??12,rowGaps,rowGap=>patch({rowGap}))}
+                {m.type==='social-icons'&&pick<NonNullable<Block['iconSize']>>('Icon width (px)',m.iconSize??24,iconSizes,iconSize=>patch({iconSize}))}
+              </div>
+              {(m.rowItems||[]).map((item,j)=>{
+                const update=(next:Partial<typeof item>)=>patch({rowItems:(m.rowItems||[]).map((x,i)=>i===j?{...x,...next}:x)});
+                const p=item.picture;
+                return <div className="space-y-2 rounded-lg border p-3" key={j}>
+                  {art((m.type==='social-icons'?'Icon ':'Image ')+(j+1),p?.asset,asset=>update({picture:asset?{alt:'',transcript:'',decorative:false,...p,asset}:undefined}))}
+                  {input('HTTPS destination',item.href,href=>update({href,picture:p&&href?{...p,decorative:false}:p}))}
+                  {p&&<>{input('Alt text',p.alt,alt=>update({picture:{...p,alt}}))}
+                    {!item.href&&m.type!=='social-icons'&&<label><input type="checkbox" checked={p.decorative} onChange={e=>update({picture:{...p,decorative:e.target.checked}})}/> Decorative</label>}
+                    {!p.decorative&&input('Text equivalent',p.transcript,transcript=>update({picture:{...p,transcript}}),2)}</>}
+                </div>;
+              })}
+            </>}
+            {words&&<>{input('Eyebrow',m.eyebrow,eyebrow=>patch({eyebrow}))}
+              {input('Heading',m.title,title=>patch({title}))}
+              {input(m.type==='details'?'Details · use **labels** and blank lines':'Body',m.body,body=>patch({body}),m.type==='letter'?8:4)}</>}
+            {m.type==='spacer'&&pick<Block['height']>('Height',m.height,spaces,height=>patch({height}))}
+            {!rowModule&&!['divider','spacer'].includes(m.type)&&<>
+              {m.type!=='image'&&input('Action label',m.label,label=>patch({label}))}
+              {!service&&(m.type!=='gallery'||m.label)&&input(m.type==='social'?'Social profile HTTPS URL':m.type==='gallery'?'Button destination · HTTPS URL':'Destination · HTTPS URL',m.href,href=>patch(m.type==='gallery'?{href,pictureHref:imageDestination(m,'picture'),secondHref:imageDestination(m,'second')}:{href}))}
+              {m.label&&pick<Block['button']>('Button',m.button,['solid','outline','pale','link'] as const,button=>patch({button}))}
+            </>}
+            <div className={grid}>
+              {words&&pick<Block['size']>('Type scale',m.size,['small','regular','large'] as const,size=>patch({size}))}
+              {words&&pick<number|string>('Body size (px)',m.textSize??'Automatic',['Automatic',...textSizes],v=>patch({textSize:typeof v==='number'?v as Block['textSize']:undefined}))}
+              {words&&input('Text color · optional hex',m.textColor||'',v=>patch({textColor:v?v as HexColor:undefined}))}
+              {words&&pick<Block['style']>('Frame',m.style,['open','card'] as const,style=>patch({style}))}
+              {m.type==='media'&&pick<Block['side']>('Image side',m.side,['left','right'] as const,side=>patch({side}))}
+              {['gallery','media'].includes(m.type)&&pick<Block['mobile']>('Mobile',m.mobile,['stack','paired'] as const,mobile=>patch({mobile}))}
+              {(media||m.type==='image-row'||m.style==='card')&&pick<Block['radius']>('Corners',m.radius,['square','soft','round'] as const,radius=>patch({radius}))}
+            </div>
+            {layout(m,patch)}
+          </>}
+        </article>
+      })}
+      <div className="flex items-end gap-2"><div className="flex-1">{pick<Block['type']>('New block',kind,types,setKind)}</div>
+        <button className={btn} disabled={blocks.length>=limit} onClick={()=>insert({...block(kind),surface:section==='footer'?f.surface:'theme'})}>+ Add block</button></div>
+    </>;
   }
   return <div className="mx-auto max-w-[1420px] px-4 pb-16 pt-28 text-sm text-gray-900">
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -175,7 +262,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {editorial&&<p className="text-xs leading-5 text-gray-600">Live type uses locally available Eina 03, Avenir Next or a system fallback. Use an image for an exact fixed headline.</p>}
       </div>
       {ready?<DesignLibrary service={service} rows={rows} refresh={refresh} design={d} targets={library}
-        selected={selected} lock={lock} valid={parsed.success}
+        selected={selected} footerSelected={footerSelected} lock={lock} valid={parsed.success}
         load={next=>{setUndo({design:d,dirty});setDesign(next);flag(true);fail('');open('')}}/>:
         <button className={btn} onClick={()=>refresh().catch(()=>fail('Library unavailable.'))}>Reload shared library</button>}
       <details className={card}><summary className={summary}>Revision history & reuse</summary>
@@ -216,54 +303,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
           {layout(h,head)}
         </>}
       </details>
-      <h2 className="pt-3 font-semibold">Body · {blocks.length} / 64</h2>
-      {blocks.map((m,i)=>{
-        const patch=(p:Partial<Block>)=>change({modules:blocks.map(x=>x.id===m.id?{...x,...p}:x)});
-        const media=['media','gallery','image','feature','cta','social'].includes(m.type)&&!service;
-        const words=!['image','spacer','divider','cta'].includes(m.type);
-        const picture=(key:'picture'|'second')=>{
-          const a=m[key];
-          return <div className="space-y-2" key={key}>
-            {art(key==='picture'?'Image':'Second image',a?.asset,asset=>patch({[key]:asset?{alt:'',transcript:'',decorative:false,...a,asset}:undefined}))}
-            {a&&<><label><input type="checkbox" checked={a.decorative} onChange={e=>patch({[key]:{...a,decorative:e.target.checked}})}/> Decorative</label>
-              {!a.decorative&&<>{input('Alt text',a.alt,alt=>patch({[key]:{...a,alt}}))}
-              {input('Text equivalent',a.transcript,transcript=>patch({[key]:{...a,transcript}}),2)}</>}</>}
-          </div>;
-        };
-        return <article className={card} key={m.id}>
-          <button className="flex w-full items-center justify-between gap-2 text-left" aria-expanded={selected===m.id} onClick={()=>open(selected===m.id?'':m.id)}>
-            <strong className="shrink-0 capitalize">{i+1}. {m.type}{m.hidden?' (hidden)':''}</strong><span className="truncate text-gray-500">{m.title||m.label||m.body||m.picture?.alt}</span><span>{selected===m.id?'−':'+'}</span></button>
-          {selected===m.id&&<>
-            <div className="flex flex-wrap gap-1">
-              <button className={btn} disabled={!i} onClick={()=>move(i,i-1)}>Up</button>
-              <button className={btn} disabled={i===blocks.length-1} onClick={()=>move(i,i+1)}>Down</button>
-              <button className={btn} disabled={blocks.length>=64} onClick={()=>insert({...m,id:crypto.randomUUID()},i+1)}>Duplicate</button>
-              <button className={btn} onClick={()=>patch({hidden:!m.hidden})}>{m.hidden?'Show':'Hide'}</button>
-              <button className={btn} onClick={()=>{if(confirm('Remove this block?'))change({modules:blocks.filter(x=>x.id!==m.id)})}}>Remove</button>
-            </div>
-            {m.type==='gallery'&&<p>Choose two images with matching proportions. Paired keeps them side by side on phones.</p>}{media&&picture('picture')}{m.type==='gallery'&&picture('second')}
-            {words&&<>{input('Eyebrow',m.eyebrow,eyebrow=>patch({eyebrow}))}
-              {input('Heading',m.title,title=>patch({title}))}
-              {input(m.type==='details'?'Details · use **labels** and blank lines':'Body',m.body,body=>patch({body}),m.type==='letter'?8:4)}</>}
-            {m.type==='spacer'&&pick<Block['height']>('Height',m.height,spaces,height=>patch({height}))}
-            {!['divider','spacer'].includes(m.type)&&<>
-              {m.type!=='image'&&input('Action label',m.label,label=>patch({label}))}
-              {!service&&input(m.type==='social'?'Social profile HTTPS URL':'Destination · HTTPS URL',m.href,href=>patch({href}))}
-              {m.label&&pick<Block['button']>('Button',m.button,['solid','outline','pale','link'] as const,button=>patch({button}))}
-            </>}
-            <div className={grid}>
-              {words&&pick<Block['size']>('Type scale',m.size,['small','regular','large'] as const,size=>patch({size}))}
-              {words&&pick<Block['style']>('Frame',m.style,['open','card'] as const,style=>patch({style}))}
-              {m.type==='media'&&pick<Block['side']>('Image side',m.side,['left','right'] as const,side=>patch({side}))}
-              {['gallery','media'].includes(m.type)&&pick<Block['mobile']>('Mobile',m.mobile,['stack','paired'] as const,mobile=>patch({mobile}))}
-              {(media||m.style==='card')&&pick<Block['radius']>('Corners',m.radius,['square','soft','round'] as const,radius=>patch({radius}))}
-            </div>
-            {layout(m,patch)}
-          </>}
-        </article>
-      })}
-      <div className="flex items-end gap-2"><div className="flex-1">{pick<Block['type']>('New block',kind,types,setKind)}</div>
-        <button className={btn} disabled={blocks.length>=64} onClick={()=>insert(block(kind))}>+ Add block</button></div>
+      {moduleEditor('body')}
       <details className={card}><summary className={summary}>Footer · {f.kind}</summary>
         {!service&&pick<Hybrid['footer']['kind']>('Style',f.kind,footers,kind=>foot({kind,surface:kind==='statement'?'dark':'theme'}))}
         <ColorSelect<EmailSurface> label="Footer background" value={f.surface} options={surfaces} set={surface=>foot({surface})}/>
@@ -273,7 +313,29 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {!service&&<>{f.links.map((l,i)=><div key={i} className="space-y-2 border-t pt-2">
           {(['label','href'] as const).map(k=><div key={k}>{input(k==='label'?'Navigation label':'HTTPS destination',l[k],v=>foot({links:f.links.map((x,j)=>i===j?{...x,[k]:v}:x)}))}</div>)}
           <button className={btn} onClick={()=>foot({links:f.links.filter((_,j)=>i!==j)})}>Remove link</button></div>)}
-        <button disabled={f.links.length>=8} className={btn} onClick={()=>foot({links:[...f.links,{label:'',href:''}]})}>Add footer link</button></>}
+        <button disabled={f.links.length>=8} className={btn} onClick={()=>foot({links:[...f.links,{label:'',href:''}]})}>Add footer link</button>
+        {moduleEditor('footer')}
+        <div className="space-y-3 border-t pt-3">
+          <label className="block"><input type="checkbox" checked={!!f.legal} onChange={e=>foot({legal:e.target.checked?newLegalFooter(f.surface):undefined})}/> Custom live legal text</label>
+          {f.legal&&(()=>{
+            const legal=f.legal;
+            const update=(patch:Partial<typeof legal>)=>foot({legal:{...legal,...patch}});
+            return <>
+              {input('Company name',legal.company,company=>update({company}))}
+              {input('Mailing address',legal.address,address=>update({address}),3)}
+              {input('Additional disclosure',legal.notice,notice=>update({notice}),3)}
+              {input('Privacy label',legal.privacyLabel,privacyLabel=>update({privacyLabel}))}
+              {input('Privacy HTTPS URL',legal.privacyHref,privacyHref=>update({privacyHref}))}
+              {input('Terms label',legal.termsLabel,termsLabel=>update({termsLabel}))}
+              {input('Terms HTTPS URL',legal.termsHref,termsHref=>update({termsHref}))}
+              {input('Unsubscribe label',legal.unsubscribeLabel,unsubscribeLabel=>update({unsubscribeLabel}))}
+              <p className="text-xs text-gray-600">Unsubscribe is a test-only label here. A live recipient-specific destination must be connected before campaign sending is enabled.</p>
+              {pick<typeof legal.size>('Legal font size',legal.size,legalSizes,size=>update({size}))}
+              {input('Legal text color · optional hex',legal.textColor||'',v=>update({textColor:v?v as HexColor:undefined}))}
+              {layout(legal,update)}
+            </>;
+          })()}
+        </div></>}
       </details>
     </fieldset>
     <aside className="min-w-0 space-y-3 lg:sticky lg:top-24">

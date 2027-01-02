@@ -50,3 +50,25 @@ it('rejects promotional content for results',()=>{
 it.each([...layouts])('keeps the built-in %s usable',k=>{
   expect(templateDesign(design,k,[]).modules.length).toBeGreaterThan(0);
 });
+
+it('reuses a saved gallery with both independent destination URLs',()=>{
+  const gallery={...block('gallery','gallery'),pictureHref:'https://one.example.com/?utm_content=left',
+    secondHref:'https://two.example.com/?utm_content=right'};
+  const payload=portion({...design,modules:[gallery]},'module',0);
+  const row:Entry={...footer,kind:'module',payload};
+  const result=insertPart(design,row,false,'gallery-copy');
+  expect(result.modules[result.modules.length-1]).toEqual({...gallery,id:'gallery-copy'});
+});
+
+it('saves and inserts footer modules in either section, with independent links intact',()=>{
+  const icons={...block('social-icons','icons'),rowItems:[{href:'https://one.example.com/'},{href:'https://two.example.com/'}]};
+  const base={...design,footer:{...design.footer,modules:[icons]}};
+  const saved:Entry={...footer,kind:'module',payload:portion(base,'module',0,'footer')};
+  expect(saved.payload.modules).toEqual([icons]);
+  expect(insertPart(base,saved,false,'body-icons','body').modules.slice(-1)).toEqual([{...icons,id:'body-icons'}]);
+  expect(insertPart(design,saved,false,'footer-icons','footer').footer.modules).toEqual([{...icons,id:'footer-icons'}]);
+  expect(base.footer.modules).toEqual([icons]);
+  expect(portion(base,'footer').footer.modules).toEqual([icons]);
+  expect(()=>insertPart(design,saved,true,'bad','footer')).toThrow();
+  expect(()=>insertPart({...base,footer:{...base.footer,modules:Array.from({length:32},(_,i)=>block('text','m'+i))}},saved,false,'extra','footer')).toThrow();
+});

@@ -1,4 +1,4 @@
-import { block, blockTypes, footers, fromSource, headers, hybridSchema, scopePattern, serviceAllowed } from '../hybrid';
+import { block, blockTypes, imageDestination, footers, fromSource, headers, hybridSchema, scopePattern, serviceAllowed } from '../hybrid';
 import { newDesign, type EmailDesign } from '../emailDesign';
 import { renderHybrid } from '../renderHybrid';
 import { CAMPAIGN_EMAIL_KEYS } from '../campaignLandingTypes';
@@ -174,7 +174,7 @@ it.each(['editorial','original'] as const)('links assigned images and buttons in
   d.modules=[
     {...block('image','linked'),picture:pic,href:tracked},
     {...block('image','unlinked'),picture:{...pic,alt:'Unlinked'}},
-    {...block('gallery','gallery'),picture:pic,second:pic,href:tracked},
+    {...block('gallery','gallery'),picture:pic,second:pic,href:tracked,pictureHref:undefined,secondHref:undefined},
     {...block('cta','button'),label:'Start',href:tracked}
   ];
   d.footer.links=[{label:'Book',href:tracked}];
@@ -186,4 +186,120 @@ it.each(['editorial','original'] as const)('links assigned images and buttons in
   expect(proof.html).toContain('padding:0px 0px 0px');
   expect(proof.text).toContain(tracked);
   expect(renderHybrid(d).html).not.toContain('href=');
+});
+
+it.each(['editorial','original'] as const)('gives gallery cells independent destinations in %s proofs',finish=>{
+  const one='https://one.example.com/?utm_source=email&utm_content=left';
+  const two='https://two.example.com/?utm_source=email&utm_content=right';
+  const pic={asset,alt:'Left image',transcript:'Left',decorative:false};
+  const d=fromSource({...source,href:''});
+  d.finish=finish;
+  const gallery={...block('gallery','gallery'),picture:pic,second:{...pic,alt:'Right image'},
+    pictureHref:one,secondHref:two};
+  d.modules=[gallery];
+  const saved=hybridSchema.parse(JSON.parse(JSON.stringify(d)));
+  const out=renderHybrid(saved,false,'',{proofLinks:true});
+  expect(out.html).toMatch(/<a href="https:\/\/one\.example\.com\/\?utm_source=email&amp;utm_content=left"[^>]*><img[^>]*alt="Left image"[^>]*><\/a>/);
+  expect(out.html).toMatch(/<a href="https:\/\/two\.example\.com\/\?utm_source=email&amp;utm_content=right"[^>]*><img[^>]*alt="Right image"[^>]*><\/a>/);
+  expect(out.destinations).toEqual(['Left image — '+one,'Right image — '+two]);
+  expect(out.text).toContain(one);
+  expect(out.text).toContain(two);
+  expect(renderHybrid(saved).html).not.toContain('href=');
+  // Old drafts preserve their shared link, and an explicit blank clears just one image.
+  const legacy={...gallery,href:one,pictureHref:undefined,secondHref:undefined};
+  const inherited=renderHybrid({...saved,modules:[legacy]},false,'',{proofLinks:true});
+  expect(inherited.html.match(/<a href="/g)).toHaveLength(2);
+  const cleared=renderHybrid({...saved,modules:[{...legacy,secondHref:''}]},false,'',{proofLinks:true});
+  expect(cleared.html.match(/<a href="/g)).toHaveLength(1);
+  const secondOnly=renderHybrid({...saved,modules:[{...gallery,picture:undefined}]},false,'',{proofLinks:true});
+  expect(secondOnly.html).toContain('href="https://two.example.com/');
+  expect(secondOnly.html).not.toContain('href="https://one.example.com/');
+  expect(hybridSchema.safeParse({...saved,modules:[{...gallery,secondHref:'javascript:alert(1)'}]}).success).toBe(false);
+  expect(hybridSchema.safeParse({...saved,modules:[{...gallery,type:'image'}]}).success).toBe(false);
+});
+
+it('new gallery buttons do not implicitly link either image',()=>{
+  const gallery={...block('gallery','new-gallery'),href:'https://example.com/'};
+  expect(imageDestination(gallery,'picture')).toBe('');
+  expect(imageDestination(gallery,'second')).toBe('');
+});
+
+it.each(['editorial','original'] as const)('renders four independently linked icons in a reusable footer in %s',finish=>{
+  const d=fromSource({...source,href:''});
+  d.finish=finish;
+  const urls=['https://instagram.example.com/?utm_source=email','https://facebook.example.com/?utm_source=email',
+    'https://youtube.example.com/?utm_source=email','https://linkedin.example.com/?utm_source=email'];
+  const icons={...block('social-icons','footer-icons'),iconSize:32 as const,rowGap:16 as const,inset:24 as const,
+    rowItems:urls.map((url,i)=>({picture:{asset:{...asset,path:'qa/icon'+i+'.png'},alt:'Social '+i,transcript:'',decorative:false},href:url}))};
+  d.footer.modules=[icons];
+  const saved=hybridSchema.parse(JSON.parse(JSON.stringify(d)));
+  expect(proofReady(saved)).toBe(true);
+  expect(designAssets(saved)).toEqual(urls.map((_,i)=>'qa/icon'+i+'.png'));
+  const output=renderHybrid(saved,false,'',{proofLinks:true});
+  expect(output.html).toContain('width="176" style="width:100%;max-width:176px;table-layout:fixed');
+  for(let i=0;i<urls.length;i++){
+    expect(output.html).toContain('<a href="'+urls[i]+'"');
+    expect(output.html).toContain('width="32" alt="Social '+i+'"');
+    expect(output.destinations).toContain('Social '+i+' — '+urls[i]);
+    expect(output.text).toContain(urls[i]);
+  }
+  expect(renderHybrid(saved).html).not.toContain('href=');
+  const off=renderHybrid(saved,true,'',{proofLinks:true});
+  expect(off.html).not.toContain('<img');
+  expect(off.html).toContain('Social 3</a>');
+  expect(serviceAllowed(saved)).toBe(false);
+  saved.footer.modules![0].hidden=true;
+  expect(renderHybrid(saved).html).not.toContain('Social 0');
+});
+
+it.each([2,3,4])('supports %i equal-width zero-gap images and checks incomplete rows',count=>{
+  const d=fromSource(source);
+  const row={...block('image-row','row'),inset:0 as const,top:0 as const,bottom:0 as const,rowGap:0 as const,
+    rowItems:Array.from({length:count},(_,i)=>({href:'',picture:{asset:{...asset,path:'qa/row'+i+'.png'},alt:'Panel '+i,transcript:'',decorative:false}}))};
+  d.modules=[row];
+  expect(proofReady(d)).toBe(true);
+  const proof=renderHybrid(d,false,'',{proofLinks:true});
+  expect(proof.html.match(new RegExp('width="'+Math.floor(600/count)+'" alt="Panel','g'))).toHaveLength(count);
+  expect(proof.html).not.toContain('href=');
+  row.rowItems[0]={href:'',picture:undefined as any};
+  expect(proofReady(d)).toBe(false);
+  expect(renderHybrid(d,false,'',{guides:true}).html).toContain('Image 1');
+});
+
+it('rejects unsafe rows, icon sizes and ambiguous link descriptions',()=>{
+  const d=fromSource(source);
+  const row=block('social-icons','row');
+  d.modules=[row];
+  expect(hybridSchema.safeParse(d).success).toBe(true);
+  row.rowItems![0].href='http://example.com/';
+  expect(hybridSchema.safeParse(d).success).toBe(false);
+  row.rowItems![0]={href:'https://example.com/',picture:{asset,alt:'',transcript:'',decorative:true}};
+  expect(hybridSchema.safeParse(d).success).toBe(false);
+  row.rowItems![0].picture={asset,alt:'Social',transcript:'',decorative:false};
+  expect(hybridSchema.safeParse(d).success).toBe(true);
+  expect(hybridSchema.safeParse({...d,modules:[{...row,iconSize:120}]}).success).toBe(false);
+  expect(hybridSchema.safeParse({...d,modules:[{...row,rowItems:[...row.rowItems!,...row.rowItems!,{href:''}]}]}).success).toBe(false);
+});
+
+import {newLegalFooter} from '../hybrid';
+it.each(['editorial','original'] as const)('keeps legal text live after custom image and content in %s',finish=>{
+  const d=fromSource(source);
+  d.finish=finish;
+  d.footer.artwork={asset,alt:'Fixed footer artwork'};
+  d.footer.modules=[{...block('text','custom'),body:'Footer message',textColor:'#123456',textSize:14}];
+  d.footer.legal={...newLegalFooter('#F0EDE3'),company:'Fine & Diet',address:'Example address\nSuite 100',
+    notice:'<test>',privacyHref:'https://example.com/privacy?x=1&y=2',termsHref:'https://example.com/terms'};
+  const out=renderHybrid(d,false,'',{proofLinks:true});
+  expect(out.html).toContain('Fine &amp; Diet');
+  expect(out.html).toContain('Example address<br>Suite 100');
+  expect(out.html).toContain('&lt;test&gt;');
+  expect(out.html).toContain('href="https://example.com/privacy?x=1&amp;y=2"');
+  expect(out.html).toContain('href="https://example.com/terms"');
+  expect(out.html).toContain('Unsubscribe (test only)');
+  expect(out.html).not.toMatch(/<a[^>]*>Unsubscribe/);
+  expect(out.html.indexOf('Fixed footer artwork')).toBeLessThan(out.html.indexOf('Footer message'));
+  expect(out.html.indexOf('Footer message')).toBeLessThan(out.html.indexOf('Example address'));
+  expect(out.text).toContain('Example address\nSuite 100');
+  expect(renderHybrid(d,true).html).toContain('Example address');
+  expect(serviceAllowed(d)).toBe(false);
 });
