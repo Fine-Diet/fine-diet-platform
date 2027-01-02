@@ -328,7 +328,7 @@ export function EmailDesigner({
                 Destination {m.type === 'cta' ? '(required)' : '(optional)'}
                 <input
                   className={control}
-                  placeholder="https://myfinediet.com/"
+                  placeholder="https://example.com/?utm_source=email"
                   value={m.href ?? ''}
                   onChange={(e) =>
                     patch({ href: e.target.value || (m.type === 'cta' ? '' : undefined) })

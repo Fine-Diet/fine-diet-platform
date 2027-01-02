@@ -150,3 +150,18 @@ it('renders fixed header and footer at full width while keeping contact and navi
   expect(designAssets(d)).toEqual([asset.path,'qa/bottom.png']);
   expect(serviceAllowed(d)).toBe(false);
 });
+
+it('keeps tracked external destinations across all V2 destination fields',()=>{
+  const url='https://book.example.com/visit?utm_source=email&utm_campaign=welcome%20series#booking';
+  const d=fromSource({...source,href:url});
+  d.header.label='Book'; d.header.href=url;
+  d.footer.links=[{label:'Learn more',href:url}];
+  d.modules.push({...block('social','social'),label:'Follow',href:'https://www.instagram.com/finediet/?utm_source=email'});
+  const saved=hybridSchema.parse(d);
+  expect(saved.header.href).toBe(url);
+  expect(saved.footer.links[0].href).toBe(url);
+  expect(saved.modules[1].href).toBe(url);
+  expect(renderHybrid(saved).destinations).toEqual(expect.arrayContaining(['Book — '+url,'Explore — '+url,'Learn more — '+url]));
+  expect(renderHybrid(saved).html).not.toContain('href=');
+  expect(serviceAllowed(saved)).toBe(false);
+});

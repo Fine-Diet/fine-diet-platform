@@ -6,7 +6,7 @@ jest.mock('@/lib/authServer',()=>({requireRoleFromApi:jest.fn()}));
 jest.mock('../hybridServer',()=>({
   designerEnabled:jest.fn(), sourceFor:jest.fn(), readVersion:jest.fn(), versions:jest.fn()
 }));
-const design=fromSource({subject:'Review',preheader:'',title:'',body:'Hello',label:'',href:''});
+const design=fromSource({subject:'Review',preheader:'',title:'',body:'Hello',label:'Explore',href:'https://booking.example.com/?utm_source=email&utm_campaign=welcome'});
 const insert=jest.fn();
 const single=jest.fn();
 beforeEach(()=>{
