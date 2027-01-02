@@ -1,6 +1,7 @@
 import { assetUrl, type EmailAsset, type EmailSurface } from './emailDesign';
-import { hybridSchema, type Block, type Hybrid } from './hybrid';
+import { hybridSchema, imageDestination, type Block, type Hybrid } from './hybrid';
 import { colorPalette, escapeHtml as esc, emailAnchor } from './renderEmailDesign';
+import {renderImageRow,renderLiveLegal} from './hybridExtras';
 import { renderHybridOriginal } from './renderHybridOriginal';
 
 const table='role="presentation" border="0" cellspacing="0" cellpadding="0" width="100%"';
@@ -53,9 +54,9 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
   };
   const outer=colorPalette(d.outer).bg;
   let rows='';
-  const row=(m:Pick<Block,'surface'|'align'|'top'|'bottom'|'inset'>,html:string,extra='',cls='')=>{
+  const row=(m:Pick<Block,'surface'|'align'|'top'|'bottom'|'inset'|'textColor'>,html:string,extra='',cls='')=>{
     const p=palette(m.surface);
-    rows+=`<tr><td class="${cls}" align="${m.align}" bgcolor="${p.bg}" style="background-color:${p.bg};color:${p.ink};font-family:${family};font-size:17px;line-height:24px;text-align:${m.align};padding:${m.top}px ${m.inset}px ${m.bottom}px;${extra}">${html}</td></tr>`;
+    rows+=`<tr><td class="${cls}" align="${m.align}" bgcolor="${p.bg}" style="background-color:${p.bg};color:${m.textColor||p.ink};font-family:${family};font-size:17px;line-height:24px;text-align:${m.align};padding:${m.top}px ${m.inset}px ${m.bottom}px;${extra}">${html}</td></tr>`;
   };
   const action=(label:string,href:string,p:ReturnType<typeof palette>,style:Block['button']='solid',gap=22)=>{
     if(!label)return '';
@@ -93,8 +94,14 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     row(h,mark+title+(intro?`<div class="intro" style="padding-top:15px;font-size:18px;line-height:24px">${live(intro)}</div>`:'')+
       action(h.label,h.href,p,h.kind==='hero'?'pale':'solid'),(height?`height:${height}px;vertical-align:${pos};`:'')+background,h.kind);
   }
-  for(const m of d.modules){
+  function renderBlocks(blocks:Block[]){
+  for(const m of blocks){
     if(m.hidden)continue;
+    if(m.type==='image-row'||m.type==='social-icons'){
+      const extra=renderImageRow(m,off,proofLinks,preview.guides);
+      text.push(...extra.text);destinations.push(...extra.destinations);
+      row(m,extra.html,off?'':'font-size:0;line-height:0;');continue;
+    }
     const p=palette(m.surface), width=600-2*m.inset;
     if(m.type==='spacer'){row(m,`<div style="height:${m.height}px;font-size:0;line-height:0">&nbsp;</div>`);continue}
     if(m.type==='divider'){row(m,`<div style="border-top:1px solid ${p.line};font-size:0;line-height:0">&nbsp;</div>`);continue}
@@ -103,19 +110,25 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     const flush=card&&media&&paired;
     const corners=flush?(m.side==='left'?r+' 0 0 '+r:'0 '+r+' '+r+' 0'):r;
     const guide=preview.guides&&!off;
-    const pic=(a:Block['picture'],w:number,slot='')=>{
+    const pic=(key:'picture'|'second',w:number,slot='')=>{
+      const a=m[key];
       if(!a)return guide&&slot?nest(`<td height="${media?132:195}" align="center" bgcolor="#E3E4DC" style="border-radius:${corners};color:#53584E;font:14px/20px Arial,sans-serif">${slot}</td>`):'';
       if(!a.decorative)record(a.transcript||a.alt);
-      const alt=proofLinks&&m.href?(a.alt||m.label||'Open link'):(a.decorative?'':a.alt);
-      return off?(a.decorative?'':emailAnchor(live(a.transcript||a.alt),m.href,proofLinks)):emailAnchor(image(a.asset,personalize(alt),w,corners),m.href,proofLinks,true);
+      const href=imageDestination(m,key);
+      if(m.type==='gallery'&&href){
+        destinations.push((a.alt|| (key==='picture'?'Image 1':'Image 2'))+' — '+href);
+        if(proofLinks)record(href);
+      }
+      const alt=proofLinks&&href?(a.alt||m.label||'Open link'):(a.decorative?'':a.alt);
+      return off?(a.decorative?'':emailAnchor(live(a.transcript||a.alt),href,proofLinks)):emailAnchor(image(a.asset,personalize(alt),w,corners),href,proofLinks,true);
     };
     const pair=m.type==='gallery'&&((m.second&&m.picture)||(guide&&!m.picture&&!m.second));
     const half=Math.floor((width-12)/2);
     const stack=paired?'':'class="stack"';
     const slot=media?'Card image':m.type==='feature'?'Feature image':m.type==='image'?'Full-width image':'';
     const ratio=card?50:36;
-    let art=pair?nest(`<td ${stack} width="49%">${pic(m.picture,half,'Image 1')}</td><td ${stack} width="2%" height="10"></td><td ${stack} width="49%">${pic(m.second,half,'Image 2')}</td>`):
-      pic(m.picture||(m.type==='gallery'?m.second:undefined),m.type==='social'?32:media?Math.floor(width*ratio/100):width,slot);
+    let art=pair?nest(`<td ${stack} width="49%">${pic('picture',half,'Image 1')}</td><td ${stack} width="2%" height="10"></td><td ${stack} width="49%">${pic('second',half,'Image 2')}</td>`):
+      pic(m.type==='gallery'&&!m.picture?'second':'picture',m.type==='social'?32:media?Math.floor(width*ratio/100):width,slot);
     if(m.type==='image'||(m.type==='cta'&&m.picture)){
       if(m.href)destinations.push((m.label||m.picture?.alt||'Image')+' — '+m.href);
       if(proofLinks&&m.href&&art)record(m.href);
@@ -124,27 +137,29 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
     }
     const details=m.type==='details',letter=m.type==='letter';
     const point={small:22,regular:30,large:38}[m.size];
-    const size=letter?19:m.type==='disclosure'?13:m.type==='announcement'?15:m.size==='large'?18:m.size==='small'?16:17;
+    const size=m.textSize??(letter?19:m.type==='disclosure'?13:m.type==='announcement'?15:m.size==='large'?18:m.size==='small'?16:17);
     record(m.eyebrow,m.title,m.body);
     const head=m.eyebrow?`<span style="display:inline-block;font-size:13px;line-height:18px;${details?'border:1px solid currentColor;border-radius:20px;padding:0 9px;margin-right:8px;vertical-align:middle':'font-weight:bold;margin-bottom:9px'}">${live(m.eyebrow)}</span>`:'';
     const title=m.title?`<h2 class="${m.size}" style="${details?'display:inline;vertical-align:middle;':''}font-family:${family};font-weight:400;font-size:${point}px;line-height:${point+4}px;letter-spacing:-.65px;margin:0">${live(m.title)}</h2>`:'';
     const paragraphs=m.body?m.body.split(/\n\n+/).map((s,i)=>`<div class="prose" style="font-size:${size}px;line-height:${size+(letter?9:6)}px;padding-top:${i?20:title?media?6:12:0}px">${live(s)}</div>`).join(''):'';
-    if(m.href&&!m.label){
+    if(m.href&&!m.label&&m.type!=='gallery'){
       destinations.push((m.title||m.body||m.picture?.alt||m.second?.alt||'Image')+' — '+m.href);
       if(proofLinks)record(m.href);
     }
     const hasMedia=media&&!!art;
     let copy=(details&&(head||title)?`<div style="padding-bottom:10px;border-bottom:1px solid ${p.line}">${head+title}</div>`:head+title)+paragraphs+action(m.label,m.href,p,m.button,title||paragraphs?22:0);
-    if(m.href&&!m.label&&!art)copy=emailAnchor(copy,m.href,proofLinks);
+    if(m.href&&!m.label&&!art&&m.type!=='gallery')copy=emailAnchor(copy,m.href,proofLinks);
     if(m.type==='social'&&art)art=nest('<td align="'+m.align+'">'+art+'</td>');
     if(media&&art){
       const left=`<td ${stack} width="${ratio}%" valign="middle" style="line-height:${off?'22':'0'}px">${art}</td>`;
-      const right=`<td class="${paired?'compact':'stack'}" align="${m.align}" valign="middle" style="padding:20px;color:${card?p.cardInk:p.ink}">${copy}</td>`;
+      const right=`<td class="${paired?'compact':'stack'}" align="${m.align}" valign="middle" style="padding:20px;color:${m.textColor||(card?p.cardInk:p.ink)}">${copy}</td>`;
       art=nest(m.side==='left'?left+right:right+left);
     }else art+=art&&copy?`<div style="padding-top:20px">${copy}</div>`:copy;
-    if(card)art=nest(`<td align="${m.align}" bgcolor="${p.card}" style="color:${p.cardInk};padding:${hasMedia?'0':'24px'};border-radius:${r}">${art}</td>`);
+    if(card)art=nest(`<td align="${m.align}" bgcolor="${p.card}" style="color:${m.textColor||p.cardInk};padding:${hasMedia?'0':'24px'};border-radius:${r}">${art}</td>`);
     row(m,art,'',m.type);
   }
+  }
+  renderBlocks(d.modules);
   const f=d.footer,p=palette(f.surface);
   const statement=f.kind==='statement', split=f.kind==='split', support=f.kind==='support';
   const identity='<strong style="font-size:16px;letter-spacing:-.55px">FINE DIET</strong>';
@@ -168,9 +183,18 @@ export function renderHybrid(input:Hybrid,off=false,name='',preview:Preview={}){
   if(support)end=`<div style="${rule}padding-top:26px">${links||identity}</div>`;
   if(f.artwork)end=links;
   if((!split||f.artwork)&&contact)end+=`<div style="padding-top:16px;font-size:${support?17:14}px">${contact}</div>`;
-  record(contact,legal);
-  row({surface:f.surface,align:support?'center':'left',top:32,bottom:32,inset:24},
-    end+`<div style="${support?'':rule}margin-top:20px;padding-top:15px;font-size:13px;line-height:19px">${legal}</div>`,statement&&!f.artwork?'border-radius:20px 20px 0 0;':'');
+  record(contact);
+  const footerBlocks=f.modules||[];
+  if(!footerBlocks.length&&!f.legal){
+    record(legal);
+    row({surface:f.surface,align:support?'center':'left',top:32,bottom:32,inset:24},
+      end+`<div style="${support?'':rule}margin-top:20px;padding-top:15px;font-size:13px;line-height:19px">${legal}</div>`,statement&&!f.artwork?'border-radius:20px 20px 0 0;':'');
+  }else{
+    if(end)row({surface:f.surface,align:support?'center':'left',top:32,bottom:16,inset:24},end);
+    renderBlocks(footerBlocks);
+    if(f.legal){const liveLegal=renderLiveLegal(f.legal,proofLinks);text.push(...liveLegal.text);destinations.push(...liveLegal.destinations);row(f.legal,liveLegal.html);}
+    else {record(legal);row({surface:f.surface,align:support?'center':'left',top:16,bottom:24,inset:24},`<div style="font-size:13px;line-height:19px">${legal}</div>`);}
+  }
   const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="x-apple-disable-message-reformatting"><meta name="referrer" content="no-referrer"><style>${styleSheet}</style><!--[if mso]><style>td,div,h1,h2,span{font-family:Arial,sans-serif!important}</style><![endif]--></head><body style="margin:0;padding:0;background:${outer}"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${esc(personalize(d.preheader))}</div><table ${table} bgcolor="${outer}"><tr><td align="center" style="padding:0"><!--[if mso]><table width="600"><tr><td><![endif]--><table ${table} bgcolor="${palette('theme').bg}" style="width:100%;max-width:600px;table-layout:fixed;margin:0 auto">${rows}</table><!--[if mso]></td></tr></table><![endif]--></td></tr></table></body></html>`;
   return {html,text:text.join('\n\n').replace(/\*\*([^*\n]+)\*\*/g,'$1'),destinations};
 }

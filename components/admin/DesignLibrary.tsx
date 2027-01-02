@@ -9,13 +9,15 @@ const primary='rounded-lg bg-gray-900 px-3 py-2 font-medium text-white disabled:
 const endpoint='/api/admin/email-designs/library';
 type Target={scope:string;revision:number;title:string};
 type Props={design:Hybrid; service:boolean; rows:LibraryRow[]; refresh:()=>Promise<void>; load:(d:Hybrid)=>void;
-  targets:Target[]; selected:string;lock:(v:boolean)=>void; valid:boolean};
+  targets:Target[]; selected:string;footerSelected?:string;lock:(v:boolean)=>void; valid:boolean};
 
-export function DesignLibrary({design,service,rows,refresh,load,targets,selected,lock,valid}:Props){
+export function DesignLibrary({design,service,rows,refresh,load,targets,selected,footerSelected,lock,valid}:Props){
   const [kind,setKind]=useState<Kind>('footer');
   const [name,rename]=useState('');
   const [item,select]=useState('');
   const [moduleId,setModule]=useState('');
+  const [source,setSource]=useState<'body'|'footer'>('body');
+  const [destination,setDestination]=useState<'body'|'footer'>('body');
   const [revision,choose]=useState(0);
   const [target,setTarget]=useState<string>(service?'Results notice':layouts[0]);
   const [picked,pick]=useState<string[]>([]);
@@ -24,7 +26,9 @@ export function DesignLibrary({design,service,rows,refresh,load,targets,selected
   const items=rows.filter((r):r is Entry=>r.kind!=='defaults'&&(!service||serviceAllowed(r.payload)));
   const current=items.find(x=>x.item===item&&x.kind===kind);
   const defaults=rows.find((r):r is Binding=>r.kind==='defaults'&&r.item==='defaults:'+target);
-  const block=design.modules.find(x=>x.id===(moduleId||selected))||design.modules[0];
+  const sourceModules=source==='footer'?design.footer.modules||[]:design.modules;
+  const destinationModules=destination==='footer'?design.footer.modules||[]:design.modules;
+  const block=sourceModules.find(x=>x.id===(moduleId||(source==='footer'?footerSelected:selected)))||sourceModules[0];
   function changeItem(id:string){
     select(id);rename(items.find(x=>x.item===id)?.name||'');choose(0);pick([]);notify('');fail('');
   }
@@ -43,8 +47,8 @@ export function DesignLibrary({design,service,rows,refresh,load,targets,selected
         }
         if(action==='load'){
           if(kind!=='module'&&!confirm('Replace the working '+kind+'? Your saved draft stays intact until you save.'))return;
-          const next=insertPart(design,entry,service);
-          if(kind==='module')setModule(next.modules[next.modules.length-1].id);
+          const next=insertPart(design,entry,service,undefined,destination);
+          if(kind==='module'){const modules=destination==='footer'?next.footer.modules||[]:next.modules;setSource(destination);setModule(modules[modules.length-1].id);}
           load(next);
           notify('Loaded into the editor. Edit below, then save a draft or update the library.');return;
         }
@@ -58,7 +62,7 @@ export function DesignLibrary({design,service,rows,refresh,load,targets,selected
       }else{
         if(action==='update'&&(!current||!confirm('Save a new version of '+current.name+' using the current editor content? Linked templates will use it for future drafts.')))return;
         body={action:'save',item:action==='update'?item:undefined,expected:action==='update'?current?.revision:0,
-          name:name.trim(),kind,payload:portion(design,kind,design.modules.findIndex(m=>m.id===block?.id))};
+          name:name.trim(),kind,payload:portion(design,kind,sourceModules.findIndex(m=>m.id===block?.id),source)};
       }
       const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const result=await r.json();
@@ -84,12 +88,13 @@ export function DesignLibrary({design,service,rows,refresh,load,targets,selected
       <select aria-label="Saved design version" className="rounded-lg border bg-white p-2" value={revision||current.revision} onChange={e=>choose(Number(e.target.value))}>
         {Array.from({length:current.revision},(_,i)=>current.revision-i).map(n=><option value={n} key={n}>Version {n}</option>)}
       </select>
-      <button className={button} disabled={kind==='module'&&design.modules.length>=64} onClick={()=>perform('load')}>{kind==='module'?'Add to body':'Load in editor'}</button>
+      {kind==='module'&&!service&&<label className="block">Insert into<select className={field} value={destination} onChange={e=>setDestination(e.target.value as 'body'|'footer')}><option value="body">Body</option><option value="footer">Footer</option></select></label>}
+      <button className={button} disabled={kind==='module'&&destinationModules.length>=(destination==='footer'?32:64)} onClick={()=>perform('load')}>{kind==='module'?'Add to '+destination:'Load in editor'}</button>
       <button className={button} onClick={()=>perform('duplicate')}>Duplicate</button>
     </div>}
     <div className="space-y-2 border-t pt-3">
-      {kind==='module'&&<label className="block">Module from this email<select className={field} value={block?.id||''} onChange={e=>setModule(e.target.value)}>
-        {design.modules.map((m,i)=><option key={m.id} value={m.id}>{i+1}. {m.type} · {(m.title||m.label||m.body||m.picture?.alt||'').slice(0,38)}</option>)}</select></label>}
+      {kind==='module'&&<>{!service&&<label className="block">Save module from<select className={field} value={source} onChange={e=>{setSource(e.target.value as 'body'|'footer');setModule('')}}><option value="body">Body</option><option value="footer">Footer</option></select></label>}<label className="block">Module from this email<select className={field} value={block?.id||''} onChange={e=>setModule(e.target.value)}>
+        {sourceModules.map((m,i)=><option key={m.id} value={m.id}>{i+1}. {m.type} · {(m.title||m.label||m.body||m.picture?.alt||'').slice(0,38)}</option>)}</select></label></>}
       <label className="block">Library name<input className={field} maxLength={100} value={name} onChange={e=>rename(e.target.value)} placeholder={'Name this '+kind}/></label>
       <p className="text-xs text-gray-600">Saves the {kind} currently in the editor. Subjects and preview text stay with each campaign.</p>
       <div className="flex flex-wrap gap-2">{(['new','update'] as const).map(a=>a==='update'&&!current?null:
