@@ -1,4 +1,7 @@
 import type { GetServerSideProps } from 'next';
+import { CampaignDesignWorkspace } from '@/components/admin/CampaignDesignWorkspace';
+import { campaignSequenceHref, selectSequenceKey, type DesignerVersion } from '@/lib/campaigns/designerEntry';
+import { designerEnabled, readInitialDesigner } from '@/lib/campaigns/hybridServer';
 import { EmailDesigner } from '@/components/admin/EmailDesigner';
 import { designSchema, newDesign } from '@/lib/campaigns/emailDesign';
 import { EmailProofPanel } from '@/components/admin/EmailProofPanel';
@@ -14,12 +17,26 @@ interface Props {
   landing: CampaignLandingRecord;
   sequence: CampaignEmailSequence;
   updatedAt: string | null;
+  initialKey: string;
+  v2: {scope:string;initial:DesignerVersion} | null;
+  v2Enabled: boolean;
 }
 
-export default function CampaignEmailsEditor({ landing, sequence: initial, updatedAt: initialUpdatedAt }: Props) {
+export default function CampaignEmailsEditor(props: Props) {
+  const {landing, sequence, v2, initialKey}=props;
+  if(v2) return <CampaignDesignWorkspace key={v2.scope} scope={v2.scope} initial={v2.initial}
+    backHref={'/admin/campaign-landings/'+landing.landingSlug}
+    backLabel="Campaign landing"
+    legacyHref={campaignSequenceHref(landing.landingSlug,initialKey,true)}
+    messages={sequence.emails.map(email=>({key:email.key,subject:email.subject,href:campaignSequenceHref(landing.landingSlug,email.key)}))}
+    activeKey={initialKey}/>;
+  return <LegacySequenceEditor {...props}/>;
+}
+
+function LegacySequenceEditor({ landing, sequence: initial, updatedAt: initialUpdatedAt, initialKey, v2Enabled }: Props) {
   const [sequence, setSequence] = useState(initial);
   const [updatedAt, setUpdatedAt] = useState(initialUpdatedAt);
-  const [selectedKey, setSelectedKey] = useState(initial.emails[0]?.key ?? 'T0');
+  const [selectedKey, setSelectedKey] = useState(initialKey);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -86,17 +103,16 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
         <div className="mb-6 flex items-center justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Campaign email drafts</h1>
-            <p className="mt-1 text-sm text-gray-600">Nine drafts. Campaign delivery is disabled. Inbox tests are separate.</p>
+            <p className="mt-1 text-sm text-gray-600">Original campaign drafts (V1). Campaign delivery is disabled. Inbox tests are separate.</p>
           </div>
           <button type="button" onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 disabled:opacity-40">
             {saving ? 'Saving…' : 'Save drafts'}
           </button>
         </div>
-        {process.env.NEXT_PUBLIC_DESIGNER_ENABLED === 'true' && (
+        {v2Enabled && (
           <div className="my-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">
             {dirty || saving ? <span>Save changes before opening email designer V2.</span> :
-              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" target="_blank" rel="noopener noreferrer"
-                href={'/admin/email-designer?scope=' + encodeURIComponent('sequence:' + landing.landingSlug + ':' + selected.key)}>{'Open ' + selected.key + ' in email designer V2'}</a>}
+              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" href={campaignSequenceHref(landing.landingSlug,selected.key)}>{'Open ' + selected.key + ' in email designer V2'}</a>}
             <span>Starts from saved content. V2 has separate drafts and previews.</span>
           </div>
         )}
@@ -183,6 +199,7 @@ export default function CampaignEmailsEditor({ landing, sequence: initial, updat
 }
 
 export const getServerSideProps: GetServerSideProps<Props> = async (context) => {
+  context.res.setHeader('Cache-Control','private, no-store');
   const auth = await requireCampaignEditorFromSSR(context);
   if (isAuthRedirect(auth)) return auth;
   const landingSlug = String(context.params?.landingSlug ?? '');
@@ -190,5 +207,14 @@ export const getServerSideProps: GetServerSideProps<Props> = async (context) => 
   if (!landing) return { notFound: true };
   const emails = await getCampaignEmailsDraft(landingSlug);
   if (!emails) return { notFound: true };
-  return { props: { landing: landing.data, sequence: emails.data, updatedAt: emails.updatedAt } };
+  const v2Enabled=designerEnabled();
+  const legacy=context.query.editor==='legacy'||!v2Enabled;
+  const initialKey=selectSequenceKey(emails.data.emails,context.query.email,legacy);
+  if(!initialKey)return {notFound:true};
+  const scope='sequence:'+landingSlug+':'+initialKey;
+  const initial=legacy?null:await readInitialDesigner(scope);
+  // Never silently open a different draft or the original if a V2 read fails.
+  if(!legacy&&!initial)return {notFound:true};
+  return { props: { landing: landing.data, sequence: emails.data, updatedAt: emails.updatedAt,
+    initialKey,v2Enabled,v2:initial?{scope,initial}:null } };
 };
