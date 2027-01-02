@@ -44,7 +44,7 @@ export type EmailAsset = z.infer<typeof asset>;
 // Preserve the exact destination (including query parameters and fragments).
 // Proofs hold destinations; this validator never fetches any URL.
 export const link = z.string().max(4096).refine(value => {
-  if (!/^https:\/\/[^/?#]+/i.test(value) || /[\s\u0000-\u001f\u007f<>"'\\]/u.test(value)) return false;
+  if (!/^https:\/\/[^/?#]+/i.test(value) || /[\s\u0000-\u001f\u007f<>"'\\]/.test(value)) return false;
   const authority = value.slice(8).split(/[/?#]/, 1)[0];
   if (authority.includes('@')) return false;
   try {
