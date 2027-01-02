@@ -54,7 +54,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const saved=await readVersion(scope);
   if(!saved||saved.savedAt!==input.data.expectedUpdatedAt)return fail(409,'Save and reload before testing.');
   if(!proofReady(saved.design))return fail(400,'Add a subject and visible content before testing.');
-  const {html,text}=renderHybrid(saved.design);
+  const {html,text}=renderHybrid(saved.design, false, '', {proofLinks:true});
   const content={html,text,subject:'[TEST] '+saved.design.subject,from:'Fine Diet Preview <preview@email.myfinediet.com>'};
   const paths=designAssets(saved.design);
   if (paths.length) {

@@ -1,6 +1,6 @@
 import { theme } from '@/styles/theme';
 import type { CampaignEmailDraft } from './campaignLandingTypes';
-import { assetUrl, designSchema, type EmailAsset, type EmailTheme, type EmailSurface } from './emailDesign';
+import { assetUrl, designSchema, link, type EmailAsset, type EmailTheme, type EmailSurface } from './emailDesign';
 
 const { brand, neutral, accent } = theme.colors;
 const colors = {
@@ -28,8 +28,12 @@ export const escapeHtml = (s: string) =>
     .replaceAll("'", '&#39;');
 const home = 'https://myfinediet.com/';
 const table = 'role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"';
-// Preview-only output. Destinations are metadata, never navigable HTML.
-export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
+// Keep the designer iframe inert. Only an explicitly requested inbox proof uses anchors.
+export function emailAnchor(html: string, href: string | undefined, proofLinks: boolean, block = false) {
+  if (!proofLinks || !html || !href || !link.safeParse(href).success) return html;
+  return '<a href="' + escapeHtml(href) + '" style="display:' + (block ? 'block;line-height:0;font-size:0;' : 'inline-block;') + 'color:inherit;text-decoration:none;border:0">' + html + '</a>';
+}
+export function renderEmailDesign(email: CampaignEmailDraft, blocked = false, proofLinks = false) {
   const d = designSchema.parse(email.design);
   const palette = (s: EmailSurface, fallback: EmailTheme = d.theme) => colorPalette(s === 'theme' ? fallback : s);
   const canvas = palette(d.canvas);
@@ -59,15 +63,15 @@ export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
     const add = (s: string, style = '') => {
       rows += row(p, s, m.top, m.bottom, m.inset, style);
     };
-    const image = (a: EmailAsset, alt: string, fallback: string) => {
+    const image = (a: EmailAsset, alt: string, fallback: string, href?: string) => {
       const src = assetUrl(a.path);
       if (blocked || !src) {
-        if (fallback) add(escapeHtml(fallback), 'white-space:pre-line');
+        if (fallback) add(emailAnchor(escapeHtml(fallback), href, proofLinks), 'white-space:pre-line');
         return;
       }
       const width = 600 - 2 * m.inset;
       add(
-        `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="${width}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;font:16px/1.5 Arial,sans-serif;color:${p.ink}">`,
+        emailAnchor(`<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" width="${width}" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;font:16px/1.5 Arial,sans-serif;color:${p.ink}">`, href, proofLinks, true),
         'font-size:0;line-height:0',
       );
     };
@@ -83,14 +87,15 @@ export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
           Array.from(new Set([m.alt, m.transcript]))
             .join('\n')
             .trim(),
+          m.href,
         );
         break;
       case 'cta':
         text.push(destination(m.label, m.href));
-        if (m.asset) image(m.asset, m.label, m.label);
+        if (m.asset) image(m.asset, m.label, m.label, m.href);
         else
           add(
-            `<strong style="display:inline-block;box-sizing:border-box;max-width:100%;background:${p.ink};color:${p.bg};padding:14px 24px;border-radius:30px">${escapeHtml(m.label)}</strong>`,
+            emailAnchor(`<strong style="display:inline-block;box-sizing:border-box;max-width:100%;background:${p.ink};color:${p.bg};padding:14px 24px;border-radius:30px">${escapeHtml(m.label)}</strong>`, m.href, proofLinks),
           );
         break;
       case 'spacer':
@@ -99,7 +104,7 @@ export function renderEmailDesign(email: CampaignEmailDraft, blocked = false) {
       default:
         text.push(destination(m.text, m.href));
         add(
-          escapeHtml(m.text),
+          emailAnchor(escapeHtml(m.text), m.href, proofLinks),
           `white-space:pre-line;color:${m.href ? p.link : m.type === 'disclosure' ? p.muted : p.ink};${m.href ? 'text-decoration:underline' : ''}`,
         );
     }

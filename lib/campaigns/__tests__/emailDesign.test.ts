@@ -1,3 +1,4 @@
+import { proofContent } from '../emailProof';
 import { createEmptyEmailSequence, campaignEmailSequenceSchema } from '../campaignLandingTypes';
 import { newDesign, designSchema, link, type EmailDesign } from '../emailDesign';
 import { renderEmailDesign } from '../renderEmailDesign';
@@ -158,4 +159,17 @@ it.each([
   'https://example.com\\@other.example', 'https://example.com/?x=' + 'a'.repeat(4096)
 ])('rejects malformed or non-HTTPS destinations %s', url => {
   expect(link.safeParse(url).success).toBe(false);
+});
+
+it('renders real image and CTA anchors only in explicitly requested inbox proofs',()=>{
+  const tracked='https://booking.example.com/start?utm_source=email&utm_campaign=launch';
+  const updated=designSchema.parse({...design,modules:[{...image,href:tracked},...design.modules.slice(1)]});
+  const draft={...email,design:updated};
+  const proof=proofContent(draft);
+  expect(proof?.html).toMatch(/<a href="https:\/\/booking\.example\.com\/start\?utm_source=email&amp;utm_campaign=launch"[^>]*><img[^>]*><\/a>/);
+  expect(proof?.html).toContain('<a href="'+href+'"');
+  expect(proof?.html).toContain('padding:0px 0px 0px');
+  expect(proof?.text).toContain(tracked);
+  expect(renderEmailDesign(draft).html).not.toContain('href=');
+  expect(proofContent({...draft,category:'transactional'})).toBeNull();
 });

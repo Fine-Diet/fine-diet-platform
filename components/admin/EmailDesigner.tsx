@@ -413,7 +413,7 @@ export function EmailDesigner({
             </div>
           )}
           <details>
-            <summary>Held destinations</summary>
+            <summary>Destinations · preview only</summary>
             {preview.destinations.map((s, i) => (
               <p className="break-all" key={i}>
                 {s}
