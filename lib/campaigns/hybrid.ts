@@ -8,13 +8,12 @@ export const scopePattern = /^(?:single:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{
 export const isService = (scope: string) => scope.endsWith(':T0');
 const short = z.string().max(300);
 const copy = z.string().max(12000);
-const socialLink=z.string().max(300).regex(/^https:\/\/(?:www\.)?(?:instagram|facebook|linkedin|tiktok|youtube|x)\.com\/[A-Za-z0-9_@.\/-]+$/, 'Use a public social profile');
 const action = {label: short, href: z.union([link,z.literal('')])};
 const picture = z.object({asset, alt: short, transcript: z.string().max(6000), decorative:z.boolean()}).strict();
 const artwork=z.object({asset,alt:short}).strict();
 const layout = {surface, align:z.enum(['left','center','right']), inset:spacing, top:spacing, bottom:spacing};
 const blockSchema = z.object({
-  ...layout, label:short, href:z.union([link,socialLink,z.literal('')]), id:z.string().regex(/^[\w-]{1,96}$/), type:z.enum(blockTypes),
+  ...layout, label:short, href:z.union([link,z.literal('')]), id:z.string().regex(/^[\w-]{1,96}$/), type:z.enum(blockTypes),
   hidden:z.boolean(), eyebrow:short, title:short, body:copy, picture:picture.optional(), second:picture.optional(),
   size:z.enum(['small','regular','large']), style:z.enum(['open','card']), side:z.enum(['left','right']),
   radius:z.enum(['square','soft','round']), button:z.enum(['solid','pale','outline','link']),
@@ -36,7 +35,6 @@ export const hybridSchema = z.object({
   d.modules.forEach((b,i)=>{
     if(ids.has(b.id))issue(['modules',i],'Duplicate block ID.');
     ids.add(b.id);
-    if(b.href&&b.type!=='social'&&!link.safeParse(b.href).success)issue(['modules',i,'href'],'Use a Fine Diet destination.');
     for(const p of [b.picture,b.second])if(p&&!p.decorative&&!p.alt.trim())issue(['modules',i],'Describe the image or mark it decorative.');
   });
 });

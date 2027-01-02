@@ -41,13 +41,19 @@ export function assetUrl(path: string) {
 const dimension = z.number().int().min(2).max(30000);
 export const asset = z.object({ path: assetPath, width: dimension, height: dimension }).strict();
 export type EmailAsset = z.infer<typeof asset>;
-export const link = z
-  .string()
-  .max(500)
-  .regex(
-    /^https:\/\/myfinediet\.com\/(?:[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\/?)?$/i,
-    'Use https://myfinediet.com/ with a public path and no query or fragment',
-  );
+// Preserve the exact destination (including query parameters and fragments).
+// Proofs hold destinations; this validator never fetches any URL.
+export const link = z.string().max(4096).refine(value => {
+  if (!/^https:\/\/[^/?#]+/i.test(value) || /[\s\u0000-\u001f\u007f<>"'\\]/u.test(value)) return false;
+  const authority = value.slice(8).split(/[/?#]/, 1)[0];
+  if (authority.includes('@')) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !!parsed.hostname && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}, 'Enter a valid HTTPS URL, without credentials. Tracking parameters are allowed.');
 const base = {
   id: z.string().regex(/^[\w-]{1,80}$/),
   surface,

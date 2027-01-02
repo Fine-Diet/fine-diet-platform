@@ -1,5 +1,5 @@
 import { createEmptyEmailSequence, campaignEmailSequenceSchema } from '../campaignLandingTypes';
-import { newDesign, designSchema, type EmailDesign } from '../emailDesign';
+import { newDesign, designSchema, link, type EmailDesign } from '../emailDesign';
 import { renderEmailDesign } from '../renderEmailDesign';
 
 const base = { surface: 'theme', top: 0, bottom: 0, inset: 0 } as const;
@@ -51,8 +51,8 @@ it.each([{ version: 2 }, { theme: 'blue' }, { modules: [image, image] }, { html:
 it.each([
   { type: 'script' },
   { href: 'javascript:alert(1)' },
-  { href: href + '?email=x' },
-  { href: 'https://myfinediet.com.evil.test/' },
+  { href: 'http://example.com/' },
+  { href: 'https://user:password@example.com/' },
   { alt: ' ' },
   { transcript: '' },
   { decorative: true },
@@ -138,3 +138,24 @@ it.each(['#123', '#12345678', '#ABCDEX', 'red', '#FFFFFF;url(https://example.com
     expect(designSchema.safeParse({ ...design, modules: [{ ...image, surface: value }] }).success).toBe(false);
   },
 );
+
+it.each([
+  'https://myfinediet.com/start?utm_source=email&utm_medium=campaign',
+  'https://booking.example.com/visit?utm_campaign=a%20b&ref=123#details',
+  'https://example.com',
+  'https://example.com/?ref=' + 'a'.repeat(800),
+])('accepts and preserves HTTPS destinations %s', url => {
+  expect(link.parse(url)).toBe(url);
+  const updated = designSchema.parse({...design, modules:[{...image,href:url}]});
+  const out = renderEmailDesign({...email,design:updated});
+  expect(out.destinations).toContain(image.transcript + '\n' + image.alt + ' — ' + url);
+  expect(out.html).not.toContain('href=');
+});
+it.each([
+  'http://example.com', '//example.com', '/path', 'javascript:alert(1)',
+  'data:text/html,x', 'https://', 'https:///example.com', 'https://@example.com',
+  'https://example.com/\npath', 'https://example.com/ "onclick="x',
+  'https://example.com\\@other.example', 'https://example.com/?x=' + 'a'.repeat(4096)
+])('rejects malformed or non-HTTPS destinations %s', url => {
+  expect(link.safeParse(url).success).toBe(false);
+});

@@ -212,7 +212,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
             <p className="my-2 text-xs">Use a transparent PNG with fixed lettering. Aim for 1,104 px wide with the default inset. Personalized greetings stay above the image. For artwork alone use a fixed headline.</p>
             {art('Headline image',h.headlineArt,headlineArt=>head({headlineArt,headlineAlt:headlineArt?(h.title.includes('{{first_name}}')?h.headlineAlt||'':h.title):undefined}))}
             {h.headlineArt&&h.title.includes('{{first_name}}')&&input('Headline image description · required for test',h.headlineAlt||'',headlineAlt=>head({headlineAlt}))}</details>}{input('Introduction',h.body,body=>head({body}),3)}
-          {!service&&<div className={grid}>{input('Button label',h.label,label=>head({label}))}{input('Destination',h.href,href=>head({href}))}</div>}
+          {!service&&<div className={grid}>{input('Button label',h.label,label=>head({label}))}{input('HTTPS destination',h.href,href=>head({href}))}</div>}
           {layout(h,head)}
         </>}
       </details>
@@ -248,7 +248,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
             {m.type==='spacer'&&pick<Block['height']>('Height',m.height,spaces,height=>patch({height}))}
             {!['divider','spacer'].includes(m.type)&&<>
               {m.type!=='image'&&input('Action label',m.label,label=>patch({label}))}
-              {!service&&input(m.type==='social'?'Social profile URL':'Destination · https://myfinediet.com/…',m.href,href=>patch({href}))}
+              {!service&&input(m.type==='social'?'Social profile HTTPS URL':'Destination · HTTPS URL',m.href,href=>patch({href}))}
               {m.label&&pick<Block['button']>('Button',m.button,['solid','outline','pale','link'] as const,button=>patch({button}))}
             </>}
             <div className={grid}>
@@ -271,7 +271,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         {!f.artwork&&f.kind==='statement'&&input('Statement',f.statement,statement=>foot({statement}),3)}
         <label className="block"><input type="checkbox" checked={f.contact} onChange={e=>foot({contact:e.target.checked})}/> Contact</label>
         {!service&&<>{f.links.map((l,i)=><div key={i} className="space-y-2 border-t pt-2">
-          {(['label','href'] as const).map(k=><div key={k}>{input(k==='label'?'Navigation label':'Fine Diet destination',l[k],v=>foot({links:f.links.map((x,j)=>i===j?{...x,[k]:v}:x)}))}</div>)}
+          {(['label','href'] as const).map(k=><div key={k}>{input(k==='label'?'Navigation label':'HTTPS destination',l[k],v=>foot({links:f.links.map((x,j)=>i===j?{...x,[k]:v}:x)}))}</div>)}
           <button className={btn} onClick={()=>foot({links:f.links.filter((_,j)=>i!==j)})}>Remove link</button></div>)}
         <button disabled={f.links.length>=8} className={btn} onClick={()=>foot({links:[...f.links,{label:'',href:''}]})}>Add footer link</button></>}
       </details>
