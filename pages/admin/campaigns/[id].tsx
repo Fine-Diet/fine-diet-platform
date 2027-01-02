@@ -15,6 +15,9 @@
  * Requires editor or admin role.
  */
 
+import { CampaignDesignWorkspace } from '@/components/admin/CampaignDesignWorkspace';
+import { singleCampaignHref, type DesignerVersion } from '@/lib/campaigns/designerEntry';
+import { designerEnabled, readInitialDesigner } from '@/lib/campaigns/hybridServer';
 import { GetServerSideProps } from 'next';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -591,9 +594,18 @@ interface PageProps {
   user: AuthenticatedUser | null;
   campaign: EmailCampaign | null;
   error?: string;
+  v2?: {scope:string;initial:DesignerVersion};
+  v2Enabled?: boolean;
 }
 
-export default function CampaignEditorPage({ user, campaign: initialCampaign, error: serverError }: PageProps) {
+export default function CampaignEditorPage(props:PageProps){
+  if(props.v2&&props.campaign&&props.user&&(props.user.role==='editor'||props.user.role==='admin'))
+    return <CampaignDesignWorkspace key={props.v2.scope} scope={props.v2.scope} initial={props.v2.initial}
+      backHref="/admin/campaigns" backLabel="All Campaigns" legacyHref={singleCampaignHref(props.campaign.id,true)}/>;
+  return <LegacyCampaignEditor {...props}/>;
+}
+
+function LegacyCampaignEditor({ user, campaign: initialCampaign, error: serverError, v2Enabled }: PageProps) {
   const [campaign, setCampaign] = useState<EmailCampaign | null>(initialCampaign);
   const [tab, setTab] = useState<Tab>('edit');
   const [saving, setSaving] = useState(false);
@@ -648,7 +660,7 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
     (patch: Partial<EmailCampaign> & { content_json?: CampaignContentJson }) => {
       if (isSent) return;
       if (saveTimer.current) clearTimeout(saveTimer.current);
-      if (process.env.NEXT_PUBLIC_DESIGNER_ENABLED === 'true') setSaving(true);
+      if (v2Enabled) setSaving(true);
       saveTimer.current = setTimeout(async () => {
         setSaving(true);
         setSaveError(null);
@@ -670,7 +682,7 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
         }
       }, 800);
     },
-    [campaign.id, isSent],
+    [campaign.id, isSent, v2Enabled],
   );
 
   const updateField = (field: keyof EmailCampaign, value: unknown) => {
@@ -823,11 +835,10 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
             </div>
           )}
 
-        {process.env.NEXT_PUBLIC_DESIGNER_ENABLED === 'true' && campaign.status === 'draft' && (
+        {v2Enabled && campaign.status === 'draft' && (
           <div className="my-4 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">
             {saving || saveError ? <span>Save changes before opening email designer V2.</span> :
-              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" target="_blank" rel="noopener noreferrer"
-                href={'/admin/email-designer?scope=' + encodeURIComponent('single:' + campaign.id)}>{'Open email designer V2'}</a>}
+              <a className="rounded-lg bg-gray-900 px-4 py-3 font-medium text-white" href={singleCampaignHref(campaign.id)}>{'Open email designer V2'}</a>}
             <span>Starts from saved content. V2 has separate drafts and previews.</span>
           </div>
         )}
@@ -1099,6 +1110,7 @@ export default function CampaignEditorPage({ user, campaign: initialCampaign, er
 }
 
 export const getServerSideProps: GetServerSideProps<PageProps> = async (context) => {
+  context.res.setHeader('Cache-Control','private, no-store');
   const user = await getCurrentUserWithRoleFromSSR(context);
   if (!user || (user.role !== 'editor' && user.role !== 'admin')) {
     return { props: { user: null, campaign: null } };
@@ -1118,7 +1130,15 @@ export const getServerSideProps: GetServerSideProps<PageProps> = async (context)
       return { props: { user, campaign: null, error: 'Campaign not found.' } };
     }
 
-    return { props: { user, campaign: data as EmailCampaign } };
+    const v2Enabled=designerEnabled();
+    const campaign=data as EmailCampaign;
+    if(v2Enabled&&campaign.status==='draft'&&context.query.editor!=='legacy'){
+      const scope='single:'+campaign.id;
+      const initial=await readInitialDesigner(scope);
+      if(!initial)return {notFound:true};
+      return {props:{user,campaign,v2Enabled,v2:{scope,initial}}};
+    }
+    return { props: { user, campaign, v2Enabled } };
   } catch (err) {
     return { props: { user, campaign: null, error: 'Failed to load campaign.' } };
   }

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '@/lib/supabaseServerClient';
 import { getCampaignEmailsDraft, getCampaignLandingDraft } from './campaignLandingApi';
+import type { DesignerVersion } from './designerEntry';
 import { fromSource, hybridSchema, isService, scopePattern, serviceAllowed } from './hybrid';
 
 export function designerEnabled(){
@@ -41,4 +42,12 @@ export async function readVersion(scope:string,revision?:number){
   const design=hybridSchema.parse(data.design);
   if(isService(scope)&&!serviceAllowed(design))throw new Error('Invalid results draft');
   return {revision:Number(data.revision),savedAt:String(data.created_at),design};
+}
+
+/** The same authorized, versioned draft is used by all three designer entry points. */
+export async function readInitialDesigner(scope:string):Promise<DesignerVersion|null>{
+  const source=await sourceFor(scope);
+  if(!source)return null;
+  const saved=await readVersion(scope);
+  return JSON.parse(JSON.stringify({name:source.name,...(saved||{design:source.design,revision:0,savedAt:null})}));
 }

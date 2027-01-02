@@ -20,6 +20,7 @@
   ],
   "git": {
     "deploymentEnabled": {
+      "fix/campaign-email-designer-entry-parity": false,
       "feat/campaign-email-designer-v2": false,
       "feat/campaign-email-design-v1": false,
       "feat/baseline-partner-demo-readonly-v1": false,

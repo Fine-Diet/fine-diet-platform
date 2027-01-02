@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { DesignerVersion } from '@/lib/campaigns/designerEntry';
 import { AssetButton, ColorSelect } from './EmailDesigner';
 import { EmailProofPanel } from './EmailProofPanel';
 import { spaces, surfaces, tones, type EmailAsset, type EmailSurface, type EmailTheme, type HexColor } from '@/lib/campaigns/emailDesign';
@@ -32,8 +33,7 @@ function layout(m:Pick<Block,'align'|'surface'|'top'|'bottom'|'inset'>,patch:(p:
     {(['top','bottom','inset'] as const).map(k=><div key={k} className="capitalize">{pick<Block['inset']>(k,m[k],spaces,v=>patch({[k]:v}))}</div>)}
   </div>;
 }
-type Version={design:Hybrid;revision:number;savedAt:string|null;name:string};
-export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
+export function HybridDesigner({scope,initial,embedded=false}:{scope:string;initial:DesignerVersion;embedded?:boolean}){
   const [d,setDesign]=useState(initial.design);
   const [version,saved]=useState(initial.revision);
   const [stamp,setStamp]=useState(initial.savedAt);
@@ -79,11 +79,11 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
   const preview=parsed.success?renderHybrid(parsed.data,view==='Images off',name,{arial:arial&&view==='Images',guides}):null;
   const types:readonly Block['type'][]=service?blockTypes.filter(t=>['text','letter','cta','spacer','divider','disclosure'].includes(t)):blockTypes;
   useEffect(()=>{
-    if(!dirty)return;
+    if(!dirty&&!busy)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};
     window.addEventListener('beforeunload',warn);
     return ()=>window.removeEventListener('beforeunload',warn);
-  },[dirty]);
+  },[dirty,busy]);
   useEffect(()=>{
     refresh().catch(()=>{setReady(false);fail('Library unavailable. Your draft is still editable.')});
   },[query,service,version]);
@@ -218,7 +218,7 @@ export function HybridDesigner({scope,initial}:{scope:string;initial:Version}){
         <button className={btn} disabled={blocks.length>=limit} onClick={()=>insert({...block(kind),surface:section==='footer'?f.surface:'theme'})}>+ Add block</button></div>
     </>;
   }
-  return <div className="mx-auto max-w-[1420px] px-4 pb-16 pt-28 text-sm text-gray-900">
+  return <div className={'mx-auto max-w-[1420px] px-4 pb-16 text-sm text-gray-900 '+(embedded?'pt-6':'pt-28')}>
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-gray-600">{initial.name}</p><h1 className="text-2xl font-semibold">Email designer V2</h1></div>
       <div className="flex items-center gap-3"><span aria-live="polite">{dirty?'Unsaved changes':version?'Saved revision '+version:'Starting from original'}</span>

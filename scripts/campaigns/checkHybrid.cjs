@@ -13,6 +13,8 @@ if (process.env.VERCEL_PROJECT_ID === 'prj_rMGC2Hzptg0LiY6uQkTFFJqrIXBt') {
     'lib/campaigns/__tests__/hybrid.test.ts',
     'lib/campaigns/__tests__/hybridStaging.test.ts',
     'lib/campaigns/__tests__/hybridApi.test.ts',
-    'lib/campaigns/__tests__/emailDesign.test.ts'
+    'lib/campaigns/__tests__/emailDesign.test.ts',
+    'components/admin/__tests__/campaignDesignerParity.test.tsx',
+    'components/admin/__tests__/campaignDesignerInteraction.test.tsx'
   ],{stdio:'inherit'});
 }
